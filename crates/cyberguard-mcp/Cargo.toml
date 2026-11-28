@@ -20,6 +20,7 @@ cyberguard-graph = { workspace = true }
 cyberguard-risk = { workspace = true }
 cyberguard-fix = { workspace = true }
 cyberguard-ui = { workspace = true }
+cyberguard-dist = { workspace = true }
 
 tokio = { workspace = true }
 serde = { workspace = true }

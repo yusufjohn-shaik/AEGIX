@@ -13,7 +13,7 @@ async fn test_list_tools_schema_catalog() {
     let facade = AegixEngineFacade::new();
     let tools = facade.list_tools();
 
-    assert_eq!(tools.len(), 13);
+    assert_eq!(tools.len(), 14);
 
     let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
     assert!(tool_names.contains(&"aegix_scan"));
@@ -29,6 +29,7 @@ async fn test_list_tools_schema_catalog() {
     assert!(tool_names.contains(&"aegix_explain"));
     assert!(tool_names.contains(&"aegix_fix"));
     assert!(tool_names.contains(&"aegix_report"));
+    assert!(tool_names.contains(&"aegix_dist"));
 
     for tool in &tools {
         assert!(tool.description.is_some());
@@ -306,4 +307,41 @@ async fn test_call_aegix_report() {
     }
 
     let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_call_aegix_dist_status_and_package() {
+    let facade = AegixEngineFacade::new();
+
+    // 1. Test status action
+    let status_args = json!({ "action": "status" }).as_object().cloned();
+    let status_res = facade
+        .call_tool("aegix_dist", status_args)
+        .await
+        .expect("dist status call");
+    assert!(!status_res.is_error);
+    match &status_res.content[0] {
+        ToolContent::Text { text } => {
+            assert!(text.contains("host_target_triple"));
+            assert!(text.contains("version"));
+        }
+    }
+
+    // 2. Test package action
+    let pkg_args = json!({
+        "action": "package",
+        "package_format": "homebrew"
+    })
+    .as_object()
+    .cloned();
+    let pkg_res = facade
+        .call_tool("aegix_dist", pkg_args)
+        .await
+        .expect("dist package call");
+    assert!(!pkg_res.is_error);
+    match &pkg_res.content[0] {
+        ToolContent::Text { text } => {
+            assert!(text.contains("class Aegix < Formula"));
+        }
+    }
 }

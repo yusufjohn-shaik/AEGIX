@@ -325,5 +325,32 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 "required": ["path"]
             }),
         },
+        Tool {
+            name: "aegix_dist".to_string(),
+            description: Some(
+                "Release Automation & Multi-Arch Packaging: inspect release status, host architecture, verify release manifest integrity, and synthesize packaging templates (Homebrew, Debian control, RPM spec, OCI Dockerfile).".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "Operation to perform: 'status', 'verify', or 'package' (default: 'status')"
+                    },
+                    "manifest_path": {
+                        "type": "string",
+                        "description": "Path to release-manifest.json when verifying integrity"
+                    },
+                    "target_dir": {
+                        "type": "string",
+                        "description": "Directory containing release assets when verifying"
+                    },
+                    "package_format": {
+                        "type": "string",
+                        "description": "Packaging template format: 'homebrew', 'debian', 'rpm', or 'dockerfile' (default: 'homebrew')"
+                    }
+                }
+            }),
+        },
     ]
 }

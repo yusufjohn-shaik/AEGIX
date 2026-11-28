@@ -97,6 +97,12 @@ pub enum Commands {
 
     /// Launch Aegix as an AI agent Model Context Protocol (MCP) server
     Mcp(McpArgs),
+
+    /// Multi-architecture release packaging, manifest generation, and artifact verification
+    Dist(DistArgs),
+
+    /// Check for updates and perform atomic self-update with automatic rollback
+    Update(UpdateArgs),
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -659,6 +665,98 @@ pub struct McpArgs {
     /// Optional port to serve MCP over Server-Sent Events (SSE)
     #[arg(long)]
     pub port: Option<u16>,
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct DistArgs {
+    #[command(subcommand)]
+    pub action: DistSubcommand,
+}
+
+#[derive(Subcommand, Debug, PartialEq, Eq)]
+pub enum DistSubcommand {
+    /// Build deterministic release archive (.tar.gz) from binary and assets
+    Build {
+        /// Target binary file path (e.g. target/release/aegix)
+        #[arg(short, long)]
+        binary: PathBuf,
+
+        /// Target triple architecture (defaults to host triple)
+        #[arg(short, long)]
+        triple: Option<String>,
+
+        /// Output .tar.gz archive destination path
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Generate release-manifest.json from directory containing release assets
+    Manifest {
+        /// Target directory containing built release archives
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+
+        /// Release version string (defaults to current version)
+        #[arg(short, long)]
+        version: Option<String>,
+
+        /// Output path for release-manifest.json
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+
+    /// Verify cryptographic hashes and integrity of assets against a release manifest
+    Verify {
+        /// Path to release-manifest.json
+        #[arg(short, long)]
+        manifest: PathBuf,
+
+        /// Base directory containing assets referenced in manifest
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+
+    /// Synthesize packaging definitions (Homebrew, Debian control, RPM spec, Dockerfile)
+    Package {
+        /// Format: 'homebrew', 'debian', 'rpm', or 'dockerfile'
+        #[arg(short, long, default_value = "homebrew")]
+        format: String,
+
+        /// Version override
+        #[arg(short, long)]
+        version: Option<String>,
+
+        /// SHA256 digest override
+        #[arg(short, long)]
+        sha256: Option<String>,
+
+        /// Download archive URL override
+        #[arg(short, long)]
+        url: Option<String>,
+
+        /// Output file path (defaults to stdout)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct UpdateArgs {
+    /// Path to release-manifest.json (for offline staged update)
+    #[arg(short, long)]
+    pub manifest: Option<PathBuf>,
+
+    /// Path to staged replacement binary
+    #[arg(short, long)]
+    pub binary: Option<PathBuf>,
+
+    /// Check update availability and print status without applying
+    #[arg(long)]
+    pub check: bool,
+
+    /// Force update even if environment warnings exist
+    #[arg(long)]
+    pub force: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -2157,6 +2255,254 @@ async fn main() -> anyhow::Result<()> {
                 );
             }
             cyberguard_mcp::server::run_stdio_server().await?;
+        }
+        Some(Commands::Dist(args)) => {
+            use cyberguard_dist::*;
+
+            match args.action {
+                DistSubcommand::Build {
+                    binary,
+                    triple,
+                    output,
+                } => {
+                    let target_triple = if let Some(ref t) = triple {
+                        TargetTriple::from_triple_str(t)
+                            .ok_or_else(|| anyhow::anyhow!("Unsupported target triple '{}'", t))?
+                    } else {
+                        TargetTriple::current().map_err(|e| {
+                            anyhow::anyhow!("Could not detect host target triple: {}", e)
+                        })?
+                    };
+
+                    let packager = DeterministicTarGzPackager::new(target_triple);
+                    let out_path = output.unwrap_or_else(|| {
+                        PathBuf::from(format!(
+                            "aegix-v{}-{}.tar.gz",
+                            env!("CARGO_PKG_VERSION"),
+                            target_triple
+                        ))
+                    });
+
+                    println!("📦 Packaging release archive: {}", out_path.display());
+                    let asset = packager
+                        .package_tar_gz(&binary, &[], &out_path)
+                        .map_err(|e| anyhow::anyhow!("Packaging failed: {}", e))?;
+
+                    println!("✅ Created archive: {}", asset.file_name);
+                    println!("   SHA-256: {}", asset.sha256);
+                    println!("   Size:    {} bytes", asset.size_bytes);
+                }
+                DistSubcommand::Manifest {
+                    dir,
+                    version,
+                    output,
+                } => {
+                    let ver = version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                    let out_path = output.unwrap_or_else(|| dir.join("release-manifest.json"));
+
+                    let engine = DefaultManifestEngine;
+                    let mut assets = Vec::new();
+
+                    if let Ok(entries) = std::fs::read_dir(&dir) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_file() {
+                                let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if fname.ends_with(".tar.gz") {
+                                    for t in [
+                                        TargetTriple::X86_64UnknownLinuxMusl,
+                                        TargetTriple::Aarch64UnknownLinuxMusl,
+                                        TargetTriple::X86_64UnknownLinuxGnu,
+                                        TargetTriple::Aarch64UnknownLinuxGnu,
+                                        TargetTriple::X86_64AppleDarwin,
+                                        TargetTriple::Aarch64AppleDarwin,
+                                        TargetTriple::X86_64PcWindowsMsvc,
+                                    ] {
+                                        if fname.contains(t.as_str()) {
+                                            if let (Ok(sha256), Ok(sha512), Ok(meta)) = (
+                                                DefaultManifestEngine::compute_sha256(&p),
+                                                DefaultManifestEngine::compute_sha512(&p),
+                                                p.metadata(),
+                                            ) {
+                                                assets.push(ReleaseAsset {
+                                                    file_name: fname.to_string(),
+                                                    target_triple: t,
+                                                    sha256,
+                                                    sha512,
+                                                    size_bytes: meta.len(),
+                                                });
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let manifest = engine.create_manifest(&ver, "head", "0.9.0", assets);
+                    engine
+                        .write_manifest(&manifest, &out_path)
+                        .map_err(|e| anyhow::anyhow!("Failed to write manifest: {}", e))?;
+
+                    println!("📄 Generated release manifest: {}", out_path.display());
+                    println!("   Platform Version: v{}", manifest.platform_version);
+                    println!("   Assets Cataloged: {}", manifest.assets.len());
+                }
+                DistSubcommand::Verify { manifest, dir } => {
+                    let manifest_content = std::fs::read_to_string(&manifest).map_err(|e| {
+                        anyhow::anyhow!("Failed to read manifest '{}': {}", manifest.display(), e)
+                    })?;
+                    let rel_manifest: ReleaseManifest = serde_json::from_str(&manifest_content)
+                        .map_err(|e| {
+                            anyhow::anyhow!("Failed to parse release-manifest.json: {}", e)
+                        })?;
+
+                    let engine = DefaultManifestEngine;
+                    println!(
+                        "🔍 Verifying {} release assets against manifest...",
+                        rel_manifest.assets.len()
+                    );
+                    match engine.verify_manifest_assets(&rel_manifest, &dir) {
+                        Ok(verified) => {
+                            println!(
+                                "✅ Successfully verified {} assets with valid SHA-256 digests.",
+                                verified.len()
+                            );
+                            for a in verified {
+                                println!("   - {}", a);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("❌ Verification failure: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                DistSubcommand::Package {
+                    format,
+                    version,
+                    sha256,
+                    url,
+                    output,
+                } => {
+                    let ver = version.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+                    let hash = sha256.unwrap_or_else(|| {
+                        "0000000000000000000000000000000000000000000000000000000000000000"
+                            .to_string()
+                    });
+                    let triple =
+                        TargetTriple::current().unwrap_or(TargetTriple::X86_64UnknownLinuxMusl);
+                    let meta = PackageMetadata {
+                        name: "aegix".to_string(),
+                        version: ver.clone(),
+                        description:
+                            "Autonomous Vulnerability Intelligence & Remediation Platform"
+                                .to_string(),
+                        homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
+                        license: "Apache-2.0".to_string(),
+                        maintainer: "Shaik Yusuf John <yusufjohn252007@gmail.com>".to_string(),
+                        target_triple: triple,
+                        archive_sha256: hash,
+                        archive_url: url.unwrap_or_else(|| {
+                            format!(
+                                "https://github.com/yusufjohn-shaik/AEGIX/releases/download/v{}/aegix-v{}-{}.tar.gz",
+                                ver, ver, triple
+                            )
+                        }),
+                    };
+
+                    let gen = DefaultPackageGenerator;
+                    let rendered = match format.as_str() {
+                        "homebrew" => gen.generate_homebrew(&meta),
+                        "debian" => gen.generate_debian_control(&meta),
+                        "rpm" => gen.generate_rpm_spec(&meta),
+                        "dockerfile" => gen.generate_hardened_dockerfile("aegix"),
+                        other => anyhow::bail!("Unsupported package format '{}'", other),
+                    };
+
+                    if let Some(ref out_file) = output {
+                        std::fs::write(out_file, &rendered)?;
+                        println!("Package definition saved to {}", out_file.display());
+                    } else {
+                        print!("{}", rendered);
+                    }
+                }
+            }
+        }
+        Some(Commands::Update(args)) => {
+            use cyberguard_dist::*;
+
+            let current_exe = std::env::current_exe()?;
+            let current_version = env!("CARGO_PKG_VERSION");
+            let target_triple = TargetTriple::current()
+                .map_err(|e| anyhow::anyhow!("Could not detect host architecture: {}", e))?;
+
+            if !args.force {
+                if let Err(e) = AtomicUpdateEngine::check_managed_environment(&current_exe) {
+                    eprintln!("⚠️  {}", e);
+                    std::process::exit(1);
+                }
+            }
+
+            if args.check {
+                println!("Aegix Current Version: v{}", current_version);
+                println!("Host Architecture:     {}", target_triple);
+                println!("Binary Path:           {}", current_exe.display());
+                if let Some(ref m_path) = args.manifest {
+                    let content = std::fs::read_to_string(m_path)?;
+                    let manifest: ReleaseManifest = serde_json::from_str(&content)?;
+                    println!("Manifest Version:      v{}", manifest.platform_version);
+                    if manifest.platform_version != current_version {
+                        println!(
+                            "💡 An update to v{} is available in {}",
+                            manifest.platform_version,
+                            m_path.display()
+                        );
+                    } else {
+                        println!("✅ You are on the latest release.");
+                    }
+                }
+                return Ok(());
+            }
+
+            let manifest_path = args
+                .manifest
+                .unwrap_or_else(|| PathBuf::from("release-manifest.json"));
+            let staged_binary = match args.binary {
+                Some(b) => b,
+                None => {
+                    eprintln!(
+                        "Error: Staged binary path is required for air-gapped self-update (use --binary <PATH>)"
+                    );
+                    std::process::exit(1);
+                }
+            };
+
+            let manifest_content = std::fs::read_to_string(&manifest_path).map_err(|e| {
+                anyhow::anyhow!(
+                    "Failed to read manifest file '{}': {}",
+                    manifest_path.display(),
+                    e
+                )
+            })?;
+            let manifest: ReleaseManifest = serde_json::from_str(&manifest_content)
+                .map_err(|e| anyhow::anyhow!("Failed to parse release-manifest.json: {}", e))?;
+
+            let engine = AtomicUpdateEngine;
+            let plan = engine
+                .plan_update(current_version, &manifest, target_triple, &staged_binary)
+                .map_err(|e| anyhow::anyhow!("Update planning failed: {}", e))?;
+
+            println!(
+                "🔄 Executing atomic self-update: v{} -> v{}",
+                plan.current_version, plan.target_version
+            );
+            let result = engine
+                .apply_atomic_update(&plan)
+                .map_err(|e| anyhow::anyhow!("Update execution failed: {}", e))?;
+
+            println!("✨ {}", result.message);
         }
         None => {
             println!(

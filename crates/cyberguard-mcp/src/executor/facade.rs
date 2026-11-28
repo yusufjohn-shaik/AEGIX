@@ -10,6 +10,10 @@ use async_trait::async_trait;
 use cyberguard_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use cyberguard_core::baseline::AegixBaseline;
 use cyberguard_core::sarif::{SarifLevel, SarifLog, SarifResult};
+use cyberguard_dist::{
+    DefaultManifestEngine, DefaultPackageGenerator, PackageGenerator, PackageMetadata,
+    ReleaseManifest, ReleaseVerifier, TargetTriple,
+};
 use cyberguard_fix::{FixEngine, FixScanOptions, RemediationEngine};
 use cyberguard_graph::{
     AttackGraph, ChokePointAnalyzer, GraphCorrelator, GraphExporter, JsonExporter, MermaidExporter,
@@ -1149,6 +1153,130 @@ USER appuser
             }
         }
     }
+
+    async fn run_aegix_dist(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let args = arguments.unwrap_or_default();
+        let action = args
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("status");
+
+        match action {
+            "status" => {
+                let current_exe =
+                    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("aegix"));
+                let target_triple = TargetTriple::current()
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|e| e.to_string());
+                let container_env = Path::new("/.dockerenv").exists();
+                let status_json = serde_json::json!({
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "current_exe": current_exe.display().to_string(),
+                    "host_target_triple": target_triple,
+                    "container_environment": container_env,
+                });
+                CallToolResult::success(
+                    serde_json::to_string_pretty(&status_json).unwrap_or_default(),
+                )
+            }
+            "verify" => {
+                let manifest_path_str = match args.get("manifest_path").and_then(|v| v.as_str()) {
+                    Some(p) => p,
+                    None => {
+                        return CallToolResult::failure(
+                            "Missing required parameter 'manifest_path' for verify action"
+                                .to_string(),
+                        )
+                    }
+                };
+                let target_dir_str = args
+                    .get("target_dir")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(".");
+                let manifest_path = Path::new(manifest_path_str);
+                let manifest_content = match std::fs::read_to_string(manifest_path) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return CallToolResult::failure(format!(
+                            "Failed to read manifest file: {}",
+                            e
+                        ))
+                    }
+                };
+                let manifest: ReleaseManifest = match serde_json::from_str(&manifest_content) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        return CallToolResult::failure(format!(
+                            "Failed to parse release manifest JSON: {}",
+                            e
+                        ))
+                    }
+                };
+                let verifier = DefaultManifestEngine;
+                match verifier.verify_manifest_assets(&manifest, Path::new(target_dir_str)) {
+                    Ok(verified) => {
+                        let res = serde_json::json!({
+                            "status": "verified",
+                            "manifest_version": manifest.platform_version,
+                            "verified_assets": verified,
+                        });
+                        CallToolResult::success(
+                            serde_json::to_string_pretty(&res).unwrap_or_default(),
+                        )
+                    }
+                    Err(e) => {
+                        CallToolResult::failure(format!("Manifest verification failed: {}", e))
+                    }
+                }
+            }
+            "package" => {
+                let format_type = args
+                    .get("package_format")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("homebrew");
+                let gen = DefaultPackageGenerator;
+                let meta = PackageMetadata {
+                    name: "aegix".to_string(),
+                    version: env!("CARGO_PKG_VERSION").to_string(),
+                    description: "Autonomous Vulnerability Intelligence & Remediation Platform"
+                        .to_string(),
+                    homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
+                    license: "Apache-2.0".to_string(),
+                    maintainer: "Shaik Yusuf John <yusufjohn252007@gmail.com>".to_string(),
+                    target_triple: TargetTriple::current()
+                        .unwrap_or(TargetTriple::X86_64UnknownLinuxMusl),
+                    archive_sha256:
+                        "0000000000000000000000000000000000000000000000000000000000000000"
+                            .to_string(),
+                    archive_url: format!(
+                        "https://github.com/yusufjohn-shaik/AEGIX/releases/download/v{}/aegix-v{}.tar.gz",
+                        env!("CARGO_PKG_VERSION"),
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                };
+                let rendered = match format_type {
+                    "homebrew" => gen.generate_homebrew(&meta),
+                    "debian" => gen.generate_debian_control(&meta),
+                    "rpm" => gen.generate_rpm_spec(&meta),
+                    "dockerfile" => gen.generate_hardened_dockerfile("aegix"),
+                    other => {
+                        return CallToolResult::failure(format!(
+                            "Unsupported packaging format '{}'. Choose 'homebrew', 'debian', 'rpm', or 'dockerfile'.",
+                            other
+                        ))
+                    }
+                };
+                CallToolResult::success(rendered)
+            }
+            unknown => CallToolResult::failure(format!(
+                "Unknown aegix_dist action: '{}'. Choose 'status', 'verify', or 'package'.",
+                unknown
+            )),
+        }
+    }
 }
 
 #[async_trait]
@@ -1175,6 +1303,7 @@ impl ToolExecutor for AegixEngineFacade {
             "aegix_risk" => self.run_aegix_risk(arguments).await,
             "aegix_fix" => self.run_aegix_fix(arguments).await,
             "aegix_report" => self.run_aegix_report(arguments).await,
+            "aegix_dist" => self.run_aegix_dist(arguments).await,
             "aegix_explain" => self.run_aegix_explain(arguments),
             unknown => CallToolResult::failure(format!("Unknown Aegix tool: '{}'", unknown)),
         };
