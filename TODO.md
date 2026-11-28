@@ -72,7 +72,13 @@ These items address core credibility, developer adoption primitives, parser robu
   - Standalone single-file HTML and printable PDF report generator with embedded responsive CSS, inline vector SVG gauges and charts, and zero external CDN dependencies.
   - Rich ANSI terminal dashboard widgets with Unicode box borders, severity gauges, and executive KPI cards.
   - Wired `aegix report` CLI subcommand (`--html`, `--json`, `--sarif`, `--no-terminal`) and `aegix_report` MCP tool.
-- [ ] **Module 21: Release Automation & Multi-Arch Packaging (`aegix-dist`):** Automated cross-compilation pipeline for static binaries.
+- [x] **Module 21: Release Automation & Multi-Arch Packaging (`aegix-dist` / `cyberguard-dist`):**
+  - Multi-architecture release manifest builder (`release-manifest.json`) and streaming SHA-256 / SHA-512 cryptographic digest matrix.
+  - Constant-time byte array equality verification eliminating timing side-channels and monotonic SemVer progression enforcement rejecting downgrades.
+  - Pure-Rust deterministic POSIX 1003.1 ustar archive packager (`.tar.gz`) on top of `flate2` with normalized UID/GID (0:0), fixed mtimes (`1700000000`), and standardized permissions (`0o755`/`0o644`).
+  - Packaging metadata generators for Homebrew formula (`aegix.rb`), Debian control (`DEBIAN/control`), RPM spec (`aegix.spec`), and minimal distroless unprivileged OCI Dockerfile (`FROM scratch`, UID 10001:10001).
+  - Cross-platform atomic self-updater with pre-swap canary smoke verification (`.aegix.new.<PID> --version`), Windows rename-away semantics, cross-device link (`EXDEV`) fallback, and automatic rollback on health-check failure.
+  - Full CLI integration (`aegix dist build|manifest|verify|package`, `aegix update`) and MCP tool (`aegix_dist`).
 
 ---
 
