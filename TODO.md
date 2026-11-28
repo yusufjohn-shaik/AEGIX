@@ -139,18 +139,60 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 #### 3. Medium & Systemic Robustness Issues (P1/P2)
 - [ ] **Detection Suppression & Baseline Collisions:**
-  - `core/suppression.rs:94-163` matches suppression directives inside string literals/URLs, and `// aegix:ignore` without a rule ID becomes wildcard `*`.
-  - `core/sarif.rs:229-245` hashes `rule_id + uri + line` without delimiters or column coordinates, colliding multiple findings on the same line.
+  - `core/suppression.rs:94-163` matches suppression directives preceded by `//`, `#`, `<!--` anywhere in the prefix — including inside string literals and URLs — and `// aegix:ignore -- reviewed` (without a rule ID) becomes wildcard `*`. A comment inside a template literal silences findings on the next line.
+  - `core/sarif.rs:229-245` trusts attacker-supplied `partialFingerprints` verbatim; hashing uses `rule_id + uri + line` without delimiters or column coordinates, causing multiple findings on the same line to collide and baselines to drop real regressions.
 - [ ] **False Assurance & Swallowed Errors:**
-  - `mcp/facade.rs:179-262` uses `if let Ok(...)` for engine calls and swallows baseline errors, falsely returning "✅ No security vulnerabilities detected" when scanners fail.
+  - `mcp/facade.rs:179-262` uses `if let Ok(...)` for all engine calls and ignores baseline load errors — a failed engine still falsely returns "✅ No security vulnerabilities detected".
 - [ ] **Terminal & Prompt Injection:**
-  - Raw unescaped rule IDs, URIs, and banners are printed directly to stdout, allowing ANSI escape sequences and Markdown/LLM prompt injection to reach terminal consoles and AI agents.
+  - Unescaped `rule_id`, URIs, and banners are printed raw (`main.rs:882-920`, `facade.rs:127-149`) — ANSI escape sequences and Markdown/LLM prompt text from scanned content reach the developer's terminal or AI agent.
 - [ ] **Symlink Escapes & Size Limit Bypasses:**
-  - `sast/walker.rs:52-77`, `secret/engine.rs:129-175`, and `sca/engine.rs:138-169` follow symlinks via `path.is_file()` while using lstat `entry.metadata()`, allowing symlinks to bypass size limits; direct file arguments bypass all filters.
+  - `sast/walker.rs:52-77`, `secret/engine.rs:129-175`, and `sca/engine.rs:138-169` use `path.is_file()` (which follows symlinks) with `entry.metadata()` (which reads lstat), so symlinks to `/proc/self/environ` or 10 GB files bypass size limits; direct file arguments bypass all filters.
 - [ ] **Resource Exhaustion & Decompression Bombs:**
-  - Unbounded `Retry-After` headers trigger `sleep(u64::MAX)`; reflection checks issue unlimited query probes; OCI layer extraction lacks streaming decompression caps (clarification: OCI does not suffer from arbitrary file write / tar-slip because it does not extract to disk, but it is vulnerable to decompression bombs and PAX/LongName evasion).
+  - Unbounded `Retry-After` $\to$ `sleep(u64::MAX)` (`api/fuzzer.rs:249-260`); unlimited query-parameter probes (`dast/checks/reflection.rs:20-30`); unbounded gzip in OCI layers (`container/oci.rs:34-45`); quadratic full-file rescans per finding (`pipeline/parser.rs:132-175`); unbounded stdin/file reads across pipeline, IaC, cloud, core, and MCP.
+  - Clarification on OCI container parsing: the claimed OCI "tar-slip" is not exploitable as an arbitrary file write because `container/oci.rs` validates paths and inspects in-memory without extracting to disk. The true risks are decompression bombs (OOM DoS) and PAX/GNU LongName evasion of package detection.
+- [ ] **MCP Transport Buffer & Frame Handling:**
+  - `mcp/transport.rs:45-69` buffers an entire line before checking `max_frame_bytes`, and oversize frames terminate the server instead of returning JSON-RPC `-32600` $\to$ IDE/agent session loss.
+- [ ] **Rule Evasion via Attacker Metadata:**
+  - K8s auditor suppresses privileged/root/host-PID findings for any manifest declaring `namespace: kube-system` or a name containing `cilium/calico` (`iac/k8s.rs`, `models.rs:193-209`).
+  - Cloud CSPM treats any non-empty `Condition` as restricting, so `{"StringLike":{"aws:PrincipalArn":"*"}}` suppresses wildcard-grant findings (`cloud/models.rs:144-150`).
+  - HCL brace counter miscounts braces in strings/comments and can underflow (`iac/parser.rs:274-334`).
+- [ ] **Panic from Non-ASCII Secret Values:**
+  - `pipeline/workflow.rs:387-394` slices by byte offsets; an emoji before a matched GitHub token triggers a UTF-8 character boundary panic.
 - [ ] **Subprocess Supervisor Concurrency & Safety:**
-  - `proc/supervisor.rs`: unchecked `id as i32`, possible PID recycling race before `killpg`, missing `kill_on_drop(true)`, and `unsafe pre_exec` contradicting zero-unsafe claims.
+  - `proc/supervisor.rs:48, 120-156`: unchecked `id as i32`, `killpg` on a possibly-recycled PID within a 50 ms window, missing `kill_on_drop(true)`, and `unsafe pre_exec` contradicting zero-unsafe claims in `SECURITY_MODEL.md:54`.
+- [ ] **Scoring Manipulation & Graph Truncation:**
+  - `risk/call_graph.rs:164-193` resolves calls by short function name only.
+  - `risk/epss.rs:137-147` prefers untrusted SARIF `cvss`/`epss` properties.
+  - `graph/traversal.rs:145-178` truncates paths before ranking, so the highest-risk chain can be discarded.
+- [ ] **Stubs, Gaps & Dead Code:**
+  - SCA has only 6 hardcoded advisories and no PyPI parser; SCA findings are attributed to the first lockfile at line 1.
+  - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
+  - `aegix mcp --port` ignores `--port` and only runs stdio.
+  - Config errors are swallowed via `.unwrap_or_else(|_| CyberguardConfig::default())` and most fields (`timeout_seconds`, `max_output_bytes`, `log_level`, `reporting.*`) are unwired.
+
+#### 4. Attack Chains a Hacker Would Actually Use
+1. **Repo PR $\to$ Analyst's Browser:** Malicious filename (`<img src=x onerror=...>.py`) + real secret $\to$ unescaped HTML report $\to$ stored XSS; simultaneously a string-literal `// aegix:ignore` hides the finding.
+2. **Spec $\to$ Credentials Exfiltration:** `aegix api attacker.yaml` $\to$ `$ref: ~/.aws/credentials` $\to$ secrets surfaced in findings; `$ref: /dev/zero` $\to$ CI hang/OOM.
+3. **APK $\to$ CI DoS:** Crafted 40-byte ZIP header $\to$ 4 GiB allocation $\to$ runner OOM; or AXML chunk underflow $\to$ hang.
+4. **Domain Scope $\to$ Cloud Metadata SSRF:** In-scope domain with attacker DNS or redirect to Alibaba/AWS IMDS (`100.100.100.200` / `169.254.169.254`) $\to$ scoped GETs with custom headers; `--nuclei` runs subprocess with inherited `AWS_*` env and unvalidated URL.
+5. **Malicious SARIF $\to$ MCP / Agent:** Attacker-supplied fingerprints suppress real findings; fabricated graph paths and ANSI/Markdown injection steer an AI agent.
+6. **`fix --auto` $\to$ Lasting Backdoor:** Tool applies a patch that still allows shell injection (`subprocess.run(["sh","-c",user_cmd])`) and writes a passing test asserting a literal string property, so the vulnerability survives with a green CI badge.
+7. **MCP $\to$ Filesystem Overwrite:** `aegix_fix` with `auto_apply: true` on an arbitrary path rewrites files outside the workspace (e.g. `/etc`).
+
+#### 5. Fix Priority
+- **P0 (before anyone uses this on a third party):** C1–C4, H5–H7 — make authorization mandatory and verified inside engines, canonicalize/confine all paths, cap all attacker-declared allocations, verify DSSE signatures, sandbox subprocess environments.
+- **P1 (before trusting output):** H8–H11 plus suppression/baseline/symlink fixes and bounded readers; then prove with known-bad/known-good fixtures and cargo-fuzz targets.
+- **P2 (before calling it reliable):** Live OSV sync, real taint-aware SAST, correct SCA attribution, working container layer traversal, rate limiting, config plumbing, and published precision/recall benchmarks.
+
+#### 6. The Gap, Translated into Dev Language
+| What a dev wants | Aegix today | What to build |
+| :--- | :--- | :--- |
+| **"Catch the CVE in my dependencies"** | 6 hardcoded advisories, no live feed | Live OSV/GHSA sync with offline cache |
+| **"Don't waste my time with false alarms"** | Regex SAST, off-by-one lines, colliding fingerprints | Syntax-aware rules, dedupe, confidence-gated defaults |
+| **"Tell me how to fix it"** | `aegix fix` exists but unproven | Verified syntax-preserving patches + generated tests |
+| **"Install it in 10 seconds"** | Build from source only | Prebuilt binaries, package managers, pre-commit hook |
+| **"Put it in my PR/CI/IDE"** | SARIF works; rest partial | GitHub Action, PR bot, VS Code inline diagnostics |
+| **"Don't become a new attack vector"** | Scope-gate bypasses, path traversal, zip bombs in TODO | Fix the self-audit findings first — non-negotiable |
 
 ---
 
