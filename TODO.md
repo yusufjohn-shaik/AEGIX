@@ -84,68 +84,128 @@ These items address core credibility, developer adoption primitives, parser robu
 
 ## 🚀 BUCKET 2: WHAT WE HAVE TO DO AFTER 21 MODULES (Launch, Scale & Commercialize)
 
-These items focus on packaging distribution, community building, empirical benchmarks, security hardening, and business model monetization once the full 21-module engine is verified.
+These items focus on security hardening, packaging distribution, community building, empirical benchmarks, and business model monetization now that the 21-module core engine is complete.
+
+---
 
 ### Phase 2.0: Post-21 Modules Security Audit Hardening & System Upgrades Sprint
 Comprehensive security audit remediation and system-wide upgrades prioritized for execution immediately following the completion of Modules 1–21.
 
-#### 1. Critical Audit Findings
-- [ ] **DAST ScopeGate Bypass & Optional HMAC Verification (`cyberguard-cli`, `cyberguard-dast`, `cyberguard-net`, `cyberguard-api`):**
-  - **Issue:** Despite stating "Dynamic scanning strictly requires authorization via `.security-scope.yaml`", when `--scope` is omitted in `Commands::Dast` (`cyberguard-cli/src/main.rs:997-1036`), `main.rs` synthesizes an ephemeral unsigned `SecurityScope` (signature: `None`) authorizing whatever target the caller passed. Furthermore, `verify_scope_hmac` (`cyberguard-cli/src/main.rs:924-926 & 1005-1007`) is only invoked if `--scope-key` is supplied; omitting `--scope-key` accepts unsigned or forged `.security-scope.yaml` files. `NetworkEngine::scan`, `DastEngine::scan`, and `DefaultApiFuzzer::fuzz` never verify scope signatures (`ApiConfig::scope_key` in `cyberguard-api/src/models.rs` is never read).
-  - **Remediation Plan:** Require `--scope` and `--scope-key` (via env var or flag) by default, moving unauthenticated local scanning behind an explicit `--allow-localhost-unverified` flag; verify HMAC inside `ScopeGate` construction across all network engines.
-- [ ] **External DAST/API Runners & PinnedResolver ScopeGate / SSRF Bypass (`cyberguard-dast`, `cyberguard-api`):**
-  - **Issue:** `PinnedResolver::resolve` (`cyberguard-dast/src/client.rs:37-53`) falls back to live, unvalidated `tokio::net::lookup_host` whenever `pinned_hosts` misses, and `pinned_hosts` keys only by hostname (without port) under concurrent `RwLock` overwrites. Neither `run_supervised_nuclei` (`cyberguard-dast/src/nuclei.rs:27-49`) nor `SchemathesisRunner::run` (`cyberguard-api/src/schemathesis.rs:15-68`) enforces `ScopeGate`, bogon filtering, or pinned DNS, allowing DNS rebinding and redirect-based SSRF via subprocesses.
-  - **Remediation Plan:** Return an explicit error on `PinnedResolver` cache miss; pass pinned IPs/Host headers or enforce network-namespace/proxy egress filtering for nuclei and schemathesis subprocess runners.
-- [ ] **Scope Gate Bypass Bugs (`cyberguard-net`):**
-  - **Issue:** Wildcard suffix match (`cyberguard-net/src/scope.rs:183-188`) via `d.strip_prefix("*.")` drops the leading dot, so `*.example.com` checks `host.ends_with("example.com")`, matching unrelated collision domains like `evilexample.com` (and `*.` matches all hosts). It is also case-sensitive. `is_bogon_or_metadata` (`cyberguard-net/src/cidr.rs:105-181`) omits RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`, including Alibaba metadata `100.100.100.200`), and IPv6 ULA (`fc00::/7` except `fd00:ec2::254`). In domain-only scopes (`authorized_cidrs` empty), `validate_ip` allows scanning any domain that resolves/redirects to internal RFC 1918/ULA IPs. `NetworkEngine::scan` (`cyberguard-net/src/engine.rs:120-132`) validates only `effective_ports.first()` and forwards all remaining ports unvalidated; `generate_scope_hmac` (`cyberguard-net/src/scope.rs:288-297`) also omits `authorized_ports`. Malformed CIDRs and invalid RFC 3339 timestamps are silently ignored (`cyberguard-net/src/scope.rs:24-33, 69-95, 169-178`); bracketed IPv6 hosts (`"[::1]"`) from `Url::host_str()` fail `IpAddr::from_str` and fall through to domain matching.
-  - **Remediation Plan:** Fix wildcard matching to require boundary dot and ASCII case-insensitivity; expand bogon filter to cover RFC 1918, CGNAT, and IPv6 ULA; validate all requested ports in `NetworkEngine::scan`; include `authorized_ports` in HMAC digest; strip bracket delimiters for IPv6 parsing and fail closed on invalid CIDR/timestamps.
-- [ ] **SLSA / DSSE Cryptographic Signature Verification Missing (`cyberguard-pipeline`):**
-  - **Issue:** `PipelineParser::parse_slsa_or_dsse` (`cyberguard-pipeline/src/parser.rs:69-85`) decodes `DsseEnvelope.payload` and ignores `envelope.signatures` completely (no cryptographic verification, nor even a non-empty signature check). Any forged provenance JSON/DSSE envelope passes.
-  - **Remediation Plan:** Enforce cryptographic signature verification (ECDSA/Ed25519) on DSSE envelopes using configured trusted public keys or certificates before accepting provenance assertions, or explicitly flag provenance parsing as unverified.
+#### 0. Threat Model: What an Attacker Controls
+Aegix is a local security tool processing untrusted input. An attacker does not need to compromise the scanner host directly — they just need to entice a developer or CI pipeline to scan their repo, spec, archive, or URL.
+- **Source files and filenames:** Crafted file names (e.g. `<img src=x onerror=...>.py`) in a scanned repository.
+- **OpenAPI/Swagger specs:** Spec files declaring external `$ref` and untrusted `servers` URLs.
+- **Archives:** APK, IPA, ZIP, and OCI image archives containing attacker-manipulated headers, compression declarations, and chunk sizes.
+- **SARIF & Baseline files:** Tampered partial fingerprints and synthetic findings fed to `aegix risk`, `trace`, `report`, or MCP tools.
+- **Target HTTP responses:** SSRF via redirects, unbounded `Retry-After`, parameter reflection, and DNS rebinding during dynamic probes.
+- **MCP tool arguments:** Arbitrary paths or malicious injection delivered via autonomous AI agents or indirect prompt injections.
 
-#### 2. High Audit Findings
-- [ ] **OpenAPI `$ref` & SLSA Path Traversal / Arbitrary File Read (`cyberguard-api`, `cyberguard-pipeline`):**
-  - **Issue:** In `cyberguard-api/src/parser.rs:654-667`, when `parse_spec_file` is given a bare filename (e.g., `spec.yaml`), `path.parent()` is `""`, `"".canonicalize()` fails, and `unwrap_or_else` leaves `canonical_dir = ""`. `canonical_target.starts_with("")` evaluates to true, bypassing the directory containment guard and allowing arbitrary local file reads via `$ref`. In `cyberguard-pipeline/src/engine.rs:244-258`, when `artifact_path` is `None`, `subj.name` is appended directly to `repo_path` without traversal checks; a malicious SLSA provenance file can read/hash files outside the repository.
-  - **Remediation Plan:** Normalize and canonicalize base directories with a fallback to `current_dir()`; strictly enforce directory containment (`canonical_target.starts_with(&base_dir)`) and reject relative path traversal components (`..`) in `subj.name`.
-- [ ] **Unbounded Parser Memory Allocations & Zip-Bomb / Decompression DoS (`cyberguard-mobile`, `cyberguard-container`, `cyberguard-mcp`, `cyberguard-pipeline`, `cyberguard-iac`, `cyberguard-cloud`, `cyberguard-threat`, `cyberguard-core`):**
-  - **Issue:**
-    - `cyberguard-mobile/src/parser.rs:323-345`: In `read_zip_entry_bytes`, reads `entry.compressed_size()` as `usize` directly into `Vec::with_capacity` without upper bounds; also loops over all entries into a `Vec<String>` without count limits (ZIP bomb / memory exhaustion).
-    - `cyberguard-mobile/src/parser.rs:815`: In AXML parser, `chunk_size < 8` underflow in `chunk_size - 8` can cause panic / infinite loop.
-    - Tar-slip in `cyberguard-container` (`layer.rs:45-80`): Custom tar header parser checks only `entry_path.starts_with("..") || entry_path.contains("/../")`, skipping `../` escapes via components like `foo/../../bar`, ignores tar symlink/hardlink linkname fields (bytes 157..257), PAX headers, and GNU LongName/LongLink.
-    - MCP unbounded frame read (`cyberguard-mcp/src/transport.rs:48-69`): `read_line(&mut line).await` buffers an entire line in RAM before checking `bytes_read > self.max_frame_bytes`; exceeding the limit returns `InvalidRequest`, which terminates `run_server` instead of returning JSON-RPC `-32600`.
-    - Unbounded stream/stdin readers: `cyberguard-pipeline`, `cyberguard-iac`, `cyberguard-cloud` (`"-"` stdin), `cyberguard-threat`, and `cyberguard-core/baseline.rs` call `read_to_string` without bounded `.take(...)` limits.
-  - **Remediation Plan:** Enforce maximum allocation ceilings (e.g. 64 MB per file, max 10,000 ZIP entries); add underflow protection in AXML chunk decoding; enforce streaming decompressed byte limits in OCI tar/gzip processing; use `.take(MAX_LINE_BYTES)` on MCP stdio lines and stream readers; parse tar PAX and LongName headers.
-- [ ] **Symlink Traversal & Size-Limit Bypass Across File Scanners (`cyberguard-sast`, `cyberguard-secret`, `cyberguard-sca`, `cyberguard-container`, `cyberguard-mcp`):**
-  - **Issue:** `WalkDir::follow_links(false)` paired with `path.is_file()` (which follows symlinks) and `entry.metadata()` (which reads symlink's own size via lstat) in `cyberguard-sast/src/walker.rs:52-77` lets file symlinks bypass `max_file_size_bytes` and escape the target directory. Passing a file directly as `ctx.target_path` also skips size, extension, and exclusion checks. The same pattern appears in `cyberguard-secret`, `cyberguard-sca`, and `cyberguard-container` (the latter two have no file-size limit at all); `cyberguard-mcp` (`facade.rs`) accepts unconfined paths.
-  - **Remediation Plan:** Use `symlink_metadata()` to reject symlinks escaping the repository root; apply size, binary check, and exclusion filters uniformly to direct file targets; confine MCP file operations to workspace roots.
-- [ ] **Subprocess Supervisor Hardening Gaps (`cyberguard-proc`):**
-  - **Issue:** `cyberguard-proc/src/supervisor.rs:12-50`:
-    - Does not set `cmd.stdin(Stdio::null())` (dangerous if run alongside stdio MCP).
-    - Missing `cmd.kill_on_drop(true)` (dropped futures orphan process groups).
-    - Inherits full parent environment (can leak `CYBERGUARD_SCOPE_KEY` or tokens to external tools).
-    - Casts `child.id()` with `id as i32` before `killpg`.
-    - Uses `#[allow(unsafe_code)] unsafe { cmd.pre_exec(...) }` at L32-39, contradicting the blanket `#![deny(unsafe_code)]` statement in `SECURITY_MODEL.md:54`.
-  - **Remediation Plan:** Ensure `stdin(Stdio::null())`, set `kill_on_drop(true)`, clear/sanitize process environment variables to a minimal safe allowlist (`PATH`, `HOME`, `LANG`), fix `killpg` PID casting, and audit/reconcile `pre_exec` unsafe code boundary.
+#### 1. Confirmed Exploits: Critical (P0)
+- [ ] **C1: Scope Gate is Optional and Forgeable (`cyberguard-cli`, `cyberguard-dast`, `cyberguard-api`, `cyberguard-net`):**
+  - **Attack:** Omission of `--scope` causes `cli/main.rs:1100-1139` to synthesize an ephemeral unsigned scope authorizing any target. Omission of `--scope-key` accepts forged/unsigned scope YAML files. `ApiConfig::scope_key` is never read (`api/models.rs:149`), and engines never verify HMAC signatures (`api/fuzzer.rs:49-85`). `aegix dast http://10.0.0.5:8080` probes internal hosts while falsely asserting authorization is enforced.
+  - **Fix:** Make `--scope` and `--scope-key` mandatory by default, moving local unverified testing behind `--allow-localhost-unverified`; enforce cryptographic HMAC validation inside `ScopeGate` construction across all network engines.
+- [ ] **C2: OpenAPI `$ref` Arbitrary File Read & Decompression Hang (`cyberguard-api`):**
+  - **Attack:** In `api/parser.rs:28-33, 654-669`, passing a bare filename (e.g. `spec.yaml`) sets `path.parent() == ""`; canonicalization fallback leaves `""`, and `starts_with("")` evaluates to true for every path. An attacker spec referencing `$ref: /etc/passwd` or `$ref: ../../.aws/credentials` leaks host secrets in findings; referencing `$ref: /dev/zero` triggers unbounded reads and process OOM.
+  - **Fix:** Canonicalize base directory with fallback to `std::env::current_dir()`; strictly enforce directory containment (`canonical_target.starts_with(&base_dir)`) and bound file reads with `.take(MAX_SPEC_BYTES)`.
+- [ ] **C3: SSRF to Internal & Cloud Metadata Networks (`cyberguard-net`, `cyberguard-dast`):**
+  - **Attack:** In `net/cidr.rs:105-181`, `is_bogon_or_metadata` omits RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`, including Alibaba IMDS `100.100.100.200`), IPv6 ULA (`fc00::/7` except `fd00:ec2::254`), and 6to4. Domain-only scopes authorize any hostname; redirects in `dast/client.rs:239-250` re-validate through this weak gate. An in-scope endpoint redirecting to cloud metadata yields authenticated probes with caller-supplied headers.
+  - **Fix:** Expand bogon filtering to cover all private, CGNAT, Alibaba metadata, and IPv6 ULA ranges; fail closed on redirects and re-validate resolved IPs against the hardened bogon filter before following.
+- [ ] **C4: MCP Tools Unconfined Path Access (`cyberguard-mcp`):**
+  - **Attack:** In `mcp/executor/facade.rs:62-79, 923-1056, 1075-1108`, `extract_path()` only checks `path.exists()`. An AI agent executing `aegix_scan {"path":"/root/.ssh"}` streams private keys into LLM context; `aegix_fix {"path":"/etc","auto_apply":true}` rewrites system files; `sarif_path: "/proc/self/environ"` leaks process secrets.
+  - **Fix:** Confine MCP tool paths strictly to the workspace root directory; reject paths resolving outside the workspace; enforce read-only execution by default and require explicit confirmation for patch application.
 
-#### 3. Medium Findings (Correctness, Scanner Soundness & Stubs)
-- [ ] **SAST Line Numbers & Inline Suppressions (`cyberguard-sast`, `cyberguard-core`):**
-  - **Issue:** In `cyberguard-sast/src/engine.rs:52-60`, `prefix.lines().count()` strips a trailing `\n`, reporting line - 1 whenever a match starts at column 1 of line >= 2 and misaligning `SuppressionMap::is_suppressed`. In `cyberguard-core/src/suppression.rs`, `parse_line_directive` matches `//` and `#` inside string literals/URLs and treats `// aegix:ignore -- reason` (without a rule ID) as wildcard `*` suppressing all rules.
-  - **Remediation Plan:** Fix line count calculation to properly preserve trailing newlines; ensure suppression parsing only operates on actual comment tokens outside string literals; require explicit rule ID or `--all` flag.
-- [ ] **Stubbed / Non-Functional Features Wiring:**
-  - [ ] **MCP Port Binding (`cyberguard-cli`):** `aegix mcp --port` ignores `--port` and always runs stdio; implement TCP listener when `--port` is supplied.
-  - [ ] **Config File Field Plumbing (`cyberguard-core`, `cyberguard-cli`):** `CyberguardConfig` errors are swallowed via `.unwrap_or_else(|_| CyberguardConfig::default())`, and most config fields (`timeout_seconds`, `max_output_bytes`, `log_level`, `reporting.*`) are unwired; propagate config errors and plumb all fields to engine runners.
-  - [ ] **SCA Advisory Expansion & Lockfile Classification (`cyberguard-sca`):** `cyberguard-sca` ships only 6 hardcoded advisories (3 Cargo, 3 npm), has no PyPI parser, and misclassifies `is_direct` in both Cargo (`source.is_none()` marks all registry deps transitive) and npm (`node_modules/` count marks hoisted transitive deps direct). Expand embedded database and fix direct dependency heuristics.
-  - [ ] **Container Layer Traversal (`cyberguard-container`):** `OciInspector` only reads top-level tar entries and does not traverse `manifest.json` / nested layer tarballs, returning 0 packages on real docker save / OCI archives; implement full manifest layer traversal.
-  - [ ] **DAST Rate Limiting (`cyberguard-dast`):** Plumb `DastEngine::max_rps` to actively throttle HTTP request rates.
-- [ ] **Parser & Rule Inaccuracies:**
-  - [ ] **Schemathesis Flag Bug (`cyberguard-api`):** `cyberguard-api/src/schemathesis.rs`: `config.insecure` passes `--validate-schema=false` instead of disabling TLS verification, ignores `timeout_ms`, and passes `spec_path` without `--` / leading-dash guard.
-  - [ ] **Mobile AXML & Privacy Descriptions (`cyberguard-mobile`):** `parse_axml_string_pool` consumes only one length prefix for UTF-8 strings (corrupting UTF-8 tags/attrs); `CG-MOB-008` never detects missing privacy descriptions; `release_mode` is unused.
-  - [ ] **Cloud & IaC Rules Engine (`cyberguard-cloud`, `cyberguard-iac`):** AWS IAM checks are case-sensitive, ignore `NotAction`/`NotResource`/`Deny`, and miss cross-statement escalation pairs; HCL parser counts raw `{/}` inside strings/comments and breaks on multi-line lists, inline maps, and trailing comments.
-  - [ ] **Secret Masking & Scanner Precision (`cyberguard-secret`):** `mask_secret` exposes up to 6 characters + exact length (4 prefix + 2 suffix), `CG-SEC-SLACK-001` rejects hyphens in multi-segment Slack tokens, and `scan_file_content` only scans single lines (leaving multi-line PEM bodies unmasked).
-  - [ ] **Graph & Threat Modeling Alignment (`cyberguard-graph`, `cyberguard-threat`):** `StandardTelemetryIngester` expects `sec-`/`sast-`/`dast-` prefixes rather than `CG-*` rule IDs; `StandardGraphCorrelator` performs ungrounded Cartesian linking across unrelated nodes; `StandardPathFinder` truncates at `max_paths` in `BTreeMap` order before sorting by risk.
-- [ ] **SARIF & Baseline Inconsistencies:**
-  - [ ] **Deterministic Fingerprint Collisions (`cyberguard-core`):** `SarifResult::compute_deterministic_fingerprint` hashes `rule_id + uri + start_line` without delimiters or `start_column`, collapsing multiple findings on the same line (observed during `aegix scan .`, where `fuzzer.rs:325` emitted 4 alerts with identical fingerprint `e5251f56fe831dce`). Add delimiters and column coordinates.
-  - [ ] **Baseline Filtering Parity Across Formats (`cyberguard-cli`):** `aegix cloud --format json` and `aegix iac --format json` bypass `--baseline` filtering, whereas sarif and terminal apply it; unify baseline filtering across all commands and output formats.
+#### 2. Confirmed Exploits: High (P0/P1)
+- [ ] **H5: SLSA / DSSE Provenance Accepted With Zero Signature Check (`cyberguard-pipeline`):**
+  - **Attack:** In `pipeline/parser.rs:69-85`, `PipelineParser::parse_slsa_or_dsse` decodes `DsseEnvelope.payload` and completely ignores `envelope.signatures`. A forged in-toto attestation claiming a trusted builder and matching digest passes the provenance gate.
+  - **Fix:** Enforce cryptographic signature verification (Ed25519/ECDSA) against trusted builder public keys before accepting provenance assertions.
+- [ ] **H6: Archive Parser Allocation DoS from Attacker-Declared Headers (`cyberguard-mobile`):**
+  - **Attack:** In `mobile/parser.rs:294-332, 813-827, 1071-1092`, a 40-byte ZIP header with `compressed_size = 0xFFFFFFFF` triggers a 4 GiB allocation; AXML `string_count = 0xFFFFFFFF` requests ~32 GiB; resource-map chunk with `chunk_size < 8` underflows `chunk_size - 8` $\to$ debug panic or infinite release loop. A tiny crafted APK crashes CI runners.
+  - **Fix:** Enforce hard allocation ceilings (max 64 MB per entry, max 10,000 entries); add underflow protection for chunk headers; reject oversized archive declarations.
+- [ ] **H7: External Subprocess Runners Bypass Security Controls (`cyberguard-dast`, `cyberguard-api`, `cyberguard-proc`):**
+  - **Attack:** In `dast/nuclei.rs:27-49`, `api/schemathesis.rs:15-68`, and `proc/supervisor.rs:22-27`, `--nuclei` and `--schemathesis` pass raw URLs and headers to subprocesses without ScopeGate enforcement, DNS pinning, or environment sanitization. Subprocesses inherit `CYBERGUARD_SCOPE_KEY`, cloud credentials (`AWS_*`), and `PATH`. Additionally, `config.insecure` wrongly maps to `--validate-schema=false` instead of TLS bypass.
+  - **Fix:** Scrub subprocess environments to a minimal safe allowlist (`PATH`, `HOME`, `LANG`); enforce network namespace / proxy egress controls; map `config.insecure` correctly to `--tls-no-verify`.
+- [ ] **H8: Stored XSS in Standalone HTML Reports (`cyberguard-ui`):**
+  - **Attack:** In `ui/html.rs:90-147, 157`, dynamic fields (`f.file_path`, `rule_id`, `title`, `remediation`, engine tags) are interpolated into HTML using raw `format!`. A repo file named `<img src=x onerror=alert(document.domain)>.py` executes arbitrary JavaScript when an analyst opens the report.
+  - **Fix:** Implement robust contextual HTML entity escaping (`html_escape`) for all dynamic strings rendered into HTML/SVG reports.
+- [ ] **H9: Autonomous AST Code Fixes Making Vulnerabilities Worse (`cyberguard-fix`):**
+  - **Attack:** In `fix/synthesizer/command.rs:41-81`, `sql.rs:39-47`, and `test_gen/python.rs:23-38`: `os.system(user_cmd)` rewrites to `subprocess.run(["sh","-c",user_cmd], shell=False)` (still shell injection, plus missing `import subprocess`); JS `exec()` rewrites to `execFile("cat", [...])` hardcoding an unrelated binary; Go `exec.Command(name)` runs an attacker-chosen binary; SQL patches replace real queries with hardcoded literals; generated regression tests assert properties of literal strings without importing fixed functions, producing green CI runs on broken code.
+  - **Fix:** Redesign patch synthesizers to use genuine parameterized drivers, safe command tokenization arrays, and proper module imports; author integration benchmarks validating patch AST correctness.
+- [ ] **H10: Fabricated Attack Paths & Cartesian Edge Proliferation (`cyberguard-graph`):**
+  - **Attack:** In `graph/correlation.rs:118-131, 149-190, 215-235, 282-301` and `ingestion.rs:51-95`, Cartesian cross-joins connect unrelated vulnerabilities, secrets, and synthetic impact nodes. Ingest classification misses Aegix's own `CG-*` rule IDs, misclassifying findings and fabricating non-existent "exfiltration to cloud" attack graphs.
+  - **Fix:** Ground graph correlation in actual verified call-graph and data-flow edges; map `CG-*` rule prefixes correctly; prune unverified edges.
+- [ ] **H11: DNS Pinning Fail-Open & Multi-Port Validation Bypass (`cyberguard-dast`, `cyberguard-net`):**
+  - **Attack:** In `dast/client.rs:18-53`, `net/engine.rs:114-131`, and `net/scope.rs:288-297`, `PinnedResolver` falls back to live unvalidated DNS on cache miss and keys only by hostname (bracketed IPv6 `[::1]` guarantees a miss). Only `effective_ports.first()` is validated (`--ports 80,22,3389` scans all three), and `authorized_ports` is omitted from HMAC scope signatures.
+  - **Fix:** Fail closed on resolver cache misses; strip IPv6 brackets; validate every port in port scan requests; include `authorized_ports` in HMAC signatures.
+
+#### 3. Medium & Systemic Robustness Issues (P1/P2)
+- [ ] **Detection Suppression & Baseline Collisions:**
+  - `core/suppression.rs:94-163` matches suppression directives inside string literals/URLs, and `// aegix:ignore` without a rule ID becomes wildcard `*`.
+  - `core/sarif.rs:229-245` hashes `rule_id + uri + line` without delimiters or column coordinates, colliding multiple findings on the same line.
+- [ ] **False Assurance & Swallowed Errors:**
+  - `mcp/facade.rs:179-262` uses `if let Ok(...)` for engine calls and swallows baseline errors, falsely returning "✅ No security vulnerabilities detected" when scanners fail.
+- [ ] **Terminal & Prompt Injection:**
+  - Raw unescaped rule IDs, URIs, and banners are printed directly to stdout, allowing ANSI escape sequences and Markdown/LLM prompt injection to reach terminal consoles and AI agents.
+- [ ] **Symlink Escapes & Size Limit Bypasses:**
+  - `sast/walker.rs:52-77`, `secret/engine.rs:129-175`, and `sca/engine.rs:138-169` follow symlinks via `path.is_file()` while using lstat `entry.metadata()`, allowing symlinks to bypass size limits; direct file arguments bypass all filters.
+- [ ] **Resource Exhaustion & Decompression Bombs:**
+  - Unbounded `Retry-After` headers trigger `sleep(u64::MAX)`; reflection checks issue unlimited query probes; OCI layer extraction lacks streaming decompression caps (clarification: OCI does not suffer from arbitrary file write / tar-slip because it does not extract to disk, but it is vulnerable to decompression bombs and PAX/LongName evasion).
+- [ ] **Subprocess Supervisor Concurrency & Safety:**
+  - `proc/supervisor.rs`: unchecked `id as i32`, possible PID recycling race before `killpg`, missing `kill_on_drop(true)`, and `unsafe pre_exec` contradicting zero-unsafe claims.
+
+---
+
+### Execution Roadmap: From Hardened Core to 10/10 Platform
+
+#### Phase 0: Trust & Self-Audit Elimination (P0 — Immediate)
+- Close C1–C4 and H5–H7:
+  - Enforce mandatory scope HMAC verification inside engines; gate localhost behind `--allow-localhost-unverified`.
+  - Enforce strict directory containment and size limits on OpenAPI `$ref`.
+  - Add comprehensive bogon filtering (RFC 1918, CGNAT, Alibaba IMDS 100.100.100.200, IPv6 ULA) and fail-closed redirect re-validation.
+  - Confine MCP tool paths strictly to workspace roots.
+  - Enforce DSSE provenance signature checks.
+  - Cap all parser allocations (ZIP headers, AXML strings, chunk headers).
+  - Isolate external subprocess environments (scrubbed env, no credential leaks).
+- Add regression test fixtures and cargo-fuzz targets for each fix.
+- Reconcile `SECURITY_MODEL.md` and `README.md` with factual architecture.
+
+#### Phase 1: Detection Depth & Scanner Soundness (P1 — Product Value)
+- **SCA Overhaul:** Live OSV.dev and GHSA synchronization with local offline cache and timestamp; expand embedded advisory catalog; support PyPI and Go; fix direct vs transitive heuristics.
+- **Syntax-Aware SAST:** Move beyond pure regex by leveraging tokenizer/AST state machines; implement inter-procedural taint propagation; fix line number calculation and suppression collisions.
+- **Secret Verification:** Provider-specific checksum validation (AWS AKIA, GitHub, Stripe); multi-line PEM handling; reduce masked-character leakage.
+- **Container Scanning:** Traverse `manifest.json` and nested layer tarballs with streaming decompression limits.
+- **DAST Rate Limiting:** Actively enforce `max_rps` throttling and authenticated scan policies.
+
+#### Phase 2: Empirical Benchmarks & Academic Proof (P1/P2 — Developer Trust)
+- Benchmark against OWASP Juice Shop, DVWA, WebGoat, and OWASP Benchmark.
+- Publish head-to-head empirical metrics vs Semgrep, Trivy, and Gitleaks (Precision, Recall, False Positive Rate, Scan Speed per 100k LOC, Peak RSS).
+- Integrate benchmark regression tests into CI.
+
+#### Phase 3: Zero-Friction Adoption & Distribution (P2)
+- Publish multi-arch prebuilt binaries with SHA-256 sums and Cosign signatures.
+- Distribute via crates.io, Homebrew core, Docker Hub / GHCR, and GitHub Marketplace Action.
+- Implement `aegix init` generating configuration, CI workflows, ignore files, and baseline snapshots.
+- Wire all dead configuration fields and implement `aegix mcp --port` TCP listener.
+- Pre-commit scan mode: scan only git-changed files with target runtime < 2 seconds.
+
+#### Phase 4: Developer Workflow Integration (P2)
+- First-class SARIF upload to GitHub Code Scanning with concise PR comment tables.
+- Official VS Code extension providing inline diagnostics and "Fix with Aegix" actions.
+- Hardened MCP server: workspace confinement, read-only defaults, user confirmation on patch application.
+
+#### Phase 5: Verified Autonomous Remediation (P2)
+- Measure AST patch correctness on a benchmark corpus.
+- Guarantee non-destructive syntax-preserving edits with unified diff review.
+- Generate valid, runnable regression tests alongside patches.
+
+---
+
+### Definition of Done for "10/10"
+- **≥90% Recall & ≤5% False Positive Rate** on public benchmarks with published reproducibility data.
+- **Dependency Advisories Never Stale:** Live OSV/GHSA sync with resilient offline fallback.
+- **Install & First Scan in <60 Seconds:** Prebuilt binaries, zero compiler required.
+- **Pre-Commit Scan <2 Seconds:** Incremental scanning of changed files.
+- **Zero Open Critical/High Findings:** 100% resolution of self-audit vulnerabilities.
+- **Seamless Integrations:** Fully functional SARIF, PR bot, VS Code extension, and hardened MCP server.
 
 ### Phase 2.1: Packaging & Universal Distribution
 - [ ] **Multi-Architecture Release Binaries:**
