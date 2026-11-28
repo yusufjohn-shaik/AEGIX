@@ -20,6 +20,7 @@ members = [
     "crates/cyberguard-risk",
     "crates/cyberguard-fix",
     "crates/cyberguard-ui",
+    "crates/cyberguard-dist",
 ]
 resolver = "2"
 
@@ -91,6 +92,7 @@ cyberguard-graph = { path = "crates/cyberguard-graph" }
 cyberguard-risk = { path = "crates/cyberguard-risk" }
 cyberguard-fix = { path = "crates/cyberguard-fix" }
 cyberguard-ui = { path = "crates/cyberguard-ui" }
+cyberguard-dist = { path = "crates/cyberguard-dist" }
 base64 = "0.22"
 plist = "1.10"
 quick-xml = "0.42"

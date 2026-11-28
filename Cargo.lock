@@ -449,6 +449,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cyberguard-dist"
+version = "0.9.0"
+dependencies = [
+ "chrono",
+ "cyberguard-core",
+ "flate2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "cyberguard-fix"
 version = "0.9.0"
 dependencies = [
