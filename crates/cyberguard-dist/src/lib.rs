@@ -9,6 +9,7 @@ pub mod manifest;
 pub mod models;
 pub mod package;
 pub mod traits;
+pub mod update;
 
 pub use archive::DeterministicTarGzPackager;
 pub use error::DistError;
@@ -20,3 +21,4 @@ pub use package::DefaultPackageGenerator;
 pub use traits::{
     ArchivePackager, ManifestBuilder, PackageGenerator, ReleaseVerifier, UpdateManager,
 };
+pub use update::AtomicUpdateEngine;
