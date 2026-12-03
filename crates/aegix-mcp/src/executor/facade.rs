@@ -13,7 +13,7 @@ use aegix_dist::{
     DefaultManifestEngine, DefaultPackageGenerator, PackageGenerator, PackageMetadata,
     ReleaseManifest, ReleaseVerifier, TargetTriple,
 };
-use aegix_fix::{FixEngine, FixScanOptions, RemediationEngine};
+use aegix_fix::{FixEngine, FixScanOptions, RemediationEngine, RemediationPlan};
 use aegix_graph::{
     AttackGraph, ChokePointAnalyzer, GraphCorrelator, GraphExporter, JsonExporter, MermaidExporter,
     PathFinder, SarifExporter, StandardChokePointAnalyzer, StandardGraphCorrelator,
@@ -45,12 +45,81 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_FINDINGS_LIMIT: usize = 50;
 
 /// Aegix in-process multi-engine facade executing MCP tool calls.
-#[derive(Clone, Default)]
-pub struct AegixEngineFacade;
+///
+/// Every path argument is confined to `workspace_root`, and filesystem writes
+/// are disabled unless the facade is explicitly constructed as writable.
+#[derive(Clone)]
+pub struct AegixEngineFacade {
+    workspace_root: PathBuf,
+    read_only: bool,
+}
+
+impl Default for AegixEngineFacade {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl AegixEngineFacade {
+    /// Constructs a read-only facade confined to the current working directory.
     pub fn new() -> Self {
-        Self
+        let workspace_root = std::env::current_dir()
+            .ok()
+            .and_then(|p| p.canonicalize().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self {
+            workspace_root,
+            read_only: true,
+        }
+    }
+
+    /// Constructs a read-only facade confined to an explicit workspace root.
+    pub fn with_workspace(root: impl AsRef<Path>) -> Result<Self, McpError> {
+        let root = root.as_ref();
+        let workspace_root = root.canonicalize().map_err(|e| {
+            McpError::WorkspaceViolation(format!(
+                "Workspace root '{}' cannot be resolved: {e}",
+                root.display()
+            ))
+        })?;
+
+        if !workspace_root.is_dir() {
+            return Err(McpError::WorkspaceViolation(format!(
+                "Workspace root '{}' is not a directory",
+                workspace_root.display()
+            )));
+        }
+
+        if workspace_root.parent().is_none() {
+            return Err(McpError::WorkspaceViolation(
+                "Refusing to use the filesystem root as the MCP workspace. Choose a project directory."
+                    .to_string(),
+            ));
+        }
+
+        Ok(Self {
+            workspace_root,
+            read_only: true,
+        })
+    }
+
+    /// Enables or disables filesystem writes for remediation tools.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// Canonical workspace root that every tool path must stay within.
+    #[must_use]
+    pub fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+
+    /// Whether patch application is disabled.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Extract an optional integer limit argument, defaulting to `DEFAULT_FINDINGS_LIMIT`.
@@ -62,8 +131,36 @@ impl AegixEngineFacade {
             .unwrap_or(DEFAULT_FINDINGS_LIMIT)
     }
 
-    /// Extract a required string path argument.
+    /// Resolve a user-supplied path and enforce workspace confinement.
+    fn resolve_workspace_path(&self, raw: &str, label: &str) -> Result<PathBuf, CallToolResult> {
+        let candidate = PathBuf::from(raw);
+        let joined = if candidate.is_absolute() {
+            candidate
+        } else {
+            self.workspace_root.join(&candidate)
+        };
+
+        let canonical = joined.canonicalize().map_err(|e| {
+            CallToolResult::failure(format!(
+                "Target {label} '{}' does not exist or cannot be resolved: {e}",
+                raw
+            ))
+        })?;
+
+        if !canonical.starts_with(&self.workspace_root) {
+            return Err(CallToolResult::failure(format!(
+                "Access denied: {label} '{}' resolves outside the MCP workspace '{}'. Restart the server with --workspace to authorize a different root.",
+                raw,
+                self.workspace_root.display()
+            )));
+        }
+
+        Ok(canonical)
+    }
+
+    /// Extract a required string path argument confined to the workspace.
     fn extract_path(
+        &self,
         args: &Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Result<PathBuf, CallToolResult> {
         let path_str = args
@@ -71,15 +168,63 @@ impl AegixEngineFacade {
             .and_then(|m| m.get("path"))
             .and_then(|v| v.as_str())
             .unwrap_or(".");
+        self.resolve_workspace_path(path_str, "path")
+    }
 
-        let path = PathBuf::from(path_str);
-        if !path.exists() {
-            return Err(CallToolResult::failure(format!(
-                "Target path '{}' does not exist on local filesystem.",
-                path_str
-            )));
+    /// Extract an optional path argument confined to the workspace.
+    fn extract_optional_path(
+        &self,
+        args: &Option<serde_json::Map<String, serde_json::Value>>,
+        key: &str,
+        label: &str,
+    ) -> Result<Option<PathBuf>, CallToolResult> {
+        match args
+            .as_ref()
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_str())
+        {
+            Some(raw) => self.resolve_workspace_path(raw, label).map(Some),
+            None => Ok(None),
         }
-        Ok(path)
+    }
+
+    /// Refuse remediation plans whose read or write targets escape the workspace.
+    fn validate_remediation_plan(&self, plan: &RemediationPlan) -> Result<(), String> {
+        for patch in &plan.patches {
+            let canonical = patch.file_path.canonicalize().map_err(|e| {
+                format!(
+                    "Refusing remediation: cannot resolve patch target '{}': {e}",
+                    patch.file_path.display()
+                )
+            })?;
+            if !canonical.starts_with(&self.workspace_root) {
+                return Err(format!(
+                    "Refusing remediation: patch target '{}' resolves outside the MCP workspace '{}'.",
+                    patch.file_path.display(),
+                    self.workspace_root.display()
+                ));
+            }
+        }
+
+        for test in &plan.tests {
+            let canonical_target = test.target_file.canonicalize().map_err(|e| {
+                format!(
+                    "Refusing remediation: cannot resolve generated-test target '{}': {e}",
+                    test.target_file.display()
+                )
+            })?;
+            if !canonical_target.starts_with(&self.workspace_root)
+                || !test.test_file_path.starts_with(&self.workspace_root)
+            {
+                return Err(format!(
+                    "Refusing remediation: generated test path '{}' escapes the MCP workspace '{}'.",
+                    test.test_file_path.display(),
+                    self.workspace_root.display()
+                ));
+            }
+        }
+
+        Ok(())
     }
 
     /// Format a collection of SarifResults into structured Markdown telemetry.
@@ -168,7 +313,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -254,18 +399,15 @@ impl AegixEngineFacade {
         }
 
         // Apply baseline filtering if provided
-        let baseline_path = args
-            .as_ref()
-            .and_then(|m| m.get("baseline"))
-            .and_then(|v| v.as_str());
+        let baseline_path = match self.extract_optional_path(&args, "baseline", "baseline") {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
 
         let mut suppressed = 0;
-        if let Some(base_str) = baseline_path {
-            let base_file = Path::new(base_str);
-            if base_file.exists() {
-                if let Ok(baseline) = AegixBaseline::load_from_path(base_file) {
-                    suppressed = baseline.filter_results(&mut all_findings);
-                }
+        if let Some(base_file) = baseline_path {
+            if let Ok(baseline) = AegixBaseline::load_from_path(&base_file) {
+                suppressed = baseline.filter_results(&mut all_findings);
             }
         }
 
@@ -285,7 +427,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -315,7 +457,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -337,7 +479,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -361,7 +503,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -385,7 +527,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -420,7 +562,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -458,7 +600,7 @@ impl AegixEngineFacade {
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -706,7 +848,7 @@ USER appuser
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -825,7 +967,7 @@ USER appuser
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -928,7 +1070,7 @@ USER appuser
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -950,6 +1092,13 @@ USER appuser
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
+        if auto_apply && self.read_only {
+            return CallToolResult::failure(
+                "Refusing to write patches: the MCP server is read-only by default. Restart it with `aegix mcp --allow-write` to permit remediation writes."
+                    .to_string(),
+            );
+        }
+
         let generate_tests = args
             .as_ref()
             .and_then(|m| m.get("generate_tests"))
@@ -966,11 +1115,10 @@ USER appuser
                     .collect::<Vec<String>>()
             });
 
-        let sarif_path = args
-            .as_ref()
-            .and_then(|m| m.get("sarif_path"))
-            .and_then(|v| v.as_str())
-            .map(PathBuf::from);
+        let sarif_path = match self.extract_optional_path(&args, "sarif_path", "SARIF report") {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
 
         let options = FixScanOptions {
             sarif_path: sarif_path.clone(),
@@ -1003,6 +1151,10 @@ USER appuser
                 return CallToolResult::failure(format!("Remediation planning failed: {}", e))
             }
         };
+
+        if let Err(msg) = self.validate_remediation_plan(&plan) {
+            return CallToolResult::failure(msg);
+        }
 
         let mut out = String::new();
         out.push_str(&format!(
@@ -1065,7 +1217,7 @@ USER appuser
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> CallToolResult {
-        let path = match Self::extract_path(&args) {
+        let path = match self.extract_path(&args) {
             Ok(p) => p,
             Err(fail) => return fail,
         };
@@ -1076,11 +1228,10 @@ USER appuser
             .and_then(|v| v.as_str())
             .unwrap_or("summary");
 
-        let sarif_path = args
-            .as_ref()
-            .and_then(|m| m.get("sarif_path"))
-            .and_then(|v| v.as_str())
-            .map(PathBuf::from);
+        let sarif_path = match self.extract_optional_path(&args, "sarif_path", "SARIF report") {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
 
         let (sarif_log, target_str) = if let Some(ref sp) = sarif_path {
             match std::fs::read_to_string(sp) {
@@ -1192,12 +1343,21 @@ USER appuser
                         )
                     }
                 };
+                let manifest_path = match self.resolve_workspace_path(manifest_path_str, "manifest")
+                {
+                    Ok(p) => p,
+                    Err(fail) => return fail,
+                };
                 let target_dir_str = args
                     .get("target_dir")
                     .and_then(|v| v.as_str())
                     .unwrap_or(".");
-                let manifest_path = Path::new(manifest_path_str);
-                let manifest_content = match std::fs::read_to_string(manifest_path) {
+                let target_dir =
+                    match self.resolve_workspace_path(target_dir_str, "target directory") {
+                        Ok(p) => p,
+                        Err(fail) => return fail,
+                    };
+                let manifest_content = match std::fs::read_to_string(&manifest_path) {
                     Ok(c) => c,
                     Err(e) => {
                         return CallToolResult::failure(format!(
@@ -1216,7 +1376,7 @@ USER appuser
                     }
                 };
                 let verifier = DefaultManifestEngine;
-                match verifier.verify_manifest_assets(&manifest, Path::new(target_dir_str)) {
+                match verifier.verify_manifest_assets(&manifest, &target_dir) {
                     Ok(verified) => {
                         let res = serde_json::json!({
                             "status": "verified",

@@ -37,7 +37,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** While all 21 module crates compile and pass workspace test suites, Aegix is currently completing **Phase 0 self-audit security hardening** (`C1–C4`, `H5–H11` in [TODO.md](TODO.md#L91-L212)) — including mandatory engine-level Scope Gate verification, OpenAPI `$ref` confinement, MCP workspace sandboxing, HTML report escaping, and AST fix synthesizer upgrades — ahead of general production release.
+> **Security Hardening Status:** Aegix is completing **Phase 0 self-audit security hardening** (`C1–C4`, `H5–H11` in [TODO.md](TODO.md#L91-L212)) — including mandatory engine-level Scope Gate verification, OpenAPI `$ref` confinement, MCP workspace sandboxing, HTML report escaping, and AST fix synthesizer upgrades — ahead of general production release.
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
@@ -56,7 +56,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ⚠️** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE envelope unwrapper & SLSA check *(H5 signature check open)* |
 | **Mobile Application Security** | Module 14 | **IMPLEMENTED ⚠️** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor (`aegix mobile`) *(H6 allocation caps open)* |
 | **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
-| **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ⚠️** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools *(C4 path confinement open)* |
+| **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
 | **Attack Path Graph** | Module 17 | **IMPLEMENTED ⚠️** | `aegix-graph`, in-memory directed graph correlating entrypoints to impacts (`aegix trace`, Mermaid/SARIF/JSON) *(H10 tuning open)* |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
 | **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ⚠️** | `aegix-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), unified diffs & test gen (`aegix fix`) *(H9 overhaul open)* |
@@ -192,6 +192,33 @@ Audit active web applications and APIs for security misconfigurations, sensitive
 
 ```bash
 ./target/release/aegix dast http://127.0.0.1:8080 --scope tests/fixtures/network-scope/.security-scope.yaml --scope-key fixture-secret-key-2026
+```
+
+### 6. Connect an AI Coding Agent over MCP
+
+Aegix exposes its engines as 14 MCP tools over stdio. Tool paths are confined to the workspace root, and the server is **read-only by default**:
+
+```bash
+# Read-only: scans work, but aegix_fix cannot write patches
+aegix mcp --workspace /path/to/project
+
+# Opt in to remediation writes (aegix_fix auto_apply)
+aegix mcp --workspace /path/to/project --allow-write
+```
+
+Every path argument is canonicalized and checked against the workspace root. Absolute paths outside it, `../` traversal, and symlinks that resolve outside are rejected. This prevents an AI agent — or a prompt injection — from scanning `/root/.ssh` or rewriting system files.
+
+Example Claude Desktop / Cursor configuration:
+
+```json
+{
+  "mcpServers": {
+    "aegix": {
+      "command": "/absolute/path/to/aegix",
+      "args": ["mcp", "--workspace", "/absolute/path/to/project"]
+    }
+  }
+}
 ```
 
 ---

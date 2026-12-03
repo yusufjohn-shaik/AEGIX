@@ -116,10 +116,11 @@ async fn test_call_explain_rule() {
 
 #[tokio::test]
 async fn test_call_sast_and_secrets_on_fixtures() {
-    let facade = AegixEngineFacade::new();
     let temp_dir = std::env::temp_dir().join(format!("aegix_mcp_exec_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).expect("create test dir");
+    let facade =
+        AegixEngineFacade::with_workspace(&temp_dir).expect("temp dir is a valid workspace");
 
     // 1. Create a file with SQL injection and command injection
     let code_file = temp_dir.join("app.py");
@@ -205,10 +206,12 @@ def handler(user_input):
 
 #[tokio::test]
 async fn test_call_aegix_fix_dry_run_and_auto() {
-    let facade = AegixEngineFacade::new();
     let temp_dir = std::env::temp_dir().join(format!("aegix_mcp_fix_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).expect("create test dir");
+    let facade = AegixEngineFacade::with_workspace(&temp_dir)
+        .expect("temp dir is a valid workspace")
+        .with_read_only(false);
 
     let py_file = temp_dir.join("vuln.py");
     let original_code = "def get_user(db, user_id):\n    query = \"SELECT * FROM users WHERE id = '\" + user_id + \"'\"\n    return db.execute(query)\n";
@@ -275,11 +278,12 @@ async fn test_call_aegix_fix_dry_run_and_auto() {
 
 #[tokio::test]
 async fn test_call_aegix_report() {
-    let facade = AegixEngineFacade::new();
     let temp_dir =
         std::env::temp_dir().join(format!("aegix_mcp_report_test_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).expect("create test dir");
+    let facade =
+        AegixEngineFacade::with_workspace(&temp_dir).expect("temp dir is a valid workspace");
 
     let py_file = temp_dir.join("vuln.py");
     fs::write(

@@ -33,6 +33,9 @@ pub enum McpError {
     #[error("Internal server error: {0}")]
     InternalError(String),
 
+    #[error("Workspace confinement error: {0}")]
+    WorkspaceViolation(String),
+
     #[error("Tool not found: '{0}'")]
     ToolNotFound(String),
 
@@ -61,6 +64,7 @@ impl McpError {
             Self::MethodNotFound(_) | Self::ToolNotFound(_) => CODE_METHOD_NOT_FOUND,
             Self::InvalidParams(_) => CODE_INVALID_PARAMS,
             Self::InternalError(_) | Self::Serialization(_) => CODE_INTERNAL_ERROR,
+            Self::WorkspaceViolation(_) => CODE_INVALID_PARAMS,
             Self::ResourceNotFound(_) => CODE_RESOURCE_NOT_FOUND,
             Self::PromptNotFound(_) => CODE_PROMPT_NOT_FOUND,
             Self::TransportError(_) | Self::Transport(_) => CODE_TRANSPORT_ERROR,

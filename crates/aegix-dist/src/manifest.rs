@@ -11,7 +11,7 @@ use semver::Version;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Engine responsible for calculating hashes, creating manifests, and verifying integrity.
 #[derive(Debug, Default, Clone, Copy)]
@@ -111,6 +111,17 @@ impl ReleaseVerifier for DefaultManifestEngine {
     ) -> Result<Vec<String>, DistError> {
         let mut verified = Vec::new();
         for asset in &manifest.assets {
+            // Reject manifest asset names that traverse outside the target directory.
+            let mut components = Path::new(&asset.file_name).components();
+            let is_plain_file_name = matches!(components.next(), Some(Component::Normal(_)))
+                && components.next().is_none();
+            if !is_plain_file_name {
+                return Err(DistError::InvalidManifest(format!(
+                    "Asset file name '{}' must be a plain file name without path separators or traversal.",
+                    asset.file_name
+                )));
+            }
+
             let asset_path = base_dir.join(&asset.file_name);
             if !asset_path.exists() {
                 return Err(DistError::NotFound(asset_path));
@@ -229,6 +240,35 @@ mod tests {
         let verified = engine.verify_manifest_assets(&manifest, &temp_dir).unwrap();
         assert_eq!(verified.len(), 2);
         assert!(verified.contains(&"aegix-v0.9.1-x86_64-musl.tar.gz".to_string()));
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_manifest_asset_traversal_rejected() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("aegix_dist_traversal_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let engine = DefaultManifestEngine;
+        let manifest = engine.create_manifest(
+            "0.9.1",
+            "123456789abc",
+            "0.9.0",
+            vec![ReleaseAsset {
+                file_name: "../../etc/passwd".to_string(),
+                target_triple: TargetTriple::X86_64UnknownLinuxMusl,
+                sha256: "00".repeat(32),
+                sha512: "00".repeat(64),
+                size_bytes: 1,
+            }],
+        );
+
+        let err = engine
+            .verify_manifest_assets(&manifest, &temp_dir)
+            .expect_err("path traversal in asset name must be rejected");
+        assert!(matches!(err, DistError::InvalidManifest(_)));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

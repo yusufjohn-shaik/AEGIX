@@ -30,6 +30,15 @@ impl Default for McpRouter {
 }
 
 impl McpRouter {
+    /// Constructs a router with a custom tool executor and the default catalogs.
+    pub fn with_facade(facade: AegixEngineFacade) -> Self {
+        Self::new(
+            Arc::new(facade),
+            Arc::new(AegixResourceCatalog::new()),
+            Arc::new(AegixPromptCatalog::new()),
+        )
+    }
+
     /// Constructs a router with explicit providers.
     pub fn new(
         tool_executor: Arc<dyn ToolExecutor>,

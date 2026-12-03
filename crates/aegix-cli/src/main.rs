@@ -722,6 +722,14 @@ pub struct McpArgs {
     /// Optional port to serve MCP over Server-Sent Events (SSE)
     #[arg(long)]
     pub port: Option<u16>,
+
+    /// Workspace root directory that MCP tool paths are confined to (defaults to current directory)
+    #[arg(long, value_name = "DIR")]
+    pub workspace: Option<PathBuf>,
+
+    /// Allow MCP tools to write remediation patches to disk (read-only by default)
+    #[arg(long)]
+    pub allow_write: bool,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -2341,7 +2349,15 @@ async fn main() -> anyhow::Result<()> {
                     port
                 );
             }
-            aegix_mcp::server::run_stdio_server().await?;
+
+            let workspace = match args.workspace {
+                Some(ref path) => path.clone(),
+                None => std::env::current_dir()?,
+            };
+            let facade = aegix_mcp::AegixEngineFacade::with_workspace(&workspace)?
+                .with_read_only(!args.allow_write);
+            let router = aegix_mcp::McpRouter::with_facade(facade);
+            aegix_mcp::server::run_server(aegix_mcp::StdioTransport::stdio(), router).await?;
         }
         Some(Commands::Dist(args)) => {
             use aegix_dist::*;
