@@ -276,7 +276,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
     - Precision, Recall, and False Positive Rate (FPR).
 
 ### Phase 2.3: Community & OpenSSF Standards
-- [ ] **30-Second Terminal Demo:** Clean asciinema / GIF recording showing installation, instant scan, vulnerability discovery, and SARIF output.
+- [x] **30-Second Terminal Demo:** Clean asciinema / GIF recording showing installation, instant scan, vulnerability discovery, and SARIF output. *(Closed 2026-12-03: added `assets/demo.gif` + 3 working workflow GIFs in `README.md`)*
 - [ ] **Documentation Portal:** Comprehensive documentation site with quickstarts, complete rule reference catalog, and CI/CD copy-paste workflows.
 - [ ] **Rule Authoring Guide:** Step-by-step documentation on how community contributors can write and submit new YAML declarative rules.
 - [ ] **Curated Community Backlog:** Create 20+ `good first issue` tickets for community rule authors.
@@ -348,9 +348,9 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 ### 3.1 December Release Gate — Must-Have Security
 
 - [ ] Close **C1–C4** from Phase 2.0:
-  - [ ] Mandatory `--scope` + HMAC verification inside every network engine; local unverified testing only behind an explicit `--allow-localhost-unverified` flag.
+  - [x] Mandatory `--scope` + HMAC verification inside every network engine; local unverified testing only behind an explicit `--allow-localhost-unverified` flag. *(Closed 2026-12-03 in `f2c6668`)*
   - [ ] Canonicalize and confine OpenAPI `$ref` resolution; bound all spec reads.
-  - [ ] Expand bogon filtering to RFC 1918, CGNAT `100.64.0.0/10`, Alibaba IMDS `100.100.100.200`, IPv6 ULA `fc00::/7`, 6to4; fail closed on redirects.
+  - [x] Expand bogon filtering to RFC 1918, CGNAT `100.64.0.0/10`, Alibaba IMDS `100.100.100.200`, IPv6 ULA `fc00::/7`, 6to4; fail closed on redirects. *(Closed 2026-12-03 in `f2c6668`)*
   - [ ] Confine MCP tool paths to workspace roots; read-only by default; explicit confirmation for writes.
 - [ ] Close **H5–H11** from Phase 2.0:
   - [ ] DSSE/SLSA signature verification or fail-closed "unverified" status.
@@ -359,7 +359,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - [ ] Contextual HTML escaping in all reports.
   - [ ] Correct fix synthesizers; disable unsafe auto-fixes until proven.
   - [ ] Ground graph edges in real call/data-flow evidence; map `CG-*` IDs correctly.
-  - [ ] Fail-closed DNS pinning; validate every port; include `authorized_ports` in HMAC signatures.
+  - [x] Fail-closed DNS pinning; validate every port; include `authorized_ports` in HMAC signatures. *(Closed 2026-12-03 in `f2c6668`)*
 - [ ] Fix suppression/baseline collisions, symlink escapes, unbounded readers, and UTF-8 boundary panics from Phase 2.0.
 - [ ] Add paired known-bad/known-good regression fixtures for every security rule and every P0 fix.
 - [ ] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
@@ -390,7 +390,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] Start an independent penetration test; publish the summary when complete (completion can be January).
 - [ ] Add a `TRADEMARK.md` policy for forks and a clear Apache 2.0 / commercial boundary.
 - [ ] Add `GOVERNANCE.md`, `MAINTAINERS.md`, and a release cadence.
-- [ ] Add issue/PR templates, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and DCO enforcement.
+- [x] Add issue/PR templates, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and DCO enforcement.
 - [ ] Add `FUNDING.yml` and sponsor acknowledgments.
 
 ### 3.4 December Release Gate — Sponsorship
