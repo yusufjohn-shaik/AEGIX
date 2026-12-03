@@ -1,3 +1,4 @@
+use crate::dsse::TrustedKeyRing;
 use crate::error::PipelineError;
 use crate::models::{PipelineDocument, PipelineFinding, PipelineReport};
 use crate::parser::PipelineParser;
@@ -17,6 +18,7 @@ use walkdir::WalkDir;
 pub struct PipelineEngine {
     baseline: Option<AegixBaseline>,
     trusted_builders: Vec<String>,
+    trusted_keys: TrustedKeyRing,
     expected_source_repo: Option<String>,
     workflow_auditor: Box<dyn WorkflowAuditor>,
     slsa_auditor: Box<dyn SlsaAuditor>,
@@ -33,6 +35,7 @@ impl PipelineEngine {
         Self {
             baseline: None,
             trusted_builders: Vec::new(),
+            trusted_keys: TrustedKeyRing::default(),
             expected_source_repo: None,
             workflow_auditor: Box::new(DefaultWorkflowAuditor),
             slsa_auditor: Box::new(DefaultSlsaAuditor),
@@ -47,6 +50,22 @@ impl PipelineEngine {
     pub fn with_trusted_builder(mut self, builder: impl Into<String>) -> Self {
         self.trusted_builders.push(builder.into());
         self
+    }
+
+    /// Trust DSSE signatures from the keys in this keyring.
+    #[must_use]
+    pub fn with_trusted_keyring(mut self, keyring: TrustedKeyRing) -> Self {
+        self.trusted_keys = keyring;
+        self
+    }
+
+    /// Load a trusted builder keyring from a JSON file.
+    pub fn with_trusted_keyring_file(
+        mut self,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, PipelineError> {
+        self.trusted_keys = TrustedKeyRing::from_file(path)?;
+        Ok(self)
     }
 
     pub fn with_expected_source_repo(mut self, repo: impl Into<String>) -> Self {
@@ -220,7 +239,7 @@ impl PipelineScanner for PipelineEngine {
         path: &Path,
         artifact_path: Option<&Path>,
     ) -> Result<PipelineReport, PipelineError> {
-        let doc = PipelineParser::parse_file(path)?;
+        let doc = PipelineParser::parse_file_with_keys(path, Some(&self.trusted_keys))?;
         let mut all_findings = Vec::new();
         let mut total_jobs = 0;
         let mut total_steps = 0;
@@ -296,7 +315,9 @@ impl PipelineScanner for PipelineEngine {
                 .to_ascii_lowercase();
 
             if ext == "yaml" || ext == "yml" || ext == "json" {
-                if let Ok(doc) = PipelineParser::parse_file(path) {
+                if let Ok(doc) =
+                    PipelineParser::parse_file_with_keys(path, Some(&self.trusted_keys))
+                {
                     docs_scanned += 1;
                     if let Some(workflow) = &doc.workflow {
                         total_jobs += workflow.jobs.len();
@@ -352,7 +373,8 @@ impl PipelineScanner for PipelineEngine {
             });
         }
 
-        let doc = PipelineParser::parse_str(&content, path_hint)?;
+        let doc =
+            PipelineParser::parse_str_with_keys(&content, path_hint, Some(&self.trusted_keys))?;
         self.scan(&[doc]).await
     }
 }

@@ -1,5 +1,5 @@
 use crate::error::PipelineError;
-use crate::models::{PipelineFinding, PipelineRuleId, SlsaStatement};
+use crate::models::{PipelineFinding, PipelineRuleId, ProvenanceVerification, SlsaStatement};
 use crate::parser::PipelineParser;
 use crate::traits::SlsaAuditor;
 use sha2::{Digest, Sha256};
@@ -17,6 +17,50 @@ impl SlsaAuditor for DefaultSlsaAuditor {
         expected_source_repo: Option<&str>,
     ) -> Result<Vec<PipelineFinding>, PipelineError> {
         let mut findings = Vec::new();
+
+        // --------------------------------------------------------------------
+        // CG-PIPE-011: Unsigned or Unverifiable SLSA Provenance
+        // --------------------------------------------------------------------
+        let (line, col) = PipelineParser::calculate_line_hint(raw_content, "signature");
+        match &statement.verification {
+            ProvenanceVerification::Verified { .. } => {}
+            ProvenanceVerification::Unsigned => {
+                findings.push(Self::build_finding(
+                    PipelineRuleId::CgPipe011,
+                    file_path,
+                    line,
+                    col,
+                    "/signatures",
+                    "SLSA provenance is a bare in-toto statement with no DSSE signature. Its builder identity and subject digests are unauthenticated.".to_string(),
+                    "Wrap provenance in a DSSE envelope signed by a trusted builder key and verify it with --trusted-keyring.".to_string(),
+                ));
+            }
+            ProvenanceVerification::Unverified(reason) => {
+                findings.push(Self::build_finding(
+                    PipelineRuleId::CgPipe011,
+                    file_path,
+                    line,
+                    col,
+                    "/signatures",
+                    format!(
+                        "DSSE provenance signature could not be verified: {}.",
+                        reason
+                    ),
+                    "Configure at least one trusted builder public key via --trusted-keyring before accepting provenance.".to_string(),
+                ));
+            }
+            ProvenanceVerification::Invalid(reason) => {
+                findings.push(Self::build_finding(
+                    PipelineRuleId::CgPipe011,
+                    file_path,
+                    line,
+                    col,
+                    "/signatures",
+                    format!("DSSE provenance signature verification failed: {}.", reason),
+                    "Reject the attestation and regenerate it from a trusted builder. Rotate the signing key if compromise is suspected.".to_string(),
+                ));
+            }
+        }
 
         // --------------------------------------------------------------------
         // CG-PIPE-008: SLSA Artifact Digest Mismatch

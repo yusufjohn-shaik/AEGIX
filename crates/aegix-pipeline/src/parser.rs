@@ -1,6 +1,8 @@
+use crate::dsse::TrustedKeyRing;
 use crate::error::PipelineError;
 use crate::models::{
-    DsseEnvelope, PipelineDocument, PipelineFormat, SlsaStatement, WorkflowDefinition,
+    DsseEnvelope, PipelineDocument, PipelineFormat, ProvenanceVerification, SlsaStatement,
+    WorkflowDefinition,
 };
 use base64::prelude::*;
 use std::fs::File;
@@ -13,6 +15,14 @@ pub struct PipelineParser;
 
 impl PipelineParser {
     pub fn parse_file(path: &Path) -> Result<PipelineDocument, PipelineError> {
+        Self::parse_file_with_keys(path, None)
+    }
+
+    /// Parse a pipeline file, verifying DSSE provenance against trusted keys.
+    pub fn parse_file_with_keys(
+        path: &Path,
+        trusted_keys: Option<&TrustedKeyRing>,
+    ) -> Result<PipelineDocument, PipelineError> {
         let mut file = File::open(path)?;
         let metadata = file.metadata()?;
         let size = metadata.len() as usize;
@@ -26,10 +36,19 @@ impl PipelineParser {
 
         let mut content = String::with_capacity(size);
         file.read_to_string(&mut content)?;
-        Self::parse_str(&content, path)
+        Self::parse_str_with_keys(&content, path, trusted_keys)
     }
 
     pub fn parse_str(content: &str, path_hint: &Path) -> Result<PipelineDocument, PipelineError> {
+        Self::parse_str_with_keys(content, path_hint, None)
+    }
+
+    /// Parse pipeline content, verifying DSSE provenance against trusted keys.
+    pub fn parse_str_with_keys(
+        content: &str,
+        path_hint: &Path,
+        trusted_keys: Option<&TrustedKeyRing>,
+    ) -> Result<PipelineDocument, PipelineError> {
         let format = Self::detect_format(content, path_hint)?;
         match format {
             PipelineFormat::GitHubActions => {
@@ -54,7 +73,7 @@ impl PipelineParser {
                 })
             }
             PipelineFormat::SlsaProvenance => {
-                let slsa = Self::parse_slsa_or_dsse(content)?;
+                let slsa = Self::parse_slsa_or_dsse_with_keys(content, trusted_keys)?;
                 Ok(PipelineDocument {
                     format,
                     file_path: path_hint.display().to_string(),
@@ -67,20 +86,39 @@ impl PipelineParser {
     }
 
     pub fn parse_slsa_or_dsse(content: &str) -> Result<SlsaStatement, PipelineError> {
+        Self::parse_slsa_or_dsse_with_keys(content, None)
+    }
+
+    /// Parse a DSSE envelope or bare in-toto statement and record its verification state.
+    ///
+    /// A DSSE envelope is never accepted on the strength of its payload alone: the
+    /// signature must match one of the operator's trusted builder keys. Bare in-toto
+    /// statements carry no signature and are marked [`ProvenanceVerification::Unsigned`].
+    pub fn parse_slsa_or_dsse_with_keys(
+        content: &str,
+        trusted_keys: Option<&TrustedKeyRing>,
+    ) -> Result<SlsaStatement, PipelineError> {
         let trimmed = content.trim_start();
         // Check if this is a DSSE envelope wrapping an in-toto statement
         if let Ok(envelope) = serde_json::from_str::<DsseEnvelope>(trimmed) {
             if envelope.payload_type.contains("in-toto") || !envelope.payload.is_empty() {
                 let decoded_bytes = BASE64_STANDARD.decode(envelope.payload.trim())?;
                 let decoded_str = String::from_utf8_lossy(&decoded_bytes);
-                if let Ok(stmt) = serde_json::from_str::<SlsaStatement>(&decoded_str) {
-                    return Ok(stmt);
+                if let Ok(mut statement) = serde_json::from_str::<SlsaStatement>(&decoded_str) {
+                    statement.verification = match trusted_keys {
+                        Some(keys) if !keys.is_empty() => keys.verify(&envelope, &decoded_bytes),
+                        _ => ProvenanceVerification::Unverified(
+                            "no trusted builder keys configured".to_string(),
+                        ),
+                    };
+                    return Ok(statement);
                 }
             }
         }
 
-        // Direct in-toto statement JSON
-        let statement: SlsaStatement = serde_json::from_str(trimmed)?;
+        // Direct in-toto statement JSON: no envelope, therefore no signature.
+        let mut statement: SlsaStatement = serde_json::from_str(trimmed)?;
+        statement.verification = ProvenanceVerification::Unsigned;
         Ok(statement)
     }
 

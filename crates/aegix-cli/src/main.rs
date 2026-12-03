@@ -426,6 +426,10 @@ pub struct PipelineArgs {
     #[arg(long, value_name = "BUILDER_URI")]
     pub trusted_builder: Vec<String>,
 
+    /// JSON keyring of trusted SLSA builder public keys for DSSE signature verification
+    #[arg(long, value_name = "FILE")]
+    pub trusted_keyring: Option<PathBuf>,
+
     /// Expected official source repository URL to verify in SLSA materials
     #[arg(long, value_name = "REPO_URL")]
     pub expected_repo: Option<String>,
@@ -1580,6 +1584,9 @@ async fn main() -> anyhow::Result<()> {
 
             for tb in &args.trusted_builder {
                 engine = engine.with_trusted_builder(tb);
+            }
+            if let Some(ref keyring_path) = args.trusted_keyring {
+                engine = engine.with_trusted_keyring_file(keyring_path)?;
             }
             if let Some(ref repo) = args.expected_repo {
                 engine = engine.with_expected_source_repo(repo);

@@ -533,7 +533,27 @@ impl AegixEngineFacade {
         };
         let limit = Self::extract_limit(&args);
 
-        let pipeline_engine = PipelineEngine::new();
+        let mut pipeline_engine = PipelineEngine::new();
+        if let Some(keyring_arg) = args
+            .as_ref()
+            .and_then(|m| m.get("trusted_keyring"))
+            .and_then(|v| v.as_str())
+        {
+            let keyring_path = match self.resolve_workspace_path(keyring_arg, "trusted keyring") {
+                Ok(path) => path,
+                Err(fail) => return fail,
+            };
+            pipeline_engine = match pipeline_engine.with_trusted_keyring_file(&keyring_path) {
+                Ok(engine) => engine,
+                Err(e) => {
+                    return CallToolResult::failure(format!(
+                        "Failed to load trusted builder keyring: {}",
+                        e
+                    ))
+                }
+            };
+        }
+
         let pipe_res = if path.is_dir() {
             pipeline_engine.scan_directory(&path).await
         } else {

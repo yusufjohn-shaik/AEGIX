@@ -14,6 +14,9 @@ pub enum PipelineError {
     #[error("Base64 decoding error in DSSE envelope: {0}")]
     Base64Decode(#[from] base64::DecodeError),
 
+    #[error("Invalid trusted builder keyring: {0}")]
+    InvalidKeyring(String),
+
     #[error("Pipeline file size limit exceeded: {size} bytes exceeds maximum allowed ceiling of {max_allowed} bytes")]
     FileSizeLimitExceeded { size: usize, max_allowed: usize },
 

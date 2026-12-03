@@ -24,6 +24,7 @@ pub enum PipelineRuleId {
     CgPipe008, // SLSA Artifact Digest Mismatch
     CgPipe009, // Untrusted SLSA Builder Identity
     CgPipe010, // Tampered Source Repository Materials
+    CgPipe011, // Unsigned or Unverifiable SLSA Provenance
 }
 
 impl PipelineRuleId {
@@ -39,6 +40,7 @@ impl PipelineRuleId {
             Self::CgPipe008 => "CG-PIPE-008",
             Self::CgPipe009 => "CG-PIPE-009",
             Self::CgPipe010 => "CG-PIPE-010",
+            Self::CgPipe011 => "CG-PIPE-011",
         }
     }
 
@@ -54,6 +56,7 @@ impl PipelineRuleId {
             Self::CgPipe008 => "SLSA Artifact Digest Mismatch",
             Self::CgPipe009 => "Untrusted SLSA Builder Identity",
             Self::CgPipe010 => "Tampered Source Repository Materials",
+            Self::CgPipe011 => "Unsigned or Unverifiable SLSA Provenance",
         }
     }
 
@@ -63,6 +66,7 @@ impl PipelineRuleId {
             Self::CgPipe003 | Self::CgPipe005 | Self::CgPipe006 | Self::CgPipe009 => {
                 SarifLevel::Error
             }
+            Self::CgPipe011 => SarifLevel::Error,
             Self::CgPipe001 | Self::CgPipe007 | Self::CgPipe010 => SarifLevel::Warning,
         }
     }
@@ -85,6 +89,7 @@ impl PipelineRuleId {
             Self::CgPipe008 => 353,
             Self::CgPipe009 => 290,
             Self::CgPipe010 => 346,
+            Self::CgPipe011 => 345,
         }
     }
 
@@ -291,6 +296,20 @@ pub struct DsseSignature {
     pub sig: String,
 }
 
+/// Cryptographic verification state of a SLSA provenance statement.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProvenanceVerification {
+    /// A bare in-toto statement with no DSSE envelope or signature.
+    #[default]
+    Unsigned,
+    /// A DSSE envelope whose signature matched a trusted builder key.
+    Verified { keyid: Option<String> },
+    /// A DSSE envelope whose signature did not verify or match a trusted key.
+    Invalid(String),
+    /// A DSSE envelope that could not be checked because no trusted keys were configured.
+    Unverified(String),
+}
+
 /// In-toto statement envelope wrapping SLSA v0.2 / v1.0 predicates.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlsaStatement {
@@ -300,6 +319,9 @@ pub struct SlsaStatement {
     #[serde(rename = "predicateType")]
     pub predicate_type: String,
     pub predicate: SlsaPredicate,
+    /// Populated by the parser after DSSE signature verification; never trusted from input JSON.
+    #[serde(skip)]
+    pub verification: ProvenanceVerification,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
