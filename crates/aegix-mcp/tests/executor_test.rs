@@ -214,7 +214,7 @@ async fn test_call_aegix_fix_dry_run_and_auto() {
         .with_read_only(false);
 
     let py_file = temp_dir.join("vuln.py");
-    let original_code = "def get_user(db, user_id):\n    query = \"SELECT * FROM users WHERE id = '\" + user_id + \"'\"\n    return db.execute(query)\n";
+    let original_code = "import sqlite3\n\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")\n";
     fs::write(&py_file, original_code).expect("write vuln file");
 
     // 1. Dry run

@@ -70,6 +70,10 @@ pub fn synthesize_secret_patch(
         original_content: original_line.clone(),
         replacement_content: replacement_line,
         required_imports: req_imports,
+        function_name: ast
+            .function_at_line(taint.sink_line)
+            .map(|function| function.name.clone()),
+        source_identifier: Some(taint.source_identifier.clone()),
         explanation: format!(
             "Replace hardcoded credential with '{}' environment variable lookup",
             var_name

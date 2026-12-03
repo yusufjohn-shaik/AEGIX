@@ -79,6 +79,16 @@ pub struct ParsedSourceFile {
     pub global_calls: Vec<AstCallSite>,
 }
 
+impl ParsedSourceFile {
+    /// Returns the innermost parsed function containing `line` (1-based).
+    pub fn function_at_line(&self, line: usize) -> Option<&AstFunction> {
+        self.functions
+            .iter()
+            .filter(|function| function.start_line <= line && line <= function.end_line)
+            .min_by_key(|function| function.end_line.saturating_sub(function.start_line))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaintSourceKind {
@@ -142,6 +152,10 @@ pub struct SurgicalPatch {
     pub original_content: String,
     pub replacement_content: String,
     pub required_imports: Vec<String>,
+    #[serde(default)]
+    pub function_name: Option<String>,
+    #[serde(default)]
+    pub source_identifier: Option<String>,
     pub explanation: String,
     pub confidence: f64,
 }

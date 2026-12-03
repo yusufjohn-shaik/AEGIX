@@ -39,7 +39,7 @@ fn test_aegix_fix_cli_help() {
 fn test_aegix_fix_cli_dry_run_and_auto() {
     let dir = get_temp_dir("fix-cli-e2e");
     let vuln_file = dir.join("vuln.py");
-    let original = "def get_user(db, user_id):\n    query = \"SELECT * FROM users WHERE id = '\" + user_id + \"'\"\n    return db.execute(query)\n";
+    let original = "import sqlite3\n\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")\n";
     fs::write(&vuln_file, original).unwrap();
 
     let diff_out = dir.join("patch.diff");

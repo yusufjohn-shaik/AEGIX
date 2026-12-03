@@ -135,9 +135,10 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - **Attack:** In `ui/html.rs:90-147, 157`, dynamic fields (`f.file_path`, `rule_id`, `title`, `remediation`, engine tags) are interpolated into HTML using raw `format!`. A repo file named `<img src=x onerror=alert(document.domain)>.py` executes arbitrary JavaScript when an analyst opens the report.
   - **Fix:** Implement robust contextual HTML entity escaping (`html_escape`) for all dynamic strings rendered into HTML/SVG reports.
   - **Status:** Closed. `DefaultHtmlReportGenerator::html_escape` escapes `&`, `<`, `>`, `"`, and `'`, and is applied to every untrusted value: report title, target, timestamp, posture label, engine names, compliance framework/requirement/status, and all finding fields (rule ID, severity, title, path, engine, remediation). Numeric counts and derived CSS classes remain unescaped by design. A regression test injects `<img src=x onerror=...>` into every field and asserts the raw tag never reaches the output.
-- [ ] **H9: Autonomous AST Code Fixes Making Vulnerabilities Worse (`aegix-fix`):**
+- [x] **H9: Autonomous AST Code Fixes Making Vulnerabilities Worse (`aegix-fix`):** *(Closed 2026-12-03)*
   - **Attack:** In `fix/synthesizer/command.rs:41-81`, `sql.rs:39-47`, and `test_gen/python.rs:23-38`: `os.system(user_cmd)` rewrites to `subprocess.run(["sh","-c",user_cmd], shell=False)` (still shell injection, plus missing `import subprocess`); JS `exec()` rewrites to `execFile("cat", [...])` hardcoding an unrelated binary; Go `exec.Command(name)` runs an attacker-chosen binary; SQL patches replace real queries with hardcoded literals; generated regression tests assert properties of literal strings without importing fixed functions, producing green CI runs on broken code.
   - **Fix:** Redesign patch synthesizers to use genuine parameterized drivers, safe command tokenization arrays, and proper module imports; author integration benchmarks validating patch AST correctness.
+  - **Status:** Closed. Command synthesis now requires a statically known program, parses the full argument expression (literal concatenation, f-strings, template literals, argv arrays), rejects shell wrappers (`sh`/`bash`/`cmd`/PowerShell), refuses attacker-chosen binaries and `shell=true`-style options, and emits `subprocess.run([...], shell=False)`, `execFile(program, [...])`, `exec.Command(program, ...)`, or `std::process::Command::new(...).arg(...)` as appropriate. Python imports are alias-aware; JS/Go imports avoid duplicate bindings, including aliased and single-line Go imports; Rust builder chains preserve terminal calls (`.spawn()`, `.output()`) and refuse interleaved non-`.arg()` methods rather than dropping them. SQL synthesis recovers the real query from the sink call, requires exactly one tainted value, strips only the quotes that wrapped the interpolation, and refuses unknown shapes or multiple placeholders instead of inventing a query. The engine now reports unfixable findings instead of returning zero, and generated tests fail closed: Python imports and exercises the patched function, JavaScript syntax-checks the patched file, and Go/Rust tests are placed where `go test`/`cargo test` compile the patched package or crate. Regression tests cover `sh -c` rewrites, attacker-chosen binaries, f-string placeholders, real SQL queries, duplicate/aliased imports, multiple SQL placeholders, Rust method chains, and generated-test behavior on broken patches.
 - [ ] **H10: Fabricated Attack Paths & Cartesian Edge Proliferation (`aegix-graph`):**
   - **Attack:** In `graph/correlation.rs:118-131, 149-190, 215-235, 282-301` and `ingestion.rs:51-95`, Cartesian cross-joins connect unrelated vulnerabilities, secrets, and synthetic impact nodes. Ingest classification misses Aegix's own `CG-*` rule IDs, misclassifying findings and fabricating non-existent "exfiltration to cloud" attack graphs.
   - **Fix:** Ground graph correlation in actual verified call-graph and data-flow edges; map `CG-*` rule prefixes correctly; prune unverified edges.
@@ -355,15 +356,15 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 - [ ] Close **C1–C4** from Phase 2.0:
   - [x] Mandatory `--scope` + HMAC verification inside every network engine; local unverified testing only behind an explicit `--allow-localhost-unverified` flag. *(Closed 2026-12-03 in `f2c6668`)*
-  - [ ] Canonicalize and confine OpenAPI `$ref` resolution; bound all spec reads.
+  - [x] Canonicalize and confine OpenAPI `$ref` resolution; bound all spec reads. *(Closed 2026-12-03 in `986cc94`)*
   - [x] Expand bogon filtering to RFC 1918, CGNAT `100.64.0.0/10`, Alibaba IMDS `100.100.100.200`, IPv6 ULA `fc00::/7`, 6to4; fail closed on redirects. *(Closed 2026-12-03 in `f2c6668`)*
-  - [ ] Confine MCP tool paths to workspace roots; read-only by default; explicit confirmation for writes.
-- [ ] Close **H5–H11** from Phase 2.0:
-  - [ ] DSSE/SLSA signature verification or fail-closed "unverified" status.
-  - [ ] Hard allocation ceilings for ZIP/AXML/chunk headers.
-  - [ ] Subprocess environment scrubbing and correct TLS flag mapping.
-  - [ ] Contextual HTML escaping in all reports.
-  - [ ] Correct fix synthesizers; disable unsafe auto-fixes until proven.
+  - [x] Confine MCP tool paths to workspace roots; read-only by default; explicit confirmation for writes. *(Closed 2026-12-03 in `98d2af6`)*
+- [ ] Close **H5–H11** from Phase 2.0 (**H10 remains open**):
+  - [x] DSSE/SLSA signature verification or fail-closed "unverified" status. *(Closed 2026-12-03 in `e7b9568`)*
+  - [x] Hard allocation ceilings for ZIP/AXML/chunk headers. *(Closed 2026-12-03 in `c89bf7e`)*
+  - [x] Subprocess environment scrubbing and correct TLS flag mapping. *(Closed 2026-12-03 in `846bf82`)*
+  - [x] Contextual HTML escaping in all reports. *(Closed 2026-12-03 in `0811da9`)*
+  - [x] Correct fix synthesizers; disable unsafe auto-fixes until proven. *(Closed 2026-12-03)*
   - [ ] Ground graph edges in real call/data-flow evidence; map `CG-*` IDs correctly.
   - [x] Fail-closed DNS pinning; validate every port; include `authorized_ports` in HMAC signatures. *(Closed 2026-12-03 in `f2c6668`)*
 - [ ] Fix suppression/baseline collisions, symlink escapes, unbounded readers, and UTF-8 boundary panics from Phase 2.0.

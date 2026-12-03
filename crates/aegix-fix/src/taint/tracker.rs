@@ -61,6 +61,10 @@ fn analyze_function(func: &AstFunction, lang: SourceLanguage) -> Vec<TaintFlowPa
             || p_lower.contains("path")
             || p_lower.contains("file")
             || p_lower.contains("cmd")
+            || p_lower.contains("command")
+            || p_lower.contains("target")
+            || p_lower.contains("host")
+            || p_lower.contains("script")
         {
             tainted_vars.insert(
                 param.clone(),

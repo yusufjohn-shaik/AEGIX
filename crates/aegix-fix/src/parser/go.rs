@@ -34,31 +34,27 @@ pub fn parse_go(path: &Path, content: &str) -> Result<ParsedSourceFile, FixError
         if in_import_block {
             if trimmed == ")" {
                 in_import_block = false;
-            } else {
-                let mod_name = trimmed.trim_matches('"').to_string();
+            } else if let Some((module, alias)) = parse_go_import(trimmed) {
                 imports.push(AstImport {
-                    module: mod_name.clone(),
-                    alias: None,
-                    items: vec![mod_name],
+                    items: vec![module.clone()],
+                    module,
+                    alias,
                     line: line_num,
                     is_esm: false,
                 });
             }
             continue;
         }
-        if trimmed.starts_with("import ") {
-            let mod_name = trimmed
-                .replace("import ", "")
-                .trim()
-                .trim_matches('"')
-                .to_string();
-            imports.push(AstImport {
-                module: mod_name.clone(),
-                alias: None,
-                items: vec![mod_name],
-                line: line_num,
-                is_esm: false,
-            });
+        if let Some(spec) = trimmed.strip_prefix("import ") {
+            if let Some((module, alias)) = parse_go_import(spec) {
+                imports.push(AstImport {
+                    items: vec![module.clone()],
+                    module,
+                    alias,
+                    line: line_num,
+                    is_esm: false,
+                });
+            }
             continue;
         }
 
@@ -123,6 +119,27 @@ pub fn parse_go(path: &Path, content: &str) -> Result<ParsedSourceFile, FixError
         functions,
         global_calls,
     })
+}
+
+fn parse_go_import(line: &str) -> Option<(String, Option<String>)> {
+    let line = line.trim().trim_end_matches(';').trim();
+    if line.is_empty() || line.starts_with("//") {
+        return None;
+    }
+    if let Some(module) = line
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    {
+        return Some((module.to_string(), None));
+    }
+
+    let mut parts = line.split_whitespace();
+    let alias = parts.next()?.to_string();
+    let module = parts.next()?.trim_matches('"').to_string();
+    if parts.next().is_some() || module.is_empty() {
+        return None;
+    }
+    Some((module, Some(alias)))
 }
 
 fn parse_go_func(line: &str) -> Option<(String, Vec<String>)> {

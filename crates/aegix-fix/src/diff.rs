@@ -73,20 +73,80 @@ fn inject_required_imports(lines: &mut Vec<String>, imports: &[String], lang: So
 
     match lang {
         SourceLanguage::Python => {
-            // Find insertion point after from __future__ or docstrings
+            // Find insertion point after future imports and leading comments,
+            // but never after arbitrary comments deeper in the file.
             for (idx, line) in lines.iter().enumerate() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("from __future__") || trimmed.starts_with('#') {
                     insert_idx = idx + 1;
+                } else if !trimmed.is_empty() {
+                    break;
                 }
             }
             for imp in imports.iter().rev() {
-                lines.insert(insert_idx, format!("import {}", imp));
+                let import_line = format!("import {imp}");
+                // An aliased import (`import subprocess as sp`) or a
+                // `from subprocess import run` does not bind `subprocess`.
+                let already_present = lines.iter().any(|line| {
+                    let trimmed = line.trim();
+                    trimmed == import_line
+                        || trimmed.starts_with(&format!("{import_line},"))
+                        || trimmed.starts_with(&format!("{import_line} #"))
+                });
+                if !already_present {
+                    lines.insert(insert_idx, import_line);
+                }
             }
         }
         SourceLanguage::JavaScript | SourceLanguage::TypeScript => {
+            let is_esm = lines
+                .iter()
+                .any(|line| line.trim_start().starts_with("import "));
+            let mut js_insert_idx = 0;
+            if lines
+                .first()
+                .is_some_and(|line| line.trim_start().starts_with("#!"))
+            {
+                js_insert_idx = 1;
+            }
+
             for imp in imports.iter().rev() {
-                lines.insert(0, format!("const {} = require('{}');", imp, imp));
+                let has_namespace = lines.iter().any(|line| {
+                    let trimmed = line.trim();
+                    if trimmed.contains(&format!("require('{imp}')"))
+                        || trimmed.contains(&format!("require(\"{imp}\")"))
+                    {
+                        let lhs = trimmed
+                            .split_once('=')
+                            .map(|(lhs, _)| lhs.trim())
+                            .unwrap_or("");
+                        let lhs = lhs
+                            .trim_start_matches("const ")
+                            .trim_start_matches("let ")
+                            .trim_start_matches("var ")
+                            .trim();
+                        return !lhs.is_empty()
+                            && !lhs.contains('{')
+                            && !lhs.contains('[')
+                            && !lhs.contains('*');
+                    }
+                    (trimmed.starts_with("import * as ")
+                        || (trimmed.starts_with("import ")
+                            && !trimmed.starts_with("import {")
+                            && !trimmed.starts_with("import *")))
+                        && (trimmed.contains(&format!("from '{imp}'"))
+                            || trimmed.contains(&format!("from \"{imp}\"")))
+                });
+                if has_namespace {
+                    continue;
+                }
+
+                let import_line = if is_esm {
+                    format!("import * as {imp} from '{imp}';")
+                } else {
+                    format!("const {imp} = require('{imp}');")
+                };
+                lines.insert(js_insert_idx, import_line);
             }
         }
         SourceLanguage::Go => {
@@ -97,12 +157,26 @@ fn inject_required_imports(lines: &mut Vec<String>, imports: &[String], lang: So
                 }
             }
             for imp in imports.iter().rev() {
-                lines.insert(insert_idx, format!("import \"{}\"", imp));
+                let import_line = format!("import \"{}\"", imp);
+                let quoted = format!("\"{}\"", imp);
+                let already_present = lines.iter().any(|line| {
+                    let trimmed = line.trim().trim_end_matches(';');
+                    trimmed == quoted || trimmed == import_line || trimmed.ends_with(&quoted)
+                });
+                if !already_present {
+                    lines.insert(insert_idx, import_line);
+                }
             }
         }
         SourceLanguage::Rust => {
             for imp in imports.iter().rev() {
-                lines.insert(0, format!("use {};", imp));
+                let already_present = lines.iter().any(|line| {
+                    let trimmed = line.trim();
+                    trimmed == format!("use {imp};") || trimmed.starts_with(&format!("use {imp}::"))
+                });
+                if !already_present {
+                    lines.insert(0, format!("use {};", imp));
+                }
             }
         }
     }

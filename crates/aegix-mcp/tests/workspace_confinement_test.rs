@@ -118,7 +118,7 @@ async fn test_workspace_rejects_symlink_escape() {
 async fn test_fix_requires_explicit_write_mode() {
     let (workspace, _outside) = setup("readonly");
     let vuln = workspace.join("vuln.py");
-    let original = "def get_user(db, user_id):\n    query = \"SELECT * FROM users WHERE id = '\" + user_id + \"'\"\n    return db.execute(query)\n";
+    let original = "import sqlite3\n\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")\n";
     fs::write(&vuln, original).expect("write vulnerable file");
 
     let read_only = AegixEngineFacade::with_workspace(&workspace).expect("valid workspace");

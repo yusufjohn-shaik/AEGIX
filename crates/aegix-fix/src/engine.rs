@@ -70,6 +70,8 @@ impl RemediationEngine for FixEngine {
         let mut all_diffs = Vec::new();
         let mut all_tests = Vec::new();
         let mut warnings = Vec::new();
+        let mut considered_findings = 0usize;
+        let mut unfixable_findings = 0usize;
         let mut detected_lang = SourceLanguage::Python;
 
         // If target is a single file
@@ -123,6 +125,9 @@ impl RemediationEngine for FixEngine {
 
             let mut file_patches = Vec::new();
             for flow in &flows {
+                if flow.is_sanitized {
+                    continue;
+                }
                 if let Some(rule_filters) = &options.rules_filter {
                     let rule_matches = match flow.sink_kind {
                         crate::models::TaintSinkKind::SqlExecution => {
@@ -143,18 +148,31 @@ impl RemediationEngine for FixEngine {
                     }
                 }
 
-                if let Some(patch) = self.synthesizer.synthesize(flow, &parsed)? {
-                    if options.generate_tests {
-                        if let Ok(test) = self.test_generator.generate_test(&patch, lang) {
-                            all_tests.push(test);
+                considered_findings += 1;
+                match self.synthesizer.synthesize(flow, &parsed)? {
+                    Some(patch) => {
+                        if options.generate_tests {
+                            if let Ok(test) = self.test_generator.generate_test(&patch, lang) {
+                                all_tests.push(test);
+                            }
                         }
+                        file_patches.push(patch);
                     }
-                    file_patches.push(patch);
+                    None => {
+                        unfixable_findings += 1;
+                        warnings.push(format!(
+                            "No safe remediation synthesized for {:?} at {}:{}",
+                            flow.sink_kind,
+                            file_path.display(),
+                            flow.sink_line
+                        ));
+                    }
                 }
             }
 
             if !file_patches.is_empty() {
                 let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
+                let patch_count = file_patches.len();
                 let mut patches_clone = file_patches.clone();
                 match apply_patches_to_content(&lines, &mut patches_clone, lang) {
                     Ok(modified_content) => {
@@ -163,6 +181,7 @@ impl RemediationEngine for FixEngine {
                         all_patches.extend(file_patches);
                     }
                     Err(e) => {
+                        unfixable_findings += patch_count;
                         warnings.push(format!(
                             "Failed to generate diff for {}: {}",
                             file_path.display(),
@@ -177,9 +196,9 @@ impl RemediationEngine for FixEngine {
         Ok(RemediationPlan {
             target_path: target.to_path_buf(),
             language: detected_lang,
-            total_vulnerabilities_detected: total,
+            total_vulnerabilities_detected: considered_findings,
             remediated_count: total,
-            unfixable_count: 0,
+            unfixable_count: unfixable_findings,
             patches: all_patches,
             diffs: all_diffs,
             tests: all_tests,

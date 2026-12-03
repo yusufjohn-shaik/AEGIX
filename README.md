@@ -37,7 +37,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) are closed, along with High-severity archive allocation bounds (`H6`), subprocess isolation (`H7`), HTML report escaping (`H8`), and DNS pinning (`H11`). Remaining Phase 0 work is `H5` (provenance signature verification), `H9` (AST fix synthesis), and `H10` (graph path fabrication) ahead of general production release.
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) and High-severity findings `H5`–`H9` and `H11` are closed, covering DSSE/SLSA signature verification, archive allocation bounds, subprocess isolation, HTML report escaping, AST fix synthesis, and DNS pinning. Remaining Phase 0 work is `H10` (graph path fabrication) plus the medium/systemic P1 items tracked in [TODO.md](TODO.md) ahead of general production release.
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
@@ -48,19 +48,19 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
 | **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
 | **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `aegix-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
-| **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ⚠️** | `aegix-net`, HMAC Proof-of-Authorization, DNS `PinnedTarget`, async TCP scanner, banner grabber, Nmap adapter *(P0 hardening open)* |
-| **DAST & Dynamic Security** | Module 09 | **IMPLEMENTED ⚠️** | `aegix-dast`, IP-pinned redirect validation, SPA soft-404 detection, security headers, reflection checks, Nuclei runner *(P0 hardening open)* |
-| **API Security & Spec Fuzzing** | Module 10 | **IMPLEMENTED ⚠️** | `aegix-api`, OpenAPI 3.0/3.1 & Swagger 2.0 auditing, boundary fuzzing, Schemathesis adapter *(C1/C2 hardening open)* |
+| **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ✅** | `aegix-net`, HMAC Proof-of-Authorization, fail-closed DNS `PinnedTarget`, per-port scope validation, async TCP scanner, banner grabber, Nmap adapter |
+| **DAST & Dynamic Security** | Module 09 | **IMPLEMENTED ✅** | `aegix-dast`, IP-pinned redirect validation, SPA soft-404 detection, security headers, reflection checks, sandboxed Nuclei runner |
+| **API Security & Spec Fuzzing** | Module 10 | **IMPLEMENTED ✅** | `aegix-api`, OpenAPI 3.0/3.1 & Swagger 2.0 auditing, confined `$ref` resolution, boundary fuzzing, Schemathesis adapter |
 | **Cloud Security (CSPM/CIEM)** | Module 11 | **IMPLEMENTED ✅** | `aegix-cloud`, AWS / GCP / Azure IAM entitlement and storage/network posture auditing (`aegix cloud`) |
 | **IaC Security** | Module 12 | **IMPLEMENTED ✅** | `aegix-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (`aegix iac`) |
-| **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ⚠️** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE envelope unwrapper & SLSA check *(H5 signature check open)* |
-| **Mobile Application Security** | Module 14 | **IMPLEMENTED ⚠️** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor (`aegix mobile`) *(H6 allocation caps open)* |
+| **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ✅** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE/Ed25519 & ECDSA signature verification, trusted keyring & SLSA check |
+| **Mobile Application Security** | Module 14 | **IMPLEMENTED ✅** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor with bounded allocations (`aegix mobile`) |
 | **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
 | **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
 | **Attack Path Graph** | Module 17 | **IMPLEMENTED ⚠️** | `aegix-graph`, in-memory directed graph correlating entrypoints to impacts (`aegix trace`, Mermaid/SARIF/JSON) *(H10 tuning open)* |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
-| **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ⚠️** | `aegix-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), unified diffs & test gen (`aegix fix`) *(H9 overhaul open)* |
-| **Terminal UI & Exec Reports** | Module 20 | **IMPLEMENTED ⚠️** | `aegix-ui`, terminal posture dashboard, severity scorecards, standalone HTML & JSON reports (`aegix report`) *(H8 HTML escape open)* |
+| **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ✅** | `aegix-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), fail-closed argv/parameterized rewrites, unified diffs & eradication tests (`aegix fix`) |
+| **Terminal UI & Exec Reports** | Module 20 | **IMPLEMENTED ✅** | `aegix-ui`, terminal posture dashboard, severity scorecards, escaped standalone HTML & JSON reports (`aegix report`) |
 | **Release & Multi-Arch Dist** | Module 21 | **IMPLEMENTED ✅** | `aegix-dist`, deterministic `ustar` `.tar.gz` packager, SHA-256/512 manifests, Homebrew/DEB/RPM/OCI templates & atomic self-updater (`aegix dist`, `aegix update`) |
 
 ---
