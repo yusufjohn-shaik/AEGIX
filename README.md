@@ -16,6 +16,7 @@
 </p>
 
 [Quickstart](#-quickstart) •
+[Working Workflows](#-live-working-workflows) •
 [Capability Matrix](#-capability-status-matrix) •
 [Architecture](#-system-architecture) •
 [Threat Model](SECURITY_MODEL.md) •
@@ -168,6 +169,52 @@ Audit active web applications and APIs for security misconfigurations, sensitive
 ```bash
 ./target/release/aegix dast http://127.0.0.1:8080 --scope tests/fixtures/network-scope/.security-scope.yaml --scope-key fixture-secret-key-2026
 ```
+
+---
+
+## 🎬 Live Working Workflows
+
+Beyond the top-level quickstart demo ([`assets/demo.gif`](assets/demo.gif)), each recording below captures real executions against repository test fixtures:
+
+### 1. Supply-Chain Lockfile Audit (SCA) & Executive Security Report
+
+Parses Cargo and npm lockfiles (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability with CVSS × EPSS scoring, and compiles an executive OWASP / CIS / MITRE compliance scorecard:
+
+```bash
+./target/release/aegix audit tests/fixtures/vulnerable-supply-chain
+./target/release/aegix report tests/fixtures/vulnerable-app
+```
+
+<p align="center">
+  <img src="assets/working-sca-report.gif" alt="Aegix Working Workflow 1 — Supply Chain SCA Audit and Executive Posture Scorecard" width="860" />
+</p>
+
+### 2. Multi-Cloud CSPM, CI/CD SLSA Provenance & Terraform IaC
+
+Audits AWS S3 bucket exposure & unencrypted storage, untrusted SLSA builder identities in provenance statements, and Terraform infrastructure misconfigurations including masked hardcoded secrets:
+
+```bash
+./target/release/aegix cloud tests/fixtures/vulnerable-cloud/aws-s3-vulnerable.json
+./target/release/aegix pipeline tests/fixtures/vulnerable-pipeline/slsa-tampered-digest.json
+./target/release/aegix iac tests/fixtures/vulnerable-iac/terraform-vulnerable.tf
+```
+
+<p align="center">
+  <img src="assets/working-cloud-iac.gif" alt="Aegix Working Workflow 2 — Multi-Cloud CSPM, SLSA Pipeline, and Terraform IaC Security" width="860" />
+</p>
+
+### 3. MITRE ATT&CK / STRIDE Threat Modeling & Tri-Factor CI Risk Gate
+
+Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques (`T1068`, `T1190`, `T1499`, `T1552`, `T1611`), then enforces a Tri-Factor (`CVSS × EPSS × Reachability`) quality gate exiting non-zero on threshold violations:
+
+```bash
+./target/release/aegix threat tests/fixtures/threat/sarif_multi_domain.json
+./target/release/aegix risk tests/fixtures/threat/sarif_multi_domain.json --no-cargo-metadata
+```
+
+<p align="center">
+  <img src="assets/working-threat-risk.gif" alt="Aegix Working Workflow 3 — STRIDE Threat Profile, MITRE ATT&CK Matrix, and Tri-Factor Risk Gate" width="860" />
+</p>
 
 ---
 
