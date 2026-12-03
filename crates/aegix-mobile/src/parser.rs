@@ -14,6 +14,18 @@ use std::path::Path;
 /// Maximum allowed decompressed manifest entry size (10 MB).
 pub const MAX_MANIFEST_SIZE: usize = 10 * 1024 * 1024;
 
+/// Maximum number of entries accepted from a single ZIP archive.
+pub const MAX_ZIP_ENTRIES: usize = 10_000;
+
+/// Maximum compressed size accepted for a single extracted entry (64 MB).
+pub const MAX_ZIP_ENTRY_COMPRESSED: usize = 64 * 1024 * 1024;
+
+/// Maximum total decompressed bytes retained from one archive (64 MB).
+pub const MAX_ARCHIVE_EXTRACTED_TOTAL: usize = 64 * 1024 * 1024;
+
+/// Maximum number of strings accepted from an AXML string pool.
+pub const MAX_AXML_STRING_COUNT: usize = 100_000;
+
 /// Known standard Android resource IDs (android.R.attr.*).
 pub const ATTR_DEBUGGABLE: u32 = 0x0101000f;
 pub const ATTR_EXPORTED: u32 = 0x01010010;
@@ -275,6 +287,8 @@ impl MobileParser {
         match_suffixes: &[&str],
     ) -> Result<Vec<(String, Vec<u8>)>, MobileError> {
         let mut extracted = Vec::new();
+        let mut extracted_total = 0usize;
+        let mut entries_seen = 0usize;
         let mut header_buf = [0u8; 30];
 
         loop {
@@ -283,6 +297,14 @@ impl MobileParser {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(e) => return Err(MobileError::Io(e)),
+            }
+
+            entries_seen += 1;
+            if entries_seen > MAX_ZIP_ENTRIES {
+                return Err(MobileError::ZipArchive(format!(
+                    "Archive declares more than {} entries; refusing to continue",
+                    MAX_ZIP_ENTRIES
+                )));
             }
 
             // Check signature: 0x04034b50 (PK\x03\x04)
@@ -328,6 +350,15 @@ impl MobileParser {
                     });
                 }
 
+                // Never allocate from an attacker-declared 32-bit size. A 40-byte
+                // header can otherwise request a 4 GiB allocation.
+                if compressed_size > MAX_ZIP_ENTRY_COMPRESSED {
+                    return Err(MobileError::ZipArchive(format!(
+                        "Entry '{}' declares a compressed size of {} bytes, exceeding the {} byte limit",
+                        file_name, compressed_size, MAX_ZIP_ENTRY_COMPRESSED
+                    )));
+                }
+
                 let mut compressed_data = vec![0u8; compressed_size];
                 reader.read_exact(&mut compressed_data)?;
 
@@ -355,6 +386,19 @@ impl MobileParser {
                         )))
                     }
                 };
+
+                extracted_total =
+                    extracted_total
+                        .checked_add(decompressed.len())
+                        .ok_or_else(|| {
+                            MobileError::ZipArchive("Archive extracted size overflow".to_string())
+                        })?;
+                if extracted_total > MAX_ARCHIVE_EXTRACTED_TOTAL {
+                    return Err(MobileError::ZipArchive(format!(
+                        "Archive extracted content exceeds the {} byte limit",
+                        MAX_ARCHIVE_EXTRACTED_TOTAL
+                    )));
+                }
 
                 extracted.push((file_name, decompressed));
             } else {
@@ -812,6 +856,14 @@ impl MobileParser {
                 }
                 0x0180 => {
                     // Resource Map Chunk (RES_XML_RESOURCE_MAP_TYPE)
+                    // A chunk smaller than its own 8-byte header would underflow
+                    // `chunk_size - 8` and spin or panic.
+                    if chunk_size < 8 {
+                        return Err(MobileError::AxmlDecode(format!(
+                            "Resource map chunk at offset {} declares invalid size {}",
+                            offset, chunk_size
+                        )));
+                    }
                     let count = (chunk_size - 8) / 4;
                     for i in 0..count {
                         let res_offset = offset + 8 + (i * 4);
@@ -1068,7 +1120,13 @@ impl MobileParser {
             return Vec::new();
         }
 
-        let string_count = u32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]) as usize;
+        // Bound the declared count by the bytes actually present so a 40-byte
+        // chunk cannot request a multi-gigabyte allocation.
+        let declared_count =
+            u32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]) as usize;
+        let string_count = declared_count
+            .min(chunk.len().saturating_sub(28) / 4)
+            .min(MAX_AXML_STRING_COUNT);
         let flags = u32::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19]]);
         let is_utf8 = (flags & (1 << 8)) != 0;
         let strings_start =
@@ -1088,9 +1146,15 @@ impl MobileParser {
             }
         }
 
-        let mut strings = Vec::with_capacity(string_count);
+        let mut strings = Vec::with_capacity(offsets.len());
         for off in offsets {
-            let start = strings_start + off;
+            let start = match strings_start.checked_add(off) {
+                Some(start) => start,
+                None => {
+                    strings.push(String::new());
+                    continue;
+                }
+            };
             if start < chunk.len() {
                 if is_utf8 {
                     // In UTF-8 string pool: 1 byte len or 2 bytes, then bytes

@@ -209,3 +209,103 @@ fn test_streaming_zip_extraction() {
     assert_eq!(extracted[0].0, "AndroidManifest.xml");
     assert_eq!(extracted[0].1, manifest_content);
 }
+
+fn zip_header(
+    name: &[u8],
+    compression_method: u16,
+    compressed_size: u32,
+    uncompressed_size: u32,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"PK\x03\x04");
+    bytes.extend_from_slice(&20u16.to_le_bytes()); // version
+    bytes.extend_from_slice(&[0, 0]); // flags
+    bytes.extend_from_slice(&compression_method.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0]); // time, date
+    bytes.extend_from_slice(&[0, 0, 0, 0]); // crc
+    bytes.extend_from_slice(&compressed_size.to_le_bytes());
+    bytes.extend_from_slice(&uncompressed_size.to_le_bytes());
+    bytes.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]); // extra len
+    bytes.extend_from_slice(name);
+    bytes
+}
+
+#[test]
+fn test_zip_entry_compressed_size_is_bounded_before_allocation() {
+    // A 40-byte header declaring a 4 GiB compressed payload must be rejected
+    // before `vec![0u8; compressed_size]` is ever allocated.
+    let mut zip_bytes = zip_header(b"AndroidManifest.xml", 8, u32::MAX, 128);
+    zip_bytes.extend_from_slice(b"not-reached");
+
+    let mut cursor = std::io::Cursor::new(zip_bytes);
+    let err = MobileParser::extract_targeted_zip_entries(&mut cursor, &["androidmanifest.xml"])
+        .expect_err("oversized compressed size must be rejected");
+    let message = err.to_string();
+    assert!(
+        message.contains("compressed size"),
+        "unexpected error: {message}"
+    );
+}
+
+#[test]
+fn test_zip_entry_count_is_bounded() {
+    // 10,001 minimal headers: no names, no payloads. The parser must refuse
+    // the archive instead of looping over an unbounded entry count.
+    let mut zip_bytes = Vec::new();
+    for _ in 0..10_001 {
+        zip_bytes.extend_from_slice(&zip_header(b"", 0, 0, 0));
+    }
+
+    let mut cursor = std::io::Cursor::new(zip_bytes);
+    let err = MobileParser::extract_targeted_zip_entries(&mut cursor, &["androidmanifest.xml"])
+        .expect_err("entry count over the cap must be rejected");
+    assert!(
+        err.to_string().contains("more than"),
+        "unexpected error: {err}"
+    );
+}
+
+fn axml_with_string_pool(string_count: u32, chunk_size: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0x0008_0003u32.to_le_bytes()); // AXML magic
+    bytes.extend_from_slice(&(8 + chunk_size).to_le_bytes()); // file size
+    bytes.extend_from_slice(&0x0001u16.to_le_bytes()); // string pool
+    bytes.extend_from_slice(&28u16.to_le_bytes()); // header size
+    bytes.extend_from_slice(&chunk_size.to_le_bytes());
+    bytes.extend_from_slice(&string_count.to_le_bytes());
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // style count
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // flags (UTF-16)
+    bytes.extend_from_slice(&28u32.to_le_bytes()); // strings start
+    bytes.extend_from_slice(&0u32.to_le_bytes()); // styles start
+    while bytes.len() < 8 + chunk_size as usize {
+        bytes.push(0);
+    }
+    bytes
+}
+
+#[test]
+fn test_axml_string_count_is_bounded_by_chunk() {
+    // 0xFFFFFFFF strings in a 36-byte chunk previously requested ~32 GiB.
+    let bytes = axml_with_string_pool(u32::MAX, 36);
+    let manifest = MobileParser::parse_android_manifest_axml(&bytes, "AndroidManifest.xml")
+        .expect("declared string count must be clamped to the chunk");
+    assert!(manifest.package_name.is_none());
+}
+
+#[test]
+fn test_axml_resource_map_short_chunk_is_rejected() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0x0008_0003u32.to_le_bytes()); // AXML magic
+    bytes.extend_from_slice(&20u32.to_le_bytes()); // file size
+    bytes.extend_from_slice(&0x0180u16.to_le_bytes()); // resource map
+    bytes.extend_from_slice(&8u16.to_le_bytes()); // header size
+    bytes.extend_from_slice(&4u32.to_le_bytes()); // chunk size < 8
+    bytes.extend_from_slice(&[0, 0, 0, 0]); // padding to keep the chunk in bounds
+    let err = MobileParser::parse_android_manifest_axml(&bytes, "AndroidManifest.xml")
+        .expect_err("chunk_size < 8 must not underflow");
+    assert!(
+        err.to_string().contains("invalid size"),
+        "unexpected error: {err}"
+    );
+}
