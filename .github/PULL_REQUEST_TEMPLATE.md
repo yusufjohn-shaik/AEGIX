@@ -18,7 +18,7 @@
 ## 🛡️ Clean-Room & Legal Compliance Checklist
 <!-- MANDATORY: Every PR must satisfy the following checks before merging -->
 - [ ] **Developer Certificate of Origin (DCO):** All commits are signed off (`git commit -s`) conforming to the Linux Foundation DCO v1.1.
-- [ ] **No Copyleft Contamination:** No GPLv2, GPLv3, or AGPL code has been copied, statically linked, or vendored into the Rust core. Any copyleft tools are strictly isolated via subprocess (`crates/cyberguard-proc`) or OCI container sidecars.
+- [ ] **No Copyleft Contamination:** No GPLv2, GPLv3, or AGPL code has been copied, statically linked, or vendored into the Rust core. Any copyleft tools are strictly isolated via subprocess (`crates/aegix-proc`) or OCI container sidecars.
 - [ ] **Safe Harbor Compliance:** No weaponized exploit payloads, shellcode, or malicious automation scripts are included.
 - [ ] **Test Coverage:** Automated unit/integration tests (`cargo test --workspace`) have been added/updated and achieve **>= 80% coverage**.
 - [ ] **Linting & Formatting:** Code compiles cleanly with zero warnings under `cargo clippy --workspace -- -D warnings` and passes `cargo fmt --check`.

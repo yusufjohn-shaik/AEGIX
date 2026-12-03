@@ -1,6 +1,6 @@
 # Vulnerable Test Fixture Application
 
-This directory contains intentionally vulnerable code snippets for validating the **CyberGuard SAST Engine**.
+This directory contains intentionally vulnerable code snippets for validating the **Aegix SAST Engine**.
 
 ## Vulnerability Catalog in this Fixture
 
@@ -13,7 +13,7 @@ This directory contains intentionally vulnerable code snippets for validating th
 | `config.py` | `CG-SECR-001` | Hardcoded Secret | 🔴 Error | High-entropy AWS Access Key ID token pattern. |
 
 ## Quick Verification
-Run CyberGuard against this fixture:
+Run Aegix against this fixture:
 ```bash
 cargo run -- scan tests/fixtures/vulnerable-app
 ```

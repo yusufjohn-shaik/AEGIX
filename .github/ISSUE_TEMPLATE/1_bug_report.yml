@@ -1,17 +1,17 @@
 name: 🐛 Bug Report
-description: File a bug report to help us improve CyberGuard
+description: File a bug report to help us improve Aegix
 labels: ["kind/bug", "status/triage"]
 body:
   - type: markdown
     attributes:
       value: |
         Thanks for taking the time to report an issue!
-        **Security Vulnerabilities:** If this bug poses a security risk to CyberGuard or its users, please do NOT file a public issue. Follow our [Security Policy](../../SECURITY.md) instead.
+        **Security Vulnerabilities:** If this bug poses a security risk to Aegix or its users, please do NOT file a public issue. Follow our [Security Policy](../../SECURITY.md) instead.
   - type: input
     id: version
     attributes:
-      label: CyberGuard Version
-      description: What version of CyberGuard are you running? (Run `cyberguard version`)
+      label: Aegix Version
+      description: What version of Aegix are you running? (Run `aegix version`)
       placeholder: e.g., v0.1.0-alpha (commit 3a9f1b)
     validations:
       required: true
@@ -51,7 +51,7 @@ body:
       label: Steps to Reproduce
       description: Describe how to reproduce the problem.
       placeholder: |
-        1. Run `cyberguard scan --profile fast target/`
+        1. Run `aegix scan --profile fast target/`
         2. Inspect output
         3. See error
     validations:

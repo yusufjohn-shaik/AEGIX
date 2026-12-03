@@ -1,6 +1,6 @@
-# CyberGuard Security Policy & Coordinated Disclosure
+# Aegix Security Policy & Coordinated Disclosure
 
-CyberGuard is committed to the highest standards of security engineering and vulnerability disclosure. As a cybersecurity auditing platform, we treat vulnerabilities within our own codebase, CLI, MCP servers, and engine with maximum priority.
+Aegix is committed to the highest standards of security engineering and vulnerability disclosure. As a cybersecurity auditing platform, we treat vulnerabilities within our own codebase, CLI, MCP servers, and engine with maximum priority.
 
 ---
 
@@ -48,11 +48,11 @@ We adhere to the following coordinated disclosure service level agreements:
 
 ## 4. Safe Harbor for Security Researchers
 
-When conducting good-faith security research against CyberGuard:
+When conducting good-faith security research against Aegix:
 - We will not pursue civil or criminal action against you for activities conducted in accordance with this policy.
 - We will work cooperatively with you to understand and resolve the vulnerability quickly.
 - We will publicly credit your contribution in our Security Advisories and Hall of Fame (unless you wish to remain anonymous).
 
 ### Scope:
-- **In Scope:** The CyberGuard Rust core CLI, MCP agent protocol server, SARIF parser, attack graph engine, and official GitHub action workflows.
-- **Out of Scope:** Third-party upstream tools wrapped by CyberGuard (e.g., Trivy, Nuclei, Masscan). Vulnerabilities in upstream projects should be reported directly to their respective maintainers.
+- **In Scope:** The Aegix Rust core CLI, MCP agent protocol server, SARIF parser, attack graph engine, and official GitHub action workflows.
+- **Out of Scope:** Third-party upstream tools wrapped by Aegix (e.g., Trivy, Nuclei, Masscan). Vulnerabilities in upstream projects should be reported directly to their respective maintainers.

@@ -1,4 +1,4 @@
-# Intentionally vulnerable test fixture for CyberGuard SAST testing.
+# Intentionally vulnerable test fixture for Aegix SAST testing.
 # DO NOT USE IN PRODUCTION.
 
 import hashlib

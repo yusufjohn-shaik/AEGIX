@@ -1,11 +1,11 @@
 name: 💡 Feature Request
-description: Propose a new feature, analyzer, or capability for CyberGuard
+description: Propose a new feature, analyzer, or capability for Aegix
 labels: ["kind/feature", "status/triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        We welcome ideas that make CyberGuard more effective, faster, and easier to use!
+        We welcome ideas that make Aegix more effective, faster, and easier to use!
   - type: textarea
     id: problem
     attributes:

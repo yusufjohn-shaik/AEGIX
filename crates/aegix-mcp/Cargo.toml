@@ -1,0 +1,31 @@
+[package]
+name = "aegix-mcp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Model Context Protocol (MCP v2024-11-05) Server for Aegix Security Platform"
+
+[dependencies]
+aegix-core = { workspace = true }
+aegix-sast = { workspace = true }
+aegix-sca = { workspace = true }
+aegix-secret = { workspace = true }
+aegix-container = { workspace = true }
+aegix-iac = { workspace = true }
+aegix-pipeline = { workspace = true }
+aegix-mobile = { workspace = true }
+aegix-threat = { workspace = true }
+aegix-graph = { workspace = true }
+aegix-risk = { workspace = true }
+aegix-fix = { workspace = true }
+aegix-ui = { workspace = true }
+aegix-dist = { workspace = true }
+
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }

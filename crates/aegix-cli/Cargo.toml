@@ -1,0 +1,42 @@
+[package]
+name = "aegix-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "High-performance CLI entrypoint and command dispatcher for Aegix"
+
+[[bin]]
+name = "aegix"
+path = "src/main.rs"
+
+[dependencies]
+aegix-core = { workspace = true }
+aegix-proc = { workspace = true }
+aegix-sast = { workspace = true }
+aegix-sca = { workspace = true }
+aegix-secret = { workspace = true }
+aegix-container = { workspace = true }
+aegix-net = { workspace = true }
+aegix-dast = { workspace = true }
+aegix-api = { workspace = true }
+aegix-cloud = { workspace = true }
+aegix-iac = { workspace = true }
+aegix-pipeline = { workspace = true }
+aegix-mobile = { workspace = true }
+aegix-threat = { workspace = true }
+aegix-mcp = { workspace = true }
+aegix-graph = { workspace = true }
+aegix-risk = { workspace = true }
+aegix-fix = { workspace = true }
+aegix-ui = { workspace = true }
+aegix-dist = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+anyhow = { workspace = true }
+url = { workspace = true }

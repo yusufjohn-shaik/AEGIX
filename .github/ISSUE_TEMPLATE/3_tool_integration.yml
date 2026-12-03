@@ -1,11 +1,11 @@
 name: 🔌 Tool Integration Proposal
-description: Propose integrating a new open-source security tool into CyberGuard
+description: Propose integrating a new open-source security tool into Aegix
 labels: ["kind/tool-integration", "status/triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        CyberGuard aims to be the universal orchestrator for best-of-breed open-source security tools.
+        Aegix aims to be the universal orchestrator for best-of-breed open-source security tools.
         Please check our [Contributing Guidelines](../../CONTRIBUTING.md) before submitting.
   - type: input
     id: tool_name

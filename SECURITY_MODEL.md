@@ -66,7 +66,7 @@ A security scanner running with elevated repository access in CI must not become
 
 ### 4. Decompression Bomb & Resource Exhaustion Defense
 - **Streaming Response Reader:** HTTP response bodies are read chunk-by-chunk with a strict 2 MB ceiling (`MAX_BODY_BYTES`). If chunked compression bombs attempt to expand beyond 2 MB, the connection is aborted immediately.
-- **Subprocess Buffer Bounds:** All supervised external tools executed via `cyberguard-proc` (e.g., Nmap, Nuclei) enforce hard 10 MB maximum stdout/stderr buffer limits and mandatory execution timeouts.
+- **Subprocess Buffer Bounds:** All supervised external tools executed via `aegix-proc` (e.g., Nmap, Nuclei) enforce hard 10 MB maximum stdout/stderr buffer limits and mandatory execution timeouts.
 - **Archive Extraction Bounds:** Tarball readers validate paths against Zip-Slip path traversal attacks and reject entries referencing `..` or leading slashes.
 
 ---

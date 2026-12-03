@@ -1,0 +1,21 @@
+[package]
+name = "aegix-sca"
+description = "Software Composition Analysis (SCA) & Supply Chain Security Engine for Aegix"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aegix-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+semver = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+walkdir = { workspace = true }
+tracing = { workspace = true }
+chrono = { workspace = true }
+tokio = { workspace = true }

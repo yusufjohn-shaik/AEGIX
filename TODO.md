@@ -17,7 +17,7 @@ These items address core credibility, developer adoption primitives, parser robu
 - [x] **CI Dogfooding (`.github/workflows/dco_and_lint.yml`):** Run Aegix on itself in GitHub Actions CI:
   - Build `aegix` release binary.
   - Run `aegix scan .` (SAST) on the workspace itself and verify SARIF telemetry export.
-- [x] **Project Renaming Decision & Refactor:** Migrated away from the generic/trademark-conflicted name *"CyberGuard"* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests.
+- [x] **Project Renaming Decision & Refactor:** Migrated away from the generic/trademark-conflicted name *"Aegix"* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests.
 
 ### Phase 1.2: Core Adoption Primitives (In-Engine Mechanics - Completed ✅)
 - [x] **Baseline File Support (`--baseline <FILE>`):**
@@ -29,7 +29,7 @@ These items address core credibility, developer adoption primitives, parser robu
     - `// aegix:ignore <RULE_ID> [reason]` (Rust, Go, C/C++, JS/TS)
     - `/* aegix:ignore <RULE_ID> */` (CSS, C/Rust block comments)
     - `<!-- aegix:ignore <RULE_ID> -->` (HTML/XML)
-    - Backward compatible with `cyberguard:ignore`.
+    - Backward compatible with `aegix:ignore`.
 - [x] **Confidence Ratings on Findings:**
   - Added typed confidence enum (`High`, `Medium`, `Low`) to every `SarifResult` / `Finding` alongside Severity and integrated into SARIF metadata and terminal reporting.
 
@@ -44,22 +44,22 @@ These items address core credibility, developer adoption primitives, parser robu
   - Ensure every security rule in SAST, Secret, Container, and DAST has paired **known-bad (true positive)** and **known-good (true negative)** test fixtures.
 
 ### Phase 1.4: Core Engine Upgrades (Modules 10–15)
-- [x] **Module 10: API Security & Spec Fuzzing (`cyberguard-api` / `aegix-api`):** OpenAPI 3.0 / 3.1 & Swagger 2.0 contract validator and autonomous contract boundary mutation fuzzing engine.
-- [x] **Module 11: Cloud Security (`aegix-cloud` / `cyberguard-cloud`):** AWS, GCP, Azure IAM and cloud security posture (CSPM/CIEM).
-- [x] **Module 12: IaC Security (`aegix-iac` / `cyberguard-iac`):** Terraform, Kubernetes, Helm static security linters and posture evaluation.
-- [x] **Module 13: CI/CD Pipeline & SLSA Provenance (`aegix-pipeline` / `cyberguard-pipeline`):** GitHub Actions & GitLab CI workflow auditor, DSSE envelope unwrapper, and SLSA v0.2/v1.0 provenance verifier.
-- [x] **Module 14: Mobile Security (`aegix-mobile` / `cyberguard-mobile`):** Android APK (`AndroidManifest.xml`, `network_security_config.xml`) & iOS IPA (`Info.plist`, `*.entitlements`) static security auditor, AXML / binary plist ingestion, and MASVS/OWASP rules engine.
-- [x] **Module 15: Threat Modeling & ATT&CK Matrix (`aegix-threat` / `cyberguard-threat`):** Automated MITRE ATT&CK Enterprise/Cloud/Mobile/Container matrix mapping, STRIDE classification, asymptotic saturation scoring, and ATT&CK Navigator v4.5/v5.0 layer export.
+- [x] **Module 10: API Security & Spec Fuzzing (`aegix-api` / `aegix-api`):** OpenAPI 3.0 / 3.1 & Swagger 2.0 contract validator and autonomous contract boundary mutation fuzzing engine.
+- [x] **Module 11: Cloud Security (`aegix-cloud` / `aegix-cloud`):** AWS, GCP, Azure IAM and cloud security posture (CSPM/CIEM).
+- [x] **Module 12: IaC Security (`aegix-iac` / `aegix-iac`):** Terraform, Kubernetes, Helm static security linters and posture evaluation.
+- [x] **Module 13: CI/CD Pipeline & SLSA Provenance (`aegix-pipeline` / `aegix-pipeline`):** GitHub Actions & GitLab CI workflow auditor, DSSE envelope unwrapper, and SLSA v0.2/v1.0 provenance verifier.
+- [x] **Module 14: Mobile Security (`aegix-mobile` / `aegix-mobile`):** Android APK (`AndroidManifest.xml`, `network_security_config.xml`) & iOS IPA (`Info.plist`, `*.entitlements`) static security auditor, AXML / binary plist ingestion, and MASVS/OWASP rules engine.
+- [x] **Module 15: Threat Modeling & ATT&CK Matrix (`aegix-threat` / `aegix-threat`):** Automated MITRE ATT&CK Enterprise/Cloud/Mobile/Container matrix mapping, STRIDE classification, asymptotic saturation scoring, and ATT&CK Navigator v4.5/v5.0 layer export.
 - [ ] **Live Vulnerability Advisory Sync:** Automated synchronization with live OSV.dev and GitHub Security Advisories.
 - [ ] **Verified Secret Liveness Checks:** Optional safe active API verification (`--verify-secrets`) to test if discovered keys are active.
 
 ### Phase 1.5: The Autonomous Differentiators (Modules 16–19)
-- [x] **Module 16: Model Context Protocol (MCP) Server (`aegix-mcp` / `cyberguard-mcp`):** Native JSON-RPC 2.0 stdio MCP server enabling Cursor, Claude Code, Antigravity, and AI coding agents to invoke scans, query rules and threat models, and receive AST fix prompts.
-- [x] **Module 17: Attack Path Engine (`aegix-graph` / `cyberguard-graph`):** In-memory Directed Graph (DG) connecting external entrypoints $\to$ services $\to$ reachable vulnerabilities $\to$ leaked secrets $\to$ assets $\to$ privilege escalation $\to$ terminal impacts, compounding path risk scoring, cut-vertex choke point isolation, and multi-format exporters (Terminal, Mermaid, JSON, SARIF CodeFlow).
-- [x] **Module 18: Tri-Factor Prioritizer (`aegix-risk` / `cyberguard-risk`):**
+- [x] **Module 16: Model Context Protocol (MCP) Server (`aegix-mcp` / `aegix-mcp`):** Native JSON-RPC 2.0 stdio MCP server enabling Cursor, Claude Code, Antigravity, and AI coding agents to invoke scans, query rules and threat models, and receive AST fix prompts.
+- [x] **Module 17: Attack Path Engine (`aegix-graph` / `aegix-graph`):** In-memory Directed Graph (DG) connecting external entrypoints $\to$ services $\to$ reachable vulnerabilities $\to$ leaked secrets $\to$ assets $\to$ privilege escalation $\to$ terminal impacts, compounding path risk scoring, cut-vertex choke point isolation, and multi-format exporters (Terminal, Mermaid, JSON, SARIF CodeFlow).
+- [x] **Module 18: Tri-Factor Prioritizer (`aegix-risk` / `aegix-risk`):**
   - Implemented Cargo dependency graph resolution (`cargo metadata` with scrubbed host-RCE defenses + pure-Rust `Cargo.toml`/`Cargo.lock` fallback) and zero-dependency deterministic Rust source call-graph reachability (`VerifiedReachable` through `Unreachable`).
   - Computes basis-point mathematical risk $\text{Score} = \text{round}_2(\text{CVSS} \times \text{EPSS} \times \text{Reachability})$ with calibrated priority tiers, offline EPSS catalog integration, SARIF `codeFlows`, CLI (`aegix risk`), and MCP (`aegix_risk`) support.
-- [x] **Module 19: Deterministic AST & Autonomous Remediation (`aegix-fix` / `cyberguard-fix`):**
+- [x] **Module 19: Deterministic AST & Autonomous Remediation (`aegix-fix` / `aegix-fix`):**
   - Implemented pure-Rust, zero-dependency multi-language AST state machines and tokenizers for Python, JavaScript/TypeScript, Go, and Rust without external C toolchains or unsafe code.
   - Intra-procedural def-use taint flow analysis tracking untrusted Sources (HTTP params, headers, CLI args, env vars) through Propagators to Sinks (SQL execution, OS command injection, path traversal, hardcoded secrets).
   - Context-aware surgical patch synthesis with parameterized query drivers (`?`, `%s`, `$1`), safe command argument arrays, path containment guards, and env var extraction.
@@ -67,12 +67,12 @@ These items address core credibility, developer adoption primitives, parser robu
   - Full CLI (`aegix fix`) and MCP (`aegix_fix`) tool integration with `--dry-run`, `--auto`, `--sarif`, `--rules`, and `--output-diff` support.
 
 ### Phase 1.6: Developer Interfaces (Modules 20–21)
-- [x] **Module 20: Terminal Dashboard & Executive Reporting (`aegix-ui` / `cyberguard-ui`):**
+- [x] **Module 20: Terminal Dashboard & Executive Reporting (`aegix-ui` / `aegix-ui`):**
   - Implemented executive metrics aggregator calculating Security Posture Score (0-100), severity distributions, and compliance scorecards (OWASP Top 10, CIS Benchmarks, MITRE ATT&CK).
   - Standalone single-file HTML and printable PDF report generator with embedded responsive CSS, inline vector SVG gauges and charts, and zero external CDN dependencies.
   - Rich ANSI terminal dashboard widgets with Unicode box borders, severity gauges, and executive KPI cards.
   - Wired `aegix report` CLI subcommand (`--html`, `--json`, `--sarif`, `--no-terminal`) and `aegix_report` MCP tool.
-- [x] **Module 21: Release Automation & Multi-Arch Packaging (`aegix-dist` / `cyberguard-dist`):**
+- [x] **Module 21: Release Automation & Multi-Arch Packaging (`aegix-dist` / `aegix-dist`):**
   - Multi-architecture release manifest builder (`release-manifest.json`) and streaming SHA-256 / SHA-512 cryptographic digest matrix.
   - Constant-time byte array equality verification eliminating timing side-channels and monotonic SemVer progression enforcement rejecting downgrades.
   - Pure-Rust deterministic POSIX 1003.1 ustar archive packager (`.tar.gz`) on top of `flate2` with normalized UID/GID (0:0), fixed mtimes (`1700000000`), and standardized permissions (`0o755`/`0o644`).
@@ -101,41 +101,41 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - **MCP tool arguments:** Arbitrary paths or malicious injection delivered via autonomous AI agents or indirect prompt injections.
 
 #### 1. Confirmed Exploits: Critical (P0)
-- [x] **C1: Scope Gate is Optional and Forgeable (`cyberguard-cli`, `cyberguard-dast`, `cyberguard-api`, `cyberguard-net`):** *(Closed 2026-12-03)*
+- [x] **C1: Scope Gate is Optional and Forgeable (`aegix-cli`, `aegix-dast`, `aegix-api`, `aegix-net`):** *(Closed 2026-12-03)*
   - **Attack:** Omission of `--scope` causes `cli/main.rs:1100-1139` to synthesize an ephemeral unsigned scope authorizing any target. Omission of `--scope-key` accepts forged/unsigned scope YAML files. `ApiConfig::scope_key` is never read (`api/models.rs:149`), and engines never verify HMAC signatures (`api/fuzzer.rs:49-85`). `aegix dast http://10.0.0.5:8080` probes internal hosts while falsely asserting authorization is enforced.
   - **Fix:** Make `--scope` and `--scope-key` mandatory by default, moving local unverified testing behind `--allow-localhost-unverified`; enforce cryptographic HMAC validation inside `ScopeGate` construction across all network engines.
-  - **Status:** Closed. `recon`, `dast`, and live `api` fuzzing now require a signed scope; `--allow-localhost-unverified` is loopback-only; `aegix scope sign|verify` added; `ScopeGate::require_authorized()` is called by every network engine. Regression tests in `cyberguard-net/tests/scope_test.rs`, `cyberguard-cli/tests/recon_cli_test.rs`, and `dast_cli_test.rs`.
-- [ ] **C2: OpenAPI `$ref` Arbitrary File Read & Decompression Hang (`cyberguard-api`):**
+  - **Status:** Closed. `recon`, `dast`, and live `api` fuzzing now require a signed scope; `--allow-localhost-unverified` is loopback-only; `aegix scope sign|verify` added; `ScopeGate::require_authorized()` is called by every network engine. Regression tests in `aegix-net/tests/scope_test.rs`, `aegix-cli/tests/recon_cli_test.rs`, and `dast_cli_test.rs`.
+- [ ] **C2: OpenAPI `$ref` Arbitrary File Read & Decompression Hang (`aegix-api`):**
   - **Attack:** In `api/parser.rs:28-33, 654-669`, passing a bare filename (e.g. `spec.yaml`) sets `path.parent() == ""`; canonicalization fallback leaves `""`, and `starts_with("")` evaluates to true for every path. An attacker spec referencing `$ref: /etc/passwd` or `$ref: ../../.aws/credentials` leaks host secrets in findings; referencing `$ref: /dev/zero` triggers unbounded reads and process OOM.
   - **Fix:** Canonicalize base directory with fallback to `std::env::current_dir()`; strictly enforce directory containment (`canonical_target.starts_with(&base_dir)`) and bound file reads with `.take(MAX_SPEC_BYTES)`.
-- [x] **C3: SSRF to Internal & Cloud Metadata Networks (`cyberguard-net`, `cyberguard-dast`):** *(Closed 2026-12-03)*
+- [x] **C3: SSRF to Internal & Cloud Metadata Networks (`aegix-net`, `aegix-dast`):** *(Closed 2026-12-03)*
   - **Attack:** In `net/cidr.rs:105-181`, `is_bogon_or_metadata` omits RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`, including Alibaba IMDS `100.100.100.200`), IPv6 ULA (`fc00::/7` except `fd00:ec2::254`), and 6to4. Domain-only scopes authorize any hostname; redirects in `dast/client.rs:239-250` re-validate through this weak gate. An in-scope endpoint redirecting to cloud metadata yields authenticated probes with caller-supplied headers.
   - **Fix:** Expand bogon filtering to cover all private, CGNAT, Alibaba metadata, and IPv6 ULA ranges; fail closed on redirects and re-validate resolved IPs against the hardened bogon filter before following.
   - **Status:** Closed. RFC 1918, CGNAT, Alibaba IMDS, IPv6 ULA/site-local, 6to4, NAT64, documentation, benchmark, and reserved ranges are classified; metadata/link-local/multicast are hard-blocked even when a scope authorizes them; private ranges require an explicit CIDR; default routes are rejected; redirects re-validate every hop.
-- [ ] **C4: MCP Tools Unconfined Path Access (`cyberguard-mcp`):**
+- [ ] **C4: MCP Tools Unconfined Path Access (`aegix-mcp`):**
   - **Attack:** In `mcp/executor/facade.rs:62-79, 923-1056, 1075-1108`, `extract_path()` only checks `path.exists()`. An AI agent executing `aegix_scan {"path":"/root/.ssh"}` streams private keys into LLM context; `aegix_fix {"path":"/etc","auto_apply":true}` rewrites system files; `sarif_path: "/proc/self/environ"` leaks process secrets.
   - **Fix:** Confine MCP tool paths strictly to the workspace root directory; reject paths resolving outside the workspace; enforce read-only execution by default and require explicit confirmation for patch application.
 
 #### 2. Confirmed Exploits: High (P0/P1)
-- [ ] **H5: SLSA / DSSE Provenance Accepted With Zero Signature Check (`cyberguard-pipeline`):**
+- [ ] **H5: SLSA / DSSE Provenance Accepted With Zero Signature Check (`aegix-pipeline`):**
   - **Attack:** In `pipeline/parser.rs:69-85`, `PipelineParser::parse_slsa_or_dsse` decodes `DsseEnvelope.payload` and completely ignores `envelope.signatures`. A forged in-toto attestation claiming a trusted builder and matching digest passes the provenance gate.
   - **Fix:** Enforce cryptographic signature verification (Ed25519/ECDSA) against trusted builder public keys before accepting provenance assertions.
-- [ ] **H6: Archive Parser Allocation DoS from Attacker-Declared Headers (`cyberguard-mobile`):**
+- [ ] **H6: Archive Parser Allocation DoS from Attacker-Declared Headers (`aegix-mobile`):**
   - **Attack:** In `mobile/parser.rs:294-332, 813-827, 1071-1092`, a 40-byte ZIP header with `compressed_size = 0xFFFFFFFF` triggers a 4 GiB allocation; AXML `string_count = 0xFFFFFFFF` requests ~32 GiB; resource-map chunk with `chunk_size < 8` underflows `chunk_size - 8` $\to$ debug panic or infinite release loop. A tiny crafted APK crashes CI runners.
   - **Fix:** Enforce hard allocation ceilings (max 64 MB per entry, max 10,000 entries); add underflow protection for chunk headers; reject oversized archive declarations.
-- [ ] **H7: External Subprocess Runners Bypass Security Controls (`cyberguard-dast`, `cyberguard-api`, `cyberguard-proc`):**
-  - **Attack:** In `dast/nuclei.rs:27-49`, `api/schemathesis.rs:15-68`, and `proc/supervisor.rs:22-27`, `--nuclei` and `--schemathesis` pass raw URLs and headers to subprocesses without ScopeGate enforcement, DNS pinning, or environment sanitization. Subprocesses inherit `CYBERGUARD_SCOPE_KEY`, cloud credentials (`AWS_*`), and `PATH`. Additionally, `config.insecure` wrongly maps to `--validate-schema=false` instead of TLS bypass.
+- [ ] **H7: External Subprocess Runners Bypass Security Controls (`aegix-dast`, `aegix-api`, `aegix-proc`):**
+  - **Attack:** In `dast/nuclei.rs:27-49`, `api/schemathesis.rs:15-68`, and `proc/supervisor.rs:22-27`, `--nuclei` and `--schemathesis` pass raw URLs and headers to subprocesses without ScopeGate enforcement, DNS pinning, or environment sanitization. Subprocesses inherit `AEGIX_SCOPE_KEY`, cloud credentials (`AWS_*`), and `PATH`. Additionally, `config.insecure` wrongly maps to `--validate-schema=false` instead of TLS bypass.
   - **Fix:** Scrub subprocess environments to a minimal safe allowlist (`PATH`, `HOME`, `LANG`); enforce network namespace / proxy egress controls; map `config.insecure` correctly to `--tls-no-verify`.
-- [ ] **H8: Stored XSS in Standalone HTML Reports (`cyberguard-ui`):**
+- [ ] **H8: Stored XSS in Standalone HTML Reports (`aegix-ui`):**
   - **Attack:** In `ui/html.rs:90-147, 157`, dynamic fields (`f.file_path`, `rule_id`, `title`, `remediation`, engine tags) are interpolated into HTML using raw `format!`. A repo file named `<img src=x onerror=alert(document.domain)>.py` executes arbitrary JavaScript when an analyst opens the report.
   - **Fix:** Implement robust contextual HTML entity escaping (`html_escape`) for all dynamic strings rendered into HTML/SVG reports.
-- [ ] **H9: Autonomous AST Code Fixes Making Vulnerabilities Worse (`cyberguard-fix`):**
+- [ ] **H9: Autonomous AST Code Fixes Making Vulnerabilities Worse (`aegix-fix`):**
   - **Attack:** In `fix/synthesizer/command.rs:41-81`, `sql.rs:39-47`, and `test_gen/python.rs:23-38`: `os.system(user_cmd)` rewrites to `subprocess.run(["sh","-c",user_cmd], shell=False)` (still shell injection, plus missing `import subprocess`); JS `exec()` rewrites to `execFile("cat", [...])` hardcoding an unrelated binary; Go `exec.Command(name)` runs an attacker-chosen binary; SQL patches replace real queries with hardcoded literals; generated regression tests assert properties of literal strings without importing fixed functions, producing green CI runs on broken code.
   - **Fix:** Redesign patch synthesizers to use genuine parameterized drivers, safe command tokenization arrays, and proper module imports; author integration benchmarks validating patch AST correctness.
-- [ ] **H10: Fabricated Attack Paths & Cartesian Edge Proliferation (`cyberguard-graph`):**
+- [ ] **H10: Fabricated Attack Paths & Cartesian Edge Proliferation (`aegix-graph`):**
   - **Attack:** In `graph/correlation.rs:118-131, 149-190, 215-235, 282-301` and `ingestion.rs:51-95`, Cartesian cross-joins connect unrelated vulnerabilities, secrets, and synthetic impact nodes. Ingest classification misses Aegix's own `CG-*` rule IDs, misclassifying findings and fabricating non-existent "exfiltration to cloud" attack graphs.
   - **Fix:** Ground graph correlation in actual verified call-graph and data-flow edges; map `CG-*` rule prefixes correctly; prune unverified edges.
-- [x] **H11: DNS Pinning Fail-Open & Multi-Port Validation Bypass (`cyberguard-dast`, `cyberguard-net`):** *(Closed 2026-12-03)*
+- [x] **H11: DNS Pinning Fail-Open & Multi-Port Validation Bypass (`aegix-dast`, `aegix-net`):** *(Closed 2026-12-03)*
   - **Attack:** In `dast/client.rs:18-53`, `net/engine.rs:114-131`, and `net/scope.rs:288-297`, `PinnedResolver` falls back to live unvalidated DNS on cache miss and keys only by hostname (bracketed IPv6 `[::1]` guarantees a miss). Only `effective_ports.first()` is validated (`--ports 80,22,3389` scans all three), and `authorized_ports` is omitted from HMAC scope signatures.
   - **Fix:** Fail closed on resolver cache misses; strip IPv6 brackets; validate every port in port scan requests; include `authorized_ports` in HMAC signatures.
   - **Status:** Closed. `PinnedResolver` returns an error on cache miss instead of live DNS; pin keys normalize brackets and case; every port is validated against the pinned IP; HMAC canonical format `aegix-scope-v2` signs `authorized_ports` with length-prefixed fields and constant-time comparison.
@@ -171,7 +171,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - SCA has only 6 hardcoded advisories and no PyPI parser; SCA findings are attributed to the first lockfile at line 1.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
   - `aegix mcp --port` ignores `--port` and only runs stdio.
-  - Config errors are swallowed via `.unwrap_or_else(|_| CyberguardConfig::default())` and most fields (`timeout_seconds`, `max_output_bytes`, `log_level`, `reporting.*`) are unwired.
+  - Config errors are swallowed via `.unwrap_or_else(|_| AegixConfig::default())` and most fields (`timeout_seconds`, `max_output_bytes`, `log_level`, `reporting.*`) are unwired.
 
 #### 4. Attack Chains a Hacker Would Actually Use
 1. **Repo PR $\to$ Analyst's Browser:** Malicious filename (`<img src=x onerror=...>.py`) + real secret $\to$ unescaped HTML report $\to$ stored XSS; simultaneously a string-literal `// aegix:ignore` hides the finding.

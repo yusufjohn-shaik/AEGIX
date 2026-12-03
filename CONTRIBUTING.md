@@ -54,7 +54,7 @@ cd aegix
 cargo test --workspace
 
 # Build the release binary
-cargo build --release -p cyberguard-cli
+cargo build --release -p aegix-cli
 
 # Verify by running Aegix on a test fixture and on itself
 ./target/release/aegix scan tests/fixtures/vulnerable-app
@@ -69,29 +69,29 @@ Aegix is structured as a modular Cargo workspace under `crates/`:
 
 | Crate | CLI / Domain | Primary Responsibility |
 | :--- | :--- | :--- |
-| `crates/cyberguard-core` | Core Bus | Unified finding types, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 fingerprints, baselines & suppressions |
-| `crates/cyberguard-cli` | `aegix` | Clap CLI binary, config wiring (Figment), command dispatch |
-| `crates/cyberguard-proc` | Internal | Bounded subprocess supervisor and environment isolation |
-| `crates/cyberguard-sast` | `aegix scan` | Linear-time DFA regex SAST scanner and workspace walker |
-| `crates/cyberguard-sca` | `aegix audit` | Cargo/npm lockfile parsing, CycloneDX/SPDX SBOM, advisory lookup |
-| `crates/cyberguard-secret` | `aegix scan` | Multi-provider credential patterns, Shannon entropy, masking |
-| `crates/cyberguard-container` | `aegix audit` | Dockerfile linting and OCI/tar inspection |
-| `crates/cyberguard-net` | `aegix recon` | Scope Gate HMAC enforcement, DNS IP pinning, async TCP & banner recon |
-| `crates/cyberguard-dast` | `aegix dast` | Redirect-validated HTTP checks, header/reflection probes |
-| `crates/cyberguard-api` | `aegix api` | OpenAPI 3.0/3.1 & Swagger 2.0 auditing and contract fuzzing |
-| `crates/cyberguard-cloud` | `aegix cloud` | AWS / GCP / Azure IAM and cloud posture rules (CSPM/CIEM) |
-| `crates/cyberguard-iac` | `aegix iac` | Terraform HCL, Kubernetes, and Helm static security rules |
-| `crates/cyberguard-pipeline` | `aegix pipeline` | GitHub Actions, GitLab CI, and SLSA/DSSE provenance verification |
-| `crates/cyberguard-mobile` | `aegix mobile` | Android APK/AXML and iOS IPA/plist/entitlements checks |
-| `crates/cyberguard-threat` | `aegix threat` | STRIDE profiling and MITRE ATT&CK matrix / Navigator export |
-| `crates/cyberguard-mcp` | `aegix mcp` | JSON-RPC 2.0 stdio Model Context Protocol server (`aegix_*` tools) |
-| `crates/cyberguard-graph` | `aegix trace` | Attack-path correlation graph, choke points, Mermaid/SARIF CodeFlow |
-| `crates/cyberguard-risk` | `aegix risk` | Rust reachability analysis and $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ gate |
-| `crates/cyberguard-fix` | `aegix fix` | Pure-Rust AST state machines, taint analysis, diffs & unit test synthesis |
-| `crates/cyberguard-ui` | `aegix report` | Executive terminal posture scorecard, HTML & JSON reporting |
-| `crates/cyberguard-dist` | `aegix dist`, `update` | Release manifest, deterministic `.tar.gz` packager, atomic self-updater |
+| `crates/aegix-core` | Core Bus | Unified finding types, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 fingerprints, baselines & suppressions |
+| `crates/aegix-cli` | `aegix` | Clap CLI binary, config wiring (Figment), command dispatch |
+| `crates/aegix-proc` | Internal | Bounded subprocess supervisor and environment isolation |
+| `crates/aegix-sast` | `aegix scan` | Linear-time DFA regex SAST scanner and workspace walker |
+| `crates/aegix-sca` | `aegix audit` | Cargo/npm lockfile parsing, CycloneDX/SPDX SBOM, advisory lookup |
+| `crates/aegix-secret` | `aegix scan` | Multi-provider credential patterns, Shannon entropy, masking |
+| `crates/aegix-container` | `aegix audit` | Dockerfile linting and OCI/tar inspection |
+| `crates/aegix-net` | `aegix recon` | Scope Gate HMAC enforcement, DNS IP pinning, async TCP & banner recon |
+| `crates/aegix-dast` | `aegix dast` | Redirect-validated HTTP checks, header/reflection probes |
+| `crates/aegix-api` | `aegix api` | OpenAPI 3.0/3.1 & Swagger 2.0 auditing and contract fuzzing |
+| `crates/aegix-cloud` | `aegix cloud` | AWS / GCP / Azure IAM and cloud posture rules (CSPM/CIEM) |
+| `crates/aegix-iac` | `aegix iac` | Terraform HCL, Kubernetes, and Helm static security rules |
+| `crates/aegix-pipeline` | `aegix pipeline` | GitHub Actions, GitLab CI, and SLSA/DSSE provenance verification |
+| `crates/aegix-mobile` | `aegix mobile` | Android APK/AXML and iOS IPA/plist/entitlements checks |
+| `crates/aegix-threat` | `aegix threat` | STRIDE profiling and MITRE ATT&CK matrix / Navigator export |
+| `crates/aegix-mcp` | `aegix mcp` | JSON-RPC 2.0 stdio Model Context Protocol server (`aegix_*` tools) |
+| `crates/aegix-graph` | `aegix trace` | Attack-path correlation graph, choke points, Mermaid/SARIF CodeFlow |
+| `crates/aegix-risk` | `aegix risk` | Rust reachability analysis and $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ gate |
+| `crates/aegix-fix` | `aegix fix` | Pure-Rust AST state machines, taint analysis, diffs & unit test synthesis |
+| `crates/aegix-ui` | `aegix report` | Executive terminal posture scorecard, HTML & JSON reporting |
+| `crates/aegix-dist` | `aegix dist`, `update` | Release manifest, deterministic `.tar.gz` packager, atomic self-updater |
 
-Integration fixtures live under `tests/fixtures/` (one directory per domain) and CLI end-to-end tests live in `crates/cyberguard-cli/tests/`.
+Integration fixtures live under `tests/fixtures/` (one directory per domain) and CLI end-to-end tests live in `crates/aegix-cli/tests/`.
 
 ---
 
@@ -115,7 +115,7 @@ All contributions must satisfy these core invariants:
 2. **Clean-Room & License Compatibility (Apache 2.0):**
    - Never copy source code from GPLv2, GPLv3, AGPLv3, or SSPL repositories into Aegix.
    - Never statically link or vendor copyleft crates into Aegix binaries.
-   - External tools with incompatible licenses may only run via isolated subprocess adapters (`crates/cyberguard-proc`) with scrubbed environments and strict scope enforcement.
+   - External tools with incompatible licenses may only run via isolated subprocess adapters (`crates/aegix-proc`) with scrubbed environments and strict scope enforcement.
 3. **Bounded Resource Handling:** Untrusted inputs (archives, YAML/JSON specs, SARIF files, HTTP responses) must enforce explicit allocation, recursion, and byte limits to prevent OOM or ReDoS hangs.
 4. **Ethical Research Boundary:** All code must comply with [LEGAL_SAFE_HARBOR.md](LEGAL_SAFE_HARBOR.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -159,7 +159,7 @@ Run the exact checks enforced by [`.github/workflows/dco_and_lint.yml`](.github/
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo build --release -p cyberguard-cli
+cargo build --release -p aegix-cli
 ./target/release/aegix scan . --format terminal
 ```
 

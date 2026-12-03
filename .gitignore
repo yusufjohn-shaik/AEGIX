@@ -1,10 +1,6 @@
 # Binaries and build artifacts
 bin/
 dist/
-cyberguard
-cyberguard-darwin-*
-cyberguard-linux-*
-cyberguard-windows-*.exe
 aegix
 aegix-darwin-*
 aegix-linux-*
@@ -46,9 +42,8 @@ sdist/
 .installed.cfg
 *.egg
 
-# Aegix & CyberGuard local caches & scan outputs
+# Aegix local caches & scan outputs
 .aegix/
-.cyberguard/
 *.sarif
 *.sarif.json
 *.aegix-baseline.json

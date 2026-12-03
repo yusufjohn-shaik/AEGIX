@@ -70,7 +70,7 @@ jobs:
         run: cargo test --workspace --verbose
 
       - name: Build Aegix Release Binary
-        run: cargo build --release -p cyberguard-cli
+        run: cargo build --release -p aegix-cli
 
       - name: Dogfooding Self-Scan (Aegix SAST on Workspace)
         run: ./target/release/aegix scan . --format terminal

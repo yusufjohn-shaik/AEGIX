@@ -1,6 +1,6 @@
 # Vulnerable Supply Chain Test Fixture
 
-This directory contains intentionally vulnerable lockfiles for validating the **CyberGuard SCA Engine (`cyberguard-sca`)**.
+This directory contains intentionally vulnerable lockfiles for validating the **Aegix SCA Engine (`aegix-sca`)**.
 
 ## Included Vulnerabilities
 
