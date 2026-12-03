@@ -14,6 +14,26 @@ impl DefaultHtmlReportGenerator {
         Self
     }
 
+    /// Contextual HTML escaping for every untrusted value rendered into the report.
+    ///
+    /// Repository paths, rule metadata, and engine names can contain markup. Without
+    /// this, a file named `<img src=x onerror=...>.py` executes when an analyst opens
+    /// the report.
+    fn html_escape(input: &str) -> String {
+        let mut escaped = String::with_capacity(input.len());
+        for ch in input.chars() {
+            match ch {
+                '&' => escaped.push_str("&amp;"),
+                '<' => escaped.push_str("&lt;"),
+                '>' => escaped.push_str("&gt;"),
+                '"' => escaped.push_str("&quot;"),
+                '\'' => escaped.push_str("&#x27;"),
+                _ => escaped.push(ch),
+            }
+        }
+        escaped
+    }
+
     fn render_svg_gauge(score: u32, color_hex: &str) -> String {
         let radius = 54.0;
         let circumference = 2.0 * std::f64::consts::PI * radius;
@@ -89,7 +109,8 @@ impl ReportGenerator for DefaultHtmlReportGenerator {
         for ec in &report.engine_breakdown {
             engine_tags.push_str(&format!(
                 r#"<span class="engine-badge">{}: <strong>{}</strong></span>"#,
-                ec.engine, ec.count
+                Self::html_escape(&ec.engine),
+                ec.count
             ));
         }
 
@@ -110,10 +131,13 @@ impl ReportGenerator for DefaultHtmlReportGenerator {
   <td><span class="badge {}">{}</span></td>
   <td class="text-right">{} finding(s)</td>
 </tr>"#,
-                comp.framework, comp.requirement, status_class, comp.status, comp.finding_count
+                Self::html_escape(&comp.framework),
+                Self::html_escape(&comp.requirement),
+                status_class,
+                Self::html_escape(&comp.status),
+                comp.finding_count
             ));
         }
-
         let mut findings_rows = String::new();
         if report.top_findings.is_empty() {
             findings_rows.push_str(
@@ -136,14 +160,14 @@ impl ReportGenerator for DefaultHtmlReportGenerator {
   <td>{}</td>
   <td><span class="remediation">{}</span></td>
 </tr>"#,
-                    f.rule_id,
+                    Self::html_escape(&f.rule_id),
                     sev_class,
-                    f.severity,
-                    f.title,
-                    f.file_path,
+                    Self::html_escape(&f.severity),
+                    Self::html_escape(&f.title),
+                    Self::html_escape(&f.file_path),
                     f.line,
-                    f.engine,
-                    f.remediation
+                    Self::html_escape(&f.engine),
+                    Self::html_escape(&f.remediation)
                 ));
             }
         }
@@ -382,12 +406,12 @@ impl ReportGenerator for DefaultHtmlReportGenerator {
   </div>
 </body>
 </html>"#,
-            report.title,
-            report.title,
-            report.target,
-            report.generated_at,
+            Self::html_escape(&report.title),
+            Self::html_escape(&report.title),
+            Self::html_escape(&report.target),
+            Self::html_escape(&report.generated_at),
             report.posture.grade.as_str().chars().next().unwrap_or('A'),
-            report.posture.label,
+            Self::html_escape(&report.posture.label),
             gauge_svg,
             report.total_findings,
             report.engine_breakdown.len(),

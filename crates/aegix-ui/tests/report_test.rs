@@ -99,3 +99,66 @@ fn test_terminal_dashboard_rendering() {
     assert!(rendered.contains("OWASP Top 10"));
     assert!(rendered.contains("CG-SQLI-001"));
 }
+
+#[test]
+fn test_html_report_escapes_untrusted_fields() {
+    use aegix_ui::{
+        ComplianceCategory, EngineCount, ExecutiveFindingSummary, ExecutiveReport, PostureGrade,
+        PostureScore, SeverityCount,
+    };
+
+    let payload = r#"<img src=x onerror=alert(document.domain)>"#;
+    let report = ExecutiveReport {
+        title: format!("Report {payload}"),
+        target: format!("/repo/{payload}.py"),
+        generated_at: format!("2026-12-03 {payload}"),
+        posture: PostureScore {
+            score: 40,
+            grade: PostureGrade::D,
+            label: format!("Elevated {payload}"),
+        },
+        total_findings: 1,
+        severities: SeverityCount {
+            critical: 1,
+            ..SeverityCount::default()
+        },
+        engine_breakdown: vec![EngineCount {
+            engine: format!("SAST {payload}"),
+            count: 1,
+        }],
+        compliance: vec![ComplianceCategory {
+            framework: format!("OWASP {payload}"),
+            requirement: format!("A01 {payload}"),
+            status: format!("Failed {payload}"),
+            finding_count: 1,
+        }],
+        top_findings: vec![ExecutiveFindingSummary {
+            id: "finding-1".to_string(),
+            rule_id: format!("CG-XSS {payload}"),
+            engine: format!("SAST {payload}"),
+            severity: format!("High {payload}"),
+            file_path: format!("src/{payload}.py"),
+            line: 7,
+            title: format!("Stored XSS {payload}"),
+            remediation: format!("Escape output {payload}"),
+        }],
+        attack_choke_points: 0,
+    };
+
+    let html = DefaultHtmlReportGenerator::new()
+        .generate_html(&report)
+        .expect("HTML generation succeeds");
+
+    assert!(
+        !html.contains("<img src=x onerror=alert(document.domain)>"),
+        "raw markup must never reach the report"
+    );
+    assert!(
+        html.contains("&lt;img src=x onerror=alert(document.domain)&gt;"),
+        "untrusted fields must be entity-escaped"
+    );
+    assert!(
+        html.contains("CG-XSS &lt;img src=x onerror=alert(document.domain)&gt;"),
+        "rule IDs must be escaped in the findings table"
+    );
+}

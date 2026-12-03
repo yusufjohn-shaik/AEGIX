@@ -37,7 +37,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) are closed, including mandatory engine-level Scope Gate verification, OpenAPI `$ref` confinement, and MCP workspace sandboxing. Remaining Phase 0 work is the High-severity set (`H5–H11`) — HTML report escaping, archive allocation bounds, subprocess environment isolation, and AST fix synthesizer upgrades — ahead of general production release.
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) are closed, along with High-severity archive allocation bounds (`H6`), subprocess isolation (`H7`), HTML report escaping (`H8`), and DNS pinning (`H11`). Remaining Phase 0 work is `H5` (provenance signature verification), `H9` (AST fix synthesis), and `H10` (graph path fabrication) ahead of general production release.
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
