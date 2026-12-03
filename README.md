@@ -231,11 +231,11 @@ Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques 
 
 ## 🤝 Community & Contributing
 
-Aegix is an open-source security engineering platform developed in the open.
+Aegix is developed in the open and welcomes contributions of all sizes — from bug fixes, new detection rules, and paired test fixtures to P0 security hardening ([TODO.md](TODO.md)) and core engine enhancements.
 
-- 💡 **Contribute:** See open issues labeled `good first issue` or propose an architectural enhancement.
-- 🛡️ **Quality Standards:** Every contribution must be signed with a **Developer Certificate of Origin** (`git commit -s`) and include automated test verification.
-- 📜 **Code of Conduct:** Read our [Contributor Covenant](CODE_OF_CONDUCT.md) and [Contributing Guidelines](CONTRIBUTING.md).
+- 💡 **Get Started:** Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workspace crate map, local test commands, and rule/fixture guidelines.
+- 🛡️ **Commit & Quality Gate:** Every commit requires a **Developer Certificate of Origin** sign-off (`git commit -s`), clean `clippy` / `rustfmt`, and automated test coverage.
+- 📜 **Standards:** All contributors agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
 
