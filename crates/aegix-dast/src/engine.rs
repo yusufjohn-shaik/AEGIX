@@ -146,7 +146,7 @@ impl DastScanner for DastEngine {
         // Optional External Supervised Nuclei Runner
         if self.use_nuclei {
             if let Ok(nuclei_findings) =
-                run_supervised_nuclei(&target.url, self.timeout_ms / 1000).await
+                run_supervised_nuclei(&target.url, scope, self.timeout_ms / 1000).await
             {
                 tested_count += nuclei_findings.len();
                 findings.extend(nuclei_findings);

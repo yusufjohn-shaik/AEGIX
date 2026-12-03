@@ -8,6 +8,13 @@ use std::time::Instant;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
+/// Environment variables inherited from the parent process.
+///
+/// Everything else is dropped so engagement keys (`AEGIX_SCOPE_KEY`), cloud
+/// credentials (`AWS_*`), and other ambient secrets cannot leak into
+/// third-party scanners such as nuclei or schemathesis.
+const SAFE_INHERITED_ENV: [&str; 3] = ["PATH", "HOME", "LANG"];
+
 /// Execute a subprocess under strict sandboxing, timeout, and buffer boundaries.
 pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, AegixError> {
     let start_time = Instant::now();
@@ -19,6 +26,16 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
         cmd.current_dir(cwd);
     }
 
+    // Start from an empty environment, then inherit only the non-secret
+    // variables a normal CLI needs to resolve binaries and certificates.
+    cmd.env_clear();
+    for key in SAFE_INHERITED_ENV {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
+
+    // Explicit per-call overrides are trusted caller input.
     for (k, v) in &options.envs {
         cmd.env(k, v);
     }

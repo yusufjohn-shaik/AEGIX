@@ -1,9 +1,26 @@
 use crate::error::DastError;
 use crate::models::{DastFinding, FindingSeverity};
+use aegix_net::ScopeGate;
 use aegix_proc::{execute_process, ProcessOptions};
 use serde::Deserialize;
 use std::time::Duration;
 use url::Url;
+
+/// Only HTTP templates may run: no file, network, DNS, or code templates.
+fn build_nuclei_args(target_url: &Url) -> Vec<String> {
+    vec![
+        "-u".to_string(),
+        target_url.to_string(),
+        "-jsonl".to_string(),
+        "-silent".to_string(),
+        "-no-interactsh".to_string(),
+        "-disable-update-check".to_string(),
+        "-disable-redirects".to_string(),
+        "-pt".to_string(),
+        "http".to_string(),
+        "-stats=false".to_string(),
+    ]
+}
 
 #[derive(Debug, Deserialize)]
 struct NucleiFinding {
@@ -26,18 +43,26 @@ struct NucleiInfo {
 
 pub async fn run_supervised_nuclei(
     target_url: &Url,
+    scope: &ScopeGate,
     timeout_secs: u64,
 ) -> Result<Vec<DastFinding>, DastError> {
-    let url_str = target_url.to_string();
-    let args = vec![
-        "-u".to_string(),
-        url_str,
-        "-jsonl".to_string(),
-        "-silent".to_string(),
-        "-no-interactsh".to_string(),
-        "-disable-update-check".to_string(),
-        "-stats=false".to_string(),
-    ];
+    // Nuclei resolves and connects on its own, so enforce the ScopeGate before
+    // handing it a target. Redirects are disabled below to prevent a permitted
+    // host from bouncing the scan into an internal network.
+    scope
+        .require_authorized()
+        .map_err(|e| DastError::ScopeViolation(e.to_string()))?;
+    let host = target_url
+        .host_str()
+        .ok_or_else(|| DastError::InvalidUrl("Target URL has no host".to_string()))?;
+    let port = target_url
+        .port_or_known_default()
+        .ok_or_else(|| DastError::InvalidUrl("Target URL has no port".to_string()))?;
+    scope
+        .validate_target(host, port)
+        .map_err(|e| DastError::ScopeViolation(e.to_string()))?;
+
+    let args = build_nuclei_args(target_url);
 
     let options = ProcessOptions::new("nuclei", args)
         .with_timeout(Duration::from_secs(timeout_secs))
@@ -104,4 +129,37 @@ pub async fn run_supervised_nuclei(
     }
 
     Ok(findings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_nuclei_args_disable_redirects_and_non_http_templates() {
+        let url = Url::parse("https://example.com/").expect("valid url");
+        let args = build_nuclei_args(&url);
+        assert!(
+            args.iter().any(|a| a == "-disable-redirects"),
+            "redirects must be disabled: {args:?}"
+        );
+        assert!(
+            args.windows(2).any(|w| w[0] == "-pt" && w[1] == "http"),
+            "only HTTP templates may run: {args:?}"
+        );
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "-u" && w[1] == url.as_str()));
+    }
+
+    #[tokio::test]
+    async fn test_nuclei_rejects_out_of_scope_target_before_spawn() {
+        let url = Url::parse("https://example.com/").expect("valid url");
+        let scope = ScopeGate::localhost_unverified();
+        let result = run_supervised_nuclei(&url, &scope, 5).await;
+        match result {
+            Err(DastError::ScopeViolation(_)) => {}
+            other => panic!("expected ScopeViolation before spawn, got: {other:?}"),
+        }
+    }
 }

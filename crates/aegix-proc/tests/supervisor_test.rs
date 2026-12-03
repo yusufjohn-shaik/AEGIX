@@ -117,3 +117,30 @@ async fn test_parallel_supervisor_execution() {
         handle.await.expect("Join failed");
     }
 }
+
+#[tokio::test]
+async fn test_ambient_secrets_are_not_inherited() {
+    std::env::set_var("AEGIX_H7_SECRET", "must-not-leak");
+    std::env::set_var("AWS_SECRET_ACCESS_KEY", "must-not-leak-either");
+
+    let options = ProcessOptions::new(
+        "sh",
+        vec![
+            "-c".to_string(),
+            "echo \"${AEGIX_H7_SECRET:-missing}:${AWS_SECRET_ACCESS_KEY:-missing}:${PATH:+path-set}\""
+                .to_string(),
+        ],
+    );
+
+    let output = execute_process(options).await.expect("Execution failed");
+
+    std::env::remove_var("AEGIX_H7_SECRET");
+    std::env::remove_var("AWS_SECRET_ACCESS_KEY");
+
+    assert_eq!(output.exit_code, Some(0));
+    assert!(
+        output.stdout.contains("missing:missing:path-set"),
+        "ambient secrets leaked into subprocess: {}",
+        output.stdout
+    );
+}
