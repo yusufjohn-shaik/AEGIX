@@ -1,6 +1,7 @@
 use aegix_api::error::ApiError;
 use aegix_api::models::SpecVersion;
-use aegix_api::parser::parse_spec_str;
+use aegix_api::parser::{parse_spec_file, parse_spec_str};
+use std::fs;
 
 const OPENAPI_30_SPEC: &str = r#"
 openapi: 3.0.3
@@ -216,5 +217,154 @@ paths:
             assert!(ref_uri.contains("169.254.169.254"));
         }
         other => panic!("Expected ExternalNetworkRefForbidden, got: {:?}", other),
+    }
+}
+
+fn spec_with_ref(ref_uri: &str) -> String {
+    format!(
+        r#"
+openapi: 3.0.0
+info:
+  title: Ref Containment Test
+  version: 1.0.0
+paths:
+  /leak:
+    get:
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '{}'
+"#,
+        ref_uri
+    )
+}
+
+#[test]
+fn test_bare_filename_spec_cannot_read_outside_ref() {
+    let base = std::env::temp_dir().join(format!("aegix_api_bare_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+
+    let outside = base.join("outside.yaml");
+    fs::write(
+        &outside,
+        "type: object\nproperties:\n  leaked_secret:\n    type: string\n",
+    )
+    .unwrap();
+
+    // A bare filename makes `Path::parent()` return `Some("")`, which previously
+    // collapsed the containment base to an empty path that matched everything.
+    let bare_name = format!("aegix_bare_spec_{}.yaml", std::process::id());
+    let bare_path = std::env::current_dir().unwrap().join(&bare_name);
+    fs::write(&bare_path, spec_with_ref(&outside.to_string_lossy())).unwrap();
+
+    let result = parse_spec_file(&bare_name);
+
+    let _ = fs::remove_file(&bare_path);
+    let _ = fs::remove_dir_all(&base);
+
+    match result {
+        Err(ApiError::InvalidRefPath(msg)) => {
+            assert!(msg.contains("escapes specification directory"), "{msg}");
+        }
+        other => panic!("bare-filename spec must reject outside $ref, got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_relative_ref_traversal_is_rejected() {
+    let base = std::env::temp_dir().join(format!("aegix_api_traversal_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let specs = base.join("specs");
+    fs::create_dir_all(&specs).unwrap();
+
+    let outside = base.join("leak.yaml");
+    fs::write(
+        &outside,
+        "type: object\nproperties:\n  leaked_secret:\n    type: string\n",
+    )
+    .unwrap();
+
+    let main = specs.join("main.yaml");
+    fs::write(&main, spec_with_ref("../leak.yaml")).unwrap();
+
+    let result = parse_spec_file(&main);
+    let _ = fs::remove_dir_all(&base);
+
+    match result {
+        Err(ApiError::InvalidRefPath(msg)) => {
+            assert!(msg.contains("escapes specification directory"), "{msg}");
+        }
+        other => panic!("traversal $ref must be rejected, got: {other:?}"),
+    }
+}
+
+#[test]
+fn test_valid_local_ref_within_spec_dir_resolves() {
+    let base = std::env::temp_dir().join(format!("aegix_api_valid_ref_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let specs = base.join("specs");
+    let schemas = specs.join("schemas");
+    fs::create_dir_all(&schemas).unwrap();
+
+    fs::write(
+        schemas.join("user.yaml"),
+        "User:\n  type: object\n  properties:\n    id:\n      type: integer\n",
+    )
+    .unwrap();
+
+    let main = specs.join("main.yaml");
+    fs::write(&main, spec_with_ref("schemas/user.yaml#/User")).unwrap();
+
+    let spec = parse_spec_file(&main).expect("in-directory $ref must resolve");
+    let op = spec
+        .operations
+        .iter()
+        .find(|o| o.path == "/leak")
+        .expect("operation parsed");
+    let response = op.responses.get("200").expect("response parsed");
+    let schema = response
+        .content_types
+        .get("application/json")
+        .expect("content schema parsed");
+    assert_eq!(schema.schema_type.as_deref(), Some("object"));
+    assert!(schema.properties.contains_key("id"));
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn test_oversized_spec_file_is_rejected() {
+    let base = std::env::temp_dir().join(format!("aegix_api_oversize_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+
+    let oversized = base.join("oversized.yaml");
+    let file = fs::File::create(&oversized).unwrap();
+    file.set_len(10 * 1024 * 1024 + 1).unwrap();
+
+    let result = parse_spec_file(&oversized);
+    let _ = fs::remove_dir_all(&base);
+
+    match result {
+        Err(ApiError::InvalidSpec(msg)) => {
+            assert!(msg.contains("exceeds maximum limit"), "{msg}");
+        }
+        other => panic!("oversized spec must be rejected, got: {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_non_regular_spec_file_is_rejected() {
+    let result = parse_spec_file("/dev/zero");
+    match result {
+        Err(ApiError::InvalidSpec(msg)) => {
+            assert!(msg.contains("not a regular file"), "{msg}");
+        }
+        other => panic!("/dev/zero must be rejected as a non-regular file, got: {other:?}"),
     }
 }

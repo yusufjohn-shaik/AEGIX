@@ -8,15 +8,25 @@ use crate::models::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_SPEC_SIZE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
 const MAX_REF_DEPTH: usize = 32;
 
-/// Parse an OpenAPI 3.0, 3.1, or Swagger 2.0 specification from a file path.
-pub fn parse_spec_file(path: impl AsRef<Path>) -> Result<ApiSpec, ApiError> {
-    let path = path.as_ref();
+/// Read a specification file with strict type and size bounds.
+///
+/// Only regular files are accepted, and reads are capped at `MAX_SPEC_SIZE_BYTES`
+/// so device files such as `/dev/zero`, FIFOs, and unbounded streams cannot hang
+/// or exhaust the process.
+fn read_bounded_spec(path: &Path) -> Result<String, ApiError> {
     let metadata = fs::metadata(path)?;
+    if !metadata.is_file() {
+        return Err(ApiError::InvalidSpec(format!(
+            "Specification path '{}' is not a regular file",
+            path.display()
+        )));
+    }
     if metadata.len() > MAX_SPEC_SIZE_BYTES {
         return Err(ApiError::InvalidSpec(format!(
             "Specification file size exceeds maximum limit of 10 MB: {} bytes",
@@ -24,11 +34,37 @@ pub fn parse_spec_file(path: impl AsRef<Path>) -> Result<ApiSpec, ApiError> {
         )));
     }
 
-    let content = fs::read_to_string(path)?;
-    let spec_dir = path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let file = fs::File::open(path)?;
+    let mut content = String::new();
+    file.take(MAX_SPEC_SIZE_BYTES + 1)
+        .read_to_string(&mut content)?;
+    if content.len() as u64 > MAX_SPEC_SIZE_BYTES {
+        return Err(ApiError::InvalidSpec(format!(
+            "Specification file exceeds maximum limit of 10 MB while reading: {}",
+            path.display()
+        )));
+    }
+    Ok(content)
+}
+
+/// Parse an OpenAPI 3.0, 3.1, or Swagger 2.0 specification from a file path.
+pub fn parse_spec_file(path: impl AsRef<Path>) -> Result<ApiSpec, ApiError> {
+    let path = path.as_ref();
+    let content = read_bounded_spec(path)?;
+
+    // `Path::parent()` returns `Some("")` for a bare filename such as `spec.yaml`.
+    // Resolve that (and any other non-canonical parent) against the current
+    // directory so external $ref containment always has a real base directory.
+    let spec_dir = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => std::env::current_dir()?,
+    };
+    let spec_dir = spec_dir.canonicalize().map_err(|e| {
+        ApiError::InvalidSpec(format!(
+            "Cannot resolve specification directory '{}': {e}",
+            spec_dir.display()
+        ))
+    })?;
 
     parse_spec_str(&content, Some(&spec_dir))
 }
@@ -652,9 +688,12 @@ fn resolve_pointer(
         };
 
         let target_path = spec_dir.join(file_path_str);
-        let canonical_dir = spec_dir
-            .canonicalize()
-            .unwrap_or_else(|_| spec_dir.to_path_buf());
+        let canonical_dir = spec_dir.canonicalize().map_err(|e| {
+            ApiError::InvalidRefPath(format!(
+                "Cannot resolve specification directory '{}' for local $ref: {e}",
+                spec_dir.display()
+            ))
+        })?;
         let canonical_target = target_path
             .canonicalize()
             .map_err(|_| ApiError::InvalidRefPath(format!("File does not exist: {}", ref_str)))?;
@@ -666,7 +705,7 @@ fn resolve_pointer(
             )));
         }
 
-        let file_content = fs::read_to_string(&canonical_target)?;
+        let file_content = read_bounded_spec(&canonical_target)?;
         let file_root: Value = if let Ok(val) = serde_json::from_str::<Value>(&file_content) {
             val
         } else {

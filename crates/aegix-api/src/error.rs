@@ -19,7 +19,7 @@ pub enum ApiError {
     #[error("External network $ref URIs are strictly forbidden to prevent SSRF: {0}")]
     ExternalNetworkRefForbidden(String),
 
-    #[error("Local $ref path escapes specification directory: {0}")]
+    #[error("{0}")]
     InvalidRefPath(String),
 
     #[error("Recursion depth limit exceeded ({0}) while dereferencing schema")]
