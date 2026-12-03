@@ -1,0 +1,52 @@
+[
+  {
+    "title": "Fix non-ASCII / UTF-8 character-boundary panics in secret masking and UI truncation",
+    "labels": ["good first issue", "kind/bug", "aegix-pipeline", "aegix-ui"],
+    "body": "### Summary\nTwo helpers slice `&str` using raw byte indices rather than Unicode scalar (`char`) indices, which panics on multi-byte UTF-8 input (e.g., emoji or non-ASCII paths/titles):\n\n- `crates/aegix-pipeline/src/workflow.rs` (`PipelineScanner::mask_secret`, lines 387–395): `&secret[..4]` / `&secret[secret.len() - 3..]`\n- `crates/aegix-ui/src/terminal.rs` (lines 169–175): `&f.title[..24]` / `&loc[..22]`\n\n### Acceptance Criteria\n- Replace byte-offset slicing with character-boundary-safe helpers (`.chars().take(...)` / `.chars().rev().take(...)`).\n- Add unit tests covering multi-byte UTF-8 strings (emoji and non-ASCII characters) verifying zero panics.\n\n### Verification\n```bash\ncargo test -p aegix-pipeline -p aegix-ui\ncargo clippy --workspace --all-targets -- -D warnings\n```"
+  },
+  {
+    "title": "Fix ANSI padding alignment jitter in Executive Terminal Dashboard",
+    "labels": ["good first issue", "kind/bug", "aegix-ui"],
+    "body": "### Summary\nIn `crates/aegix-ui/src/terminal.rs` (lines 100–176), Rust format width specifiers (`{:<12}`, `{:<38}`, `{:<16}`) are applied *after* wrapping values in ANSI escape sequences (`self.colorize(...)`). The escape bytes consume visible padding width, causing the right-hand `│` table border to shift.\n\n### Acceptance Criteria\n- Pad plain text to the target visible column width *before* wrapping in ANSI escape codes.\n- Add a unit test stripping ANSI codes and asserting every row in the rendered report box has identical display width.\n\n### Verification\n```bash\ncargo test -p aegix-ui\ncargo run -p aegix-cli -- report tests/fixtures/vulnerable-app\n```"
+  },
+  {
+    "title": "Fix symlink vs. lstat file-size bypass in SAST directory walker",
+    "labels": ["good first issue", "kind/bug", "aegix-sast"],
+    "body": "### Summary\nIn `crates/aegix-sast/src/walker.rs` (`collect_source_files`, lines 52–77), WalkDir is configured with `.follow_links(false)`, then checks `path.is_file()` (which follows symlinks) alongside `entry.metadata()` (which inspects the symlink's `lstat` length rather than target size). Direct single-file targets (lines 53–55) also skip `max_file_size_bytes` checks.\n\n### Acceptance Criteria\n- Reject symlinks uniformly via `entry.file_type().is_file()` and enforce `max_file_size_bytes` on single-file targets.\n- Add integration tests with an oversized file and a symlink targeting a file outside size bounds.\n\n### Verification\n```bash\ncargo test -p aegix-sast\n```"
+  },
+  {
+    "title": "Add field delimiters and column coordinates to SarifResult::fingerprint fallback",
+    "labels": ["good first issue", "kind/bug", "aegix-core"],
+    "body": "### Summary\nIn `crates/aegix-core/src/sarif.rs` (`SarifResult::fingerprint`, lines 229–246), fallback SHA-256 hashing feeds `rule_id`, `uri`, and `start_line` with no delimiter and no `start_column`, causing multiple findings on the same source line to collide.\n\n### Acceptance Criteria\n- Include explicit length prefixes or field delimiters and `start_column` in fallback fingerprint calculation.\n- Add unit tests confirming two findings on the same line at different columns yield distinct hashes.\n\n### Verification\n```bash\ncargo test -p aegix-core\n```"
+  },
+  {
+    "title": "Ignore braces inside HCL strings and comments in IaC brace counter",
+    "labels": ["good first issue", "kind/bug", "aegix-iac"],
+    "body": "### Summary\nIn `crates/aegix-iac/src/parser.rs` (`extract_braced_block` and `parse_hcl_attributes`, lines 274–335), iterating raw `line.chars()` counts `{` and `}` inside quoted string literals and `#` / `//` comments, and `depth -= 1` can underflow on unmatched braces.\n\n### Acceptance Criteria\n- Track string quotes (`\"...\"`), backslash escapes, and `#` / `//` comments while counting braces.\n- Guard depth decrements against underflow (`saturating_sub(1)` or explicit validation).\n- Add unit tests with Terraform blocks containing `{}` inside descriptions and inline comments.\n\n### Verification\n```bash\ncargo test -p aegix-iac\n```"
+  },
+  {
+    "title": "Add Python requirements.txt parser to SCA dependency scanner",
+    "labels": ["good first issue", "kind/feature", "aegix-sca"],
+    "body": "### Summary\n`crates/aegix-sca/src/parsers/` currently parses Cargo (`cargo.rs`) and npm (`npm.rs`) dependencies, leaving Python `requirements.txt` files unsupported.\n\n### Acceptance Criteria\n- Add `crates/aegix-sca/src/parsers/pypi.rs` and wire it into `crates/aegix-sca/src/parsers/mod.rs` and the SCA engine.\n- Parse pinned versions (`pkg==1.2.3`), skipping comments (`#`), blank lines, `-r`/`--` options, and environment markers (`;`).\n- Add fixture files and integration tests in `crates/aegix-sca/tests/`.\n\n### Verification\n```bash\ncargo test -p aegix-sca\n```"
+  },
+  {
+    "title": "Add `aegix completions <shell>` subcommand for Bash, Zsh, Fish, and PowerShell",
+    "labels": ["good first issue", "kind/feature", "aegix-cli"],
+    "body": "### Summary\nTracked in `TODO.md` (Section 3.2). Since CLI definitions in `crates/aegix-cli/src/main.rs` already use `clap` derive macros, `clap_complete` can generate shell completions directly.\n\n### Acceptance Criteria\n- Add `Commands::Completions` supporting `bash`, `zsh`, `fish`, and `powershell`.\n- Write generated completion scripts to stdout cleanly.\n- Add a CLI integration test under `crates/aegix-cli/tests/` verifying non-empty output per shell.\n\n### Verification\n```bash\ncargo test -p aegix-cli\n```"
+  },
+  {
+    "title": "Implement `aegix init` starter config and CI workflow scaffold",
+    "labels": ["good first issue", "kind/feature", "aegix-cli"],
+    "body": "### Summary\nTracked in `TODO.md` (Section 3.2) and `DECEMBER_PLAN.md`. New users should be able to initialize Aegix in any repo with one command.\n\n### Acceptance Criteria\n- Add `aegix init` in `crates/aegix-cli` generating starter `aegix.yaml`, `.aegixignore`, and `.github/workflows/aegix.yml` files.\n- Refuse to overwrite existing files unless `--force` is passed.\n- Verify the generated `aegix.yaml` loads cleanly via `AegixConfig::load_from_path` (`crates/aegix-core/src/config.rs`).\n- Add integration tests covering fresh init and `--force` behavior in a temp directory.\n\n### Verification\n```bash\ncargo test -p aegix-cli\n```"
+  },
+  {
+    "title": "Add paired known-bad (TP) and known-good (TN) fixture tests for existing rules",
+    "labels": ["good first issue", "kind/test"],
+    "body": "### Summary\nTracked in `TODO.md` (Phase 1.3) and `CONTRIBUTING.md`. Several `tests/fixtures/vulnerable-*` suites have vulnerable examples without matching sanitized/safe counterparts verifying zero false positives.\n\n### Acceptance Criteria\n- Add realistic safe counterpart fixtures (e.g., parameterized SQL, `execFile` array args, env-var credential loading, non-privileged pods).\n- Add assertions in `crates/aegix-cli/tests/` confirming vulnerable fixtures trigger expected rule IDs and safe fixtures yield zero findings for those rules.\n\n### Verification\n```bash\ncargo test --workspace\n```"
+  },
+  {
+    "title": "Write \"Your First Detection Rule\" contributor guide (`docs/RULES.md`)",
+    "labels": ["good first issue", "kind/docs"],
+    "body": "### Summary\nTracked in `TODO.md` (Phase 2.3 & Section 3.5). Document a clear end-to-end walkthrough so community authors can contribute new rules confidently.\n\n### Acceptance Criteria\n- Create `docs/RULES.md` showing how to add a detection rule (e.g., SAST/IaC/Cloud), assign CWE/confidence/fingerprint metadata, add paired TP/TN fixtures, and run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`, and `git commit -s`.\n- Link `docs/RULES.md` from `CONTRIBUTING.md`.\n\n### Verification\n- Verify all referenced file paths and CLI commands match the `aegix` workspace.\n```bash\ngit commit -s -m \"docs: add rule authoring guide\"\n```"
+  }
+]
