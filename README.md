@@ -34,23 +34,34 @@
 
 ## 📊 Capability Status Matrix
 
-To maintain transparent, verifiable engineering credibility, here is what is live and verified with passing automated test suites versus what is actively being built on the roadmap:
+All **21 core modules** (`cyberguard-core` through `cyberguard-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
+
+> [!IMPORTANT]
+> **Security Hardening Status:** While all 21 module crates compile and pass workspace test suites, Aegix is currently completing **Phase 0 self-audit security hardening** (`C1–C4`, `H5–H11` in [TODO.md](TODO.md#L91-L212)) — including mandatory engine-level Scope Gate verification, OpenAPI `$ref` confinement, MCP workspace sandboxing, HTML report escaping, and AST fix synthesizer upgrades — ahead of general production release.
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
-| **Legal & Safe Harbor** | Module 01 | **LIVE ✅** | Apache 2.0, Statutory Safe Harbor, DCO Gate, OpenSSF Scorecard workflow |
-| **CLI & Process Supervisor** | Module 02 | **LIVE ✅** | `aegix-cli`, POSIX process group sandboxing, 10 MB buffer bounds, Figment config |
-| **Universal Security Bus** | Module 03 | **LIVE ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 deterministic fingerprints |
-| **In-Process SAST Engine** | Module 04 | **LIVE ✅** | `aegix-sast`, linear $O(n)$ regex scanner (SQLi, CMDi, Secrets, Path, Crypto), walker |
-| **SCA & Supply Chain** | Module 05 | **LIVE ✅** | `aegix-sca`, Cargo/npm lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, OSV advisory engine |
-| **Secret Detection Engine** | Module 06 | **LIVE ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credentials detection (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
-| **Container & OCI Security** | Module 07 | **LIVE ✅** | `aegix-container`, static Dockerfile linter (8 rules), daemonless OCI/tar layer scanner, Alpine/Debian package discovery |
-| **Network Recon & Scope Gate** | Module 08 | **LIVE ✅** | `aegix-net`, cryptographic Proof-of-Authorization, DNS TOCTOU-resistant PinnedTarget, async TCP scanner, safe banner grabber, supervised Nmap adapter |
-| **DAST & Dynamic Security Engine** | Module 09 | **LIVE ✅** | `aegix-dast`, atomic IP-pinned redirect validation (SSRF/metadata immune), SPA soft-404 content signatures, security headers, context-aware reflection, declarative rules, supervised Nuclei |
-| **API Security & Spec Fuzzing** | Module 10 | **IN PROGRESS 🔨** | OpenAPI 3.0 / Swagger schema contract validation and endpoint fuzzing |
-| **MCP AI Agent Server** | Module 16 | **PLANNED 📋** | JSON-RPC Model Context Protocol server for Antigravity, Cursor, and Claude Code |
-| **Attack Path Graph (DAG)** | Module 17 | **PLANNED 📋** | In-memory directed acyclic graph mapping multi-hop exploit chains |
-| **AST Auto-Remediation** | Module 19 | **PLANNED 📋** | Tree-sitter AST syntax patcher and automated regression test generator |
+| **Legal & Safe Harbor** | Module 01 | **IMPLEMENTED ✅** | Apache 2.0, Statutory Safe Harbor, DCO Gate, OpenSSF Scorecard workflow |
+| **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `cyberguard-cli` / `cyberguard-proc`, process group supervision, 10 MB buffer bounds, Figment config |
+| **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `cyberguard-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 fingerprints, baselines & inline suppressions |
+| **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `cyberguard-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
+| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `cyberguard-sca`, Cargo/npm lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
+| **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `cyberguard-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
+| **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `cyberguard-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
+| **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ⚠️** | `cyberguard-net`, HMAC Proof-of-Authorization, DNS `PinnedTarget`, async TCP scanner, banner grabber, Nmap adapter *(P0 hardening open)* |
+| **DAST & Dynamic Security** | Module 09 | **IMPLEMENTED ⚠️** | `cyberguard-dast`, IP-pinned redirect validation, SPA soft-404 detection, security headers, reflection checks, Nuclei runner *(P0 hardening open)* |
+| **API Security & Spec Fuzzing** | Module 10 | **IMPLEMENTED ⚠️** | `cyberguard-api`, OpenAPI 3.0/3.1 & Swagger 2.0 auditing, boundary fuzzing, Schemathesis adapter *(C1/C2 hardening open)* |
+| **Cloud Security (CSPM/CIEM)** | Module 11 | **IMPLEMENTED ✅** | `cyberguard-cloud`, AWS / GCP / Azure IAM entitlement and storage/network posture auditing (`aegix cloud`) |
+| **IaC Security** | Module 12 | **IMPLEMENTED ✅** | `cyberguard-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (`aegix iac`) |
+| **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ⚠️** | `cyberguard-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE envelope unwrapper & SLSA check *(H5 signature check open)* |
+| **Mobile Application Security** | Module 14 | **IMPLEMENTED ⚠️** | `cyberguard-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor (`aegix mobile`) *(H6 allocation caps open)* |
+| **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `cyberguard-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
+| **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ⚠️** | `cyberguard-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools *(C4 path confinement open)* |
+| **Attack Path Graph** | Module 17 | **IMPLEMENTED ⚠️** | `cyberguard-graph`, in-memory directed graph correlating entrypoints to impacts (`aegix trace`, Mermaid/SARIF/JSON) *(H10 tuning open)* |
+| **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `cyberguard-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
+| **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ⚠️** | `cyberguard-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), unified diffs & test gen (`aegix fix`) *(H9 overhaul open)* |
+| **Terminal UI & Exec Reports** | Module 20 | **IMPLEMENTED ⚠️** | `cyberguard-ui`, terminal posture dashboard, severity scorecards, standalone HTML & JSON reports (`aegix report`) *(H8 HTML escape open)* |
+| **Release & Multi-Arch Dist** | Module 21 | **IMPLEMENTED ✅** | `cyberguard-dist`, deterministic `ustar` `.tar.gz` packager, SHA-256/512 manifests, Homebrew/DEB/RPM/OCI templates & atomic self-updater (`aegix dist`, `aegix update`) |
 
 ---
 
@@ -71,7 +82,7 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │                          AEGIX CLI & TUI INTERFACE                     │
-│      aegix [scan | audit | recon | dast | trace | fix | mcp]           │
+│  aegix [scan | audit | cloud | iac | pipeline | mobile | threat | ...] │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
                                     ▼
@@ -94,7 +105,7 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │         AUTONOMOUS REMEDIATION & MODEL CONTEXT PROTOCOL (MCP)          │
-│   - Tree-sitter AST Patch Engine (Multi-language surgical fixes)       │
+│   - Pure-Rust AST Patch Engine (Multi-language surgical fixes)         │
 │   - Regression Test Synthesizer (Auto-generates unit tests)            │
 │   - MCP Protocol Server (Bi-directional AI Pair Programmer Skill)      │
 └────────────────────────────────────────────────────────────────────────┘
