@@ -1,7 +1,7 @@
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
 use aegix_graph::{
-    AttackGraph, EdgeKind, GraphCorrelator, NodeKind, StandardGraphCorrelator,
-    StandardTelemetryIngester, TelemetryIngester,
+    AttackGraph, AttackNode, EdgeKind, GraphCorrelator, NodeKind, NodeLocation,
+    StandardGraphCorrelator, StandardTelemetryIngester, TelemetryIngester,
 };
 
 #[test]
@@ -11,7 +11,7 @@ fn test_sarif_telemetry_ingestion() {
 
     let mut sarif = SarifLog::new("aegix-sast", "0.9.0");
     let mut r1 = SarifResult::new(
-        "SAST-SQLI-001",
+        "CG-SQLI-001",
         SarifLevel::Error,
         "SQL Injection vulnerability in user login",
     );
@@ -19,7 +19,7 @@ fn test_sarif_telemetry_ingestion() {
     r1.with_tri_factor(9.8, 0.95, 0.90);
 
     let mut r2 = SarifResult::new(
-        "SEC-AWS-KEY-001",
+        "CG-SEC-AWS-001",
         SarifLevel::Error,
         "Leaked AWS Access Key in configuration",
     );
@@ -40,96 +40,125 @@ fn test_sarif_telemetry_ingestion() {
 }
 
 #[test]
-fn test_five_tier_correlation_engine() {
-    let ingester = StandardTelemetryIngester::new();
+fn test_five_tier_correlation_engine_requires_grounded_evidence() {
     let correlator = StandardGraphCorrelator::new();
     let mut graph = AttackGraph::new();
 
-    // 1. Entrypoint: Public API / Open Port
-    let mut net_sarif = SarifLog::new("aegix-net", "0.9.0");
-    let mut net_res = SarifResult::new(
-        "NET-PORT-443",
-        SarifLevel::Warning,
-        "Public HTTPS endpoint exposed",
-    );
-    net_res.add_location("https://api.example.com", 1, None, None, None);
-    net_sarif.add_result(net_res);
+    let entrypoint = AttackNode::new(
+        "ep",
+        NodeKind::Entrypoint,
+        "Public API",
+        "HTTPS endpoint exposed",
+        0.7,
+        "aegix-net",
+    )
+    .with_location(NodeLocation {
+        url_or_route: Some("https://api.example.com".to_string()),
+        ..Default::default()
+    });
 
-    // 2. Vulnerability: SQLi
-    let mut sast_sarif = SarifLog::new("aegix-sast", "0.9.0");
-    let mut sast_res = SarifResult::new(
-        "SAST-SQLI-01",
-        SarifLevel::Error,
-        "Critical SQL Injection flaw in query handler",
-    );
-    sast_res.add_location("src/db.rs", 15, None, None, None);
-    sast_res.with_tri_factor(9.5, 0.9, 0.9);
-    sast_sarif.add_result(sast_res);
+    let service = AttackNode::new(
+        "svc",
+        NodeKind::Service,
+        "Auth Service",
+        "Service handling authentication",
+        0.5,
+        "aegix-api",
+    )
+    .with_location(NodeLocation {
+        url_or_route: Some("https://api.example.com".to_string()),
+        file_path: Some("src/api/auth.rs".to_string()),
+        ..Default::default()
+    });
 
-    // 3. Secret: AWS Secret Key
-    let mut sec_sarif = SarifLog::new("aegix-secret", "0.9.0");
-    let mut sec_res = SarifResult::new(
-        "SEC-AWS-001",
-        SarifLevel::Error,
-        "Hardcoded AWS secret access key",
-    );
-    sec_res.add_location("config/secrets.env", 5, None, None, None);
-    sec_sarif.add_result(sec_res);
+    let vulnerability = AttackNode::new(
+        "vuln",
+        NodeKind::Vulnerability,
+        "SQL Injection",
+        "SQL injection in login handler",
+        0.9,
+        "aegix-sast",
+    )
+    .with_location(NodeLocation {
+        file_path: Some("src/api/auth.rs".to_string()),
+        line_number: Some(45),
+        ..Default::default()
+    })
+    .with_metadata("rule_id", serde_json::json!("CG-SQLI-001"));
 
-    ingester.ingest_sarif(&mut graph, &net_sarif).unwrap();
-    ingester.ingest_sarif(&mut graph, &sast_sarif).unwrap();
-    ingester.ingest_sarif(&mut graph, &sec_sarif).unwrap();
+    let secret = AttackNode::new(
+        "sec",
+        NodeKind::Secret,
+        "AWS Access Key",
+        "Hardcoded production credential",
+        0.95,
+        "aegix-secret",
+    )
+    .with_location(NodeLocation {
+        file_path: Some("src/api/auth.rs".to_string()),
+        line_number: Some(60),
+        ..Default::default()
+    });
+
+    let asset = AttackNode::new(
+        "asset",
+        NodeKind::Asset,
+        "Production Database",
+        "Customer records",
+        0.9,
+        "aegix-cloud",
+    )
+    .with_location(NodeLocation {
+        file_path: Some("src/api/auth.rs".to_string()),
+        line_number: Some(60),
+        ..Default::default()
+    });
+
+    let impact = AttackNode::new(
+        "impact",
+        NodeKind::Impact,
+        "Customer Data Exfiltration",
+        "Production data breach",
+        1.0,
+        "aegix-graph",
+    )
+    .with_location(NodeLocation {
+        file_path: Some("src/api/auth.rs".to_string()),
+        ..Default::default()
+    });
+
+    for node in [entrypoint, service, vulnerability, secret, asset, impact] {
+        graph.add_node(node);
+    }
 
     let edges_created = correlator
         .correlate(&mut graph)
         .expect("correlate succeeds");
-    assert!(edges_created > 0);
+    assert_eq!(edges_created, 5);
+    assert!(graph
+        .adjacency
+        .values()
+        .flatten()
+        .all(|edge| edge.evidence.is_some()));
 
-    // Verify all 5 layers are linked
-    // Entrypoint -> Service (Exposes)
-    let ep = graph
-        .entrypoints()
-        .into_iter()
-        .next()
-        .expect("entrypoint exists");
-    let ep_edges = graph.out_edges(&ep.id);
-    assert!(ep_edges.iter().any(|e| e.kind == EdgeKind::Exposes));
-
-    // Service -> Vulnerability (AllowsExploit)
-    let svc_id = &ep_edges
+    assert!(graph
+        .out_edges(&"ep".into())
         .iter()
-        .find(|e| e.kind == EdgeKind::Exposes)
-        .unwrap()
-        .target;
-    let svc_edges = graph.out_edges(svc_id);
-    assert!(svc_edges.iter().any(|e| e.kind == EdgeKind::AllowsExploit));
-
-    // Vulnerability -> Secret (LeadsToCredential)
-    let vuln_id = &svc_edges
+        .any(|edge| edge.kind == EdgeKind::Exposes && edge.target == "svc".into()));
+    assert!(graph
+        .out_edges(&"svc".into())
         .iter()
-        .find(|e| e.kind == EdgeKind::AllowsExploit)
-        .unwrap()
-        .target;
-    let vuln_edges = graph.out_edges(vuln_id);
-    assert!(vuln_edges
+        .any(|edge| { edge.kind == EdgeKind::AllowsExploit && edge.target == "vuln".into() }));
+    assert!(graph
+        .out_edges(&"vuln".into())
         .iter()
-        .any(|e| e.kind == EdgeKind::LeadsToCredential));
-
-    // Secret -> Asset (GrantsAccess)
-    let sec_id = &vuln_edges
+        .any(|edge| { edge.kind == EdgeKind::LeadsToCredential && edge.target == "sec".into() }));
+    assert!(graph
+        .out_edges(&"sec".into())
         .iter()
-        .find(|e| e.kind == EdgeKind::LeadsToCredential)
-        .unwrap()
-        .target;
-    let sec_edges = graph.out_edges(sec_id);
-    assert!(sec_edges.iter().any(|e| e.kind == EdgeKind::GrantsAccess));
-
-    // Asset -> Impact (ResultsIn)
-    let asset_id = &sec_edges
+        .any(|edge| edge.kind == EdgeKind::GrantsAccess && edge.target == "asset".into()));
+    assert!(graph
+        .out_edges(&"asset".into())
         .iter()
-        .find(|e| e.kind == EdgeKind::GrantsAccess)
-        .unwrap()
-        .target;
-    let asset_edges = graph.out_edges(asset_id);
-    assert!(asset_edges.iter().any(|e| e.kind == EdgeKind::ResultsIn));
+        .any(|edge| edge.kind == EdgeKind::ResultsIn && edge.target == "impact".into()));
 }

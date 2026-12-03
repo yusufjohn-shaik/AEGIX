@@ -2,7 +2,10 @@
 
 #![deny(unsafe_code)]
 
-use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
+use aegix_core::sarif::{
+    ArtifactLocation, CodeFlow, Location, PhysicalLocation, Region, SarifLevel, SarifLog,
+    SarifResult, ThreadFlow, ThreadFlowLocation,
+};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -40,30 +43,84 @@ fn test_aegix_trace_cli_json_export_with_input() {
     let mut sarif = SarifLog::new("aegix-net", "0.9.0");
 
     let mut net_res = SarifResult::new(
-        "NET-PORT-443",
+        "CG-NET-PORT-OPEN",
         SarifLevel::Warning,
         "Public HTTPS entrypoint exposed",
     );
     net_res.add_location("https://api.example.com", 1, None, None, None);
     sarif.add_result(net_res);
 
+    let mut svc_res = SarifResult::new("CUSTOM-SERVICE-01", SarifLevel::Note, "Auth API service");
+    svc_res.add_location("https://api.example.com", 1, None, None, None);
+    svc_res.properties = Some(serde_json::json!({ "nodeKind": "service" }));
+    sarif.add_result(svc_res);
+
     let mut sast_res = SarifResult::new(
-        "SAST-SQLI-001",
+        "CG-SQLI-001",
         SarifLevel::Error,
         "Critical SQL injection vulnerability",
     );
     sast_res.add_location("src/api/auth.rs", 45, None, None, None);
     sast_res.with_tri_factor(9.5, 0.95, 0.9);
+    sast_res.add_code_flow(CodeFlow {
+        message: None,
+        thread_flows: vec![ThreadFlow {
+            message: None,
+            locations: vec![
+                ThreadFlowLocation {
+                    location: Location {
+                        physical_location: Some(PhysicalLocation {
+                            artifact_location: ArtifactLocation {
+                                uri: "https://api.example.com".to_string(),
+                            },
+                            region: Some(Region {
+                                start_line: 1,
+                                start_column: None,
+                                end_line: None,
+                                end_column: None,
+                            }),
+                        }),
+                    },
+                    step: Some(0),
+                    importance: Some("source".to_string()),
+                },
+                ThreadFlowLocation {
+                    location: Location {
+                        physical_location: Some(PhysicalLocation {
+                            artifact_location: ArtifactLocation {
+                                uri: "src/api/auth.rs".to_string(),
+                            },
+                            region: Some(Region {
+                                start_line: 45,
+                                start_column: None,
+                                end_line: None,
+                                end_column: None,
+                            }),
+                        }),
+                    },
+                    step: Some(1),
+                    importance: Some("sink".to_string()),
+                },
+            ],
+        }],
+    });
     sarif.add_result(sast_res);
 
     let mut sec_res = SarifResult::new(
-        "SEC-AWS-KEY",
+        "CG-SEC-AWS-001",
         SarifLevel::Error,
         "Hardcoded AWS production secret key",
     );
-    sec_res.add_location("config/aws.env", 3, None, None, None);
+    sec_res.add_location("src/api/auth.rs", 60, None, None, None);
     sec_res.with_tri_factor(9.0, 0.9, 0.9);
+    sec_res.properties = Some(serde_json::json!({ "targetAsset": "Production Database" }));
     sarif.add_result(sec_res);
+
+    let mut asset_res =
+        SarifResult::new("CUSTOM-ASSET-01", SarifLevel::Note, "Production Database");
+    asset_res.add_location("infra/database.tf", 1, None, None, None);
+    asset_res.properties = Some(serde_json::json!({ "nodeKind": "asset" }));
+    sarif.add_result(asset_res);
 
     std::fs::write(&sarif_path, serde_json::to_string(&sarif).unwrap()).unwrap();
 

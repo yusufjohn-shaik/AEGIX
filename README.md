@@ -37,7 +37,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) and High-severity findings `H5`–`H9` and `H11` are closed, covering DSSE/SLSA signature verification, archive allocation bounds, subprocess isolation, HTML report escaping, AST fix synthesis, and DNS pinning. Remaining Phase 0 work is `H10` (graph path fabrication) plus the medium/systemic P1 items tracked in [TODO.md](TODO.md) ahead of general production release.
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) and High-severity findings `H5`–`H11` are closed, covering DSSE/SLSA signature verification, archive allocation bounds, subprocess isolation, HTML report escaping, AST fix synthesis, DNS pinning, and evidence-grounded attack-path correlation. Remaining Phase 0 work is the medium/systemic P1 items tracked in [TODO.md](TODO.md) ahead of general production release.
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
@@ -57,7 +57,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **Mobile Application Security** | Module 14 | **IMPLEMENTED ✅** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor with bounded allocations (`aegix mobile`) |
 | **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
 | **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
-| **Attack Path Graph** | Module 17 | **IMPLEMENTED ⚠️** | `aegix-graph`, in-memory directed graph correlating entrypoints to impacts (`aegix trace`, Mermaid/SARIF/JSON) *(H10 tuning open)* |
+| **Attack Path Graph** | Module 17 | **IMPLEMENTED ✅** | `aegix-graph`, evidence-grounded directed graph correlating entrypoints to impacts from SARIF code flows, shared locations/endpoints, and explicit asset references; unverified edges pruned (`aegix trace`, Mermaid/SARIF/JSON) |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
 | **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ✅** | `aegix-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), fail-closed argv/parameterized rewrites, unified diffs & eradication tests (`aegix fix`) |
 | **Terminal UI & Exec Reports** | Module 20 | **IMPLEMENTED ✅** | `aegix-ui`, terminal posture dashboard, severity scorecards, escaped standalone HTML & JSON reports (`aegix report`) |

@@ -246,6 +246,22 @@ impl AttackGraph {
         self.adjacency.values().map(|v| v.len()).sum()
     }
 
+    /// Removes edges that do not carry a non-empty evidence string. Correlation
+    /// uses this to guarantee that only grounded edges survive into exports.
+    pub fn prune_unverified_edges(&mut self) -> usize {
+        let mut removed = 0;
+        for edges in self.adjacency.values_mut() {
+            let before = edges.len();
+            edges.retain(|edge| {
+                edge.evidence
+                    .as_deref()
+                    .is_some_and(|evidence| !evidence.trim().is_empty())
+            });
+            removed += before - edges.len();
+        }
+        removed
+    }
+
     pub fn entrypoints(&self) -> Vec<&AttackNode> {
         self.nodes
             .values()
