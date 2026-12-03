@@ -20,6 +20,14 @@ pub struct PinnedResolver {
     pinned_hosts: Arc<RwLock<HashMap<String, Vec<SocketAddr>>>>,
 }
 
+/// Normalize a hostname or IP literal for pin-map lookups.
+fn normalize_host(host: &str) -> String {
+    host.trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase()
+}
+
 impl PinnedResolver {
     pub fn new() -> Self {
         Self {
@@ -29,27 +37,27 @@ impl PinnedResolver {
 
     pub fn pin(&self, host: &str, addrs: Vec<SocketAddr>) {
         if let Ok(mut lock) = self.pinned_hosts.write() {
-            lock.insert(host.to_string(), addrs);
+            lock.insert(normalize_host(host), addrs);
         }
     }
 }
 
 impl Resolve for PinnedResolver {
     fn resolve(&self, name: Name) -> reqwest::dns::Resolving {
-        let host = name.as_str();
+        let host = normalize_host(name.as_str());
         if let Ok(lock) = self.pinned_hosts.read() {
-            if let Some(addrs) = lock.get(host) {
+            if let Some(addrs) = lock.get(&host) {
                 let boxed: Addrs = Box::new(addrs.clone().into_iter());
                 return Box::pin(ready(Ok(boxed)));
             }
         }
 
-        let host_string = host.to_string();
-        Box::pin(async move {
-            let addrs = tokio::net::lookup_host(format!("{}:0", host_string)).await?;
-            let boxed: Addrs = Box::new(addrs);
-            Ok(boxed)
-        })
+        // Fail closed. A cache miss means the caller did not validate this hostname through
+        // the ScopeGate; performing a live lookup here would bypass DNS pinning.
+        let err: Box<dyn std::error::Error + Send + Sync> = Box::new(std::io::Error::other(
+            format!("DNS resolution for '{host}' is not pinned; refusing unvalidated lookup"),
+        ));
+        Box::pin(ready(Err(err)))
     }
 }
 

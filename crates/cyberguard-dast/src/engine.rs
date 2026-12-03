@@ -101,6 +101,11 @@ impl DastScanner for DastEngine {
         target: &DastTarget,
         scope: &ScopeGate,
     ) -> Result<DastAuditReport, DastError> {
+        // Fail closed: no HTTP request without a verified scope (or explicit localhost mode).
+        scope
+            .require_authorized()
+            .map_err(|e| DastError::ScopeViolation(e.to_string()))?;
+
         let client = DastClient::new(target, self.timeout_ms)?;
         let mut findings = Vec::new();
         let mut tested_count = 0;

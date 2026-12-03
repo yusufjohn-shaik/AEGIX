@@ -21,5 +21,7 @@ pub use models::{
     NetworkAuditReport, PinnedTarget, PortFinding, PortStatus, ScopeViolation, SecurityScope,
 };
 pub use scanner::{probe_banner, sanitize_banner, TcpScanner, DEFAULT_TOP_PORTS};
-pub use scope::{generate_scope_hmac, verify_scope_hmac, ScopeGate};
+pub use scope::{
+    generate_scope_hmac, verify_scope_hmac, ScopeAuthorization, ScopeGate, SCOPE_HMAC_VERSION,
+};
 pub use traits::NetworkScanner;

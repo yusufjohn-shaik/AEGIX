@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use cyberguard_core::sarif::{Confidence, SarifLevel};
 use cyberguard_dast::client::DastClient;
 use cyberguard_dast::models::DastTarget;
-use cyberguard_net::{ScopeGate, SecurityScope};
+use cyberguard_net::ScopeGate;
 use reqwest::header::RETRY_AFTER;
 use reqwest::Method;
 use serde_json::Value;
@@ -46,43 +46,48 @@ impl ApiFuzzer for DefaultApiFuzzer {
         let base_url = Url::parse(target_str)
             .map_err(|e| ApiError::InvalidTargetUrl(format!("{}: {}", target_str, e)))?;
 
-        // Initialize ScopeGate
+        // Initialize a fail-closed ScopeGate. Active fuzzing requires either a verified
+        // scope file or an explicit loopback-only development gate.
         let scope_gate = if let Some(ref scope_path) = config.scope_path {
-            ScopeGate::from_file(scope_path).map_err(|e| {
-                ApiError::ScopeViolation(format!("Failed to load scope file: {}", e))
+            let key = config.scope_key.as_deref().ok_or_else(|| {
+                ApiError::ScopeViolation(
+                    "A scope file was provided without --scope-key. HMAC verification is mandatory."
+                        .to_string(),
+                )
+            })?;
+            ScopeGate::from_file_verified(scope_path, key.as_bytes()).map_err(|e| {
+                ApiError::ScopeViolation(format!("Failed to load or verify scope file: {}", e))
             })?
-        } else {
-            // Ephemeral scope gate for target host
+        } else if config.allow_localhost_unverified {
             let host = base_url
                 .host_str()
                 .ok_or_else(|| ApiError::InvalidTargetUrl("Target URL has no host".to_string()))?;
-            let is_ip = IpAddr::from_str(host).is_ok();
-            let ephemeral_scope = SecurityScope {
-                engagement_id: "ephemeral-api-fuzz".to_string(),
-                valid_from: None,
-                valid_until: None,
-                authorized_cidrs: if is_ip {
-                    if host.contains(':') {
-                        vec![format!("{}/128", host)]
-                    } else {
-                        vec![format!("{}/32", host)]
-                    }
-                } else if host.eq_ignore_ascii_case("localhost") {
-                    vec!["127.0.0.1/32".to_string(), "::1/128".to_string()]
-                } else {
-                    vec![]
-                },
-                excluded_cidrs: vec![],
-                authorized_domains: if !is_ip {
-                    vec![host.to_string()]
-                } else {
-                    vec![]
-                },
-                authorized_ports: vec![],
-                signature: None,
-            };
-            ScopeGate::new(ephemeral_scope)
+            let is_loopback = host.eq_ignore_ascii_case("localhost")
+                || host
+                    .parse::<IpAddr>()
+                    .map(|ip| {
+                        let canonical = match ip {
+                            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+                            IpAddr::V4(_) => ip,
+                        };
+                        canonical.is_loopback()
+                    })
+                    .unwrap_or(false);
+            if !is_loopback {
+                return Err(ApiError::ScopeViolation(format!(
+                    "--allow-localhost-unverified permits only loopback targets; '{host}' is not loopback."
+                )));
+            }
+            ScopeGate::localhost_unverified()
+        } else {
+            return Err(ApiError::ScopeViolation(
+                "Active API fuzzing requires --scope and --scope-key. Use --allow-localhost-unverified only for loopback development targets.".to_string(),
+            ));
         };
+
+        scope_gate
+            .require_authorized()
+            .map_err(|e| ApiError::ScopeViolation(e.to_string()))?;
 
         // Construct DastTarget
         let mut dast_target = DastTarget::new(base_url.clone()).with_insecure(config.insecure);

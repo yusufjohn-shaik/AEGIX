@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use cyberguard_dast::{DastEngine, DastScanner, DastTarget};
-use cyberguard_net::{verify_scope_hmac, ScopeGate};
+use cyberguard_net::{generate_scope_hmac, ScopeAuthorization, ScopeGate};
 use std::path::PathBuf;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -31,14 +31,8 @@ async fn test_dast_with_scope_fixture() {
         .join("network-scope")
         .join(".security-scope.yaml");
 
-    let gate = ScopeGate::from_file(&fixture_path).expect("Scope file must exist and parse");
-
-    // Verify HMAC Proof-of-Authorization
     let secret_key = b"fixture-secret-key-2026";
-    assert!(
-        verify_scope_hmac(&gate.scope, secret_key).is_ok(),
-        "Scope HMAC signature must verify cleanly"
-    );
+    let mut gate = ScopeGate::from_file(&fixture_path).expect("Scope file must exist and parse");
 
     // Spawn mock HTTP server on localhost
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -62,15 +56,20 @@ async fn test_dast_with_scope_fixture() {
         }
     });
 
-    let mut allowed_gate = gate.clone();
-    allowed_gate.scope.authorized_ports.push(port);
+    // The dynamic test port is not in the signed fixture. Add it and re-sign the scope so
+    // the test exercises the same verification path as production.
+    gate.scope.authorized_ports.push(port);
+    gate.scope.signature = Some(generate_scope_hmac(&gate.scope, secret_key));
+    gate.verify_hmac(secret_key)
+        .expect("Re-signed scope HMAC must verify");
+    assert_eq!(gate.authorization(), ScopeAuthorization::Verified);
 
     let target_url = Url::parse(&format!("http://127.0.0.1:{}", port)).unwrap();
     let target = DastTarget::new(target_url);
     let engine = DastEngine::new().with_timeout_ms(2000);
 
     let report = engine
-        .scan(&target, &allowed_gate)
+        .scan(&target, &gate)
         .await
         .expect("DAST scan should succeed");
     assert!(report.tested_endpoints_count > 0);

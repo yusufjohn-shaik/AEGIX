@@ -11,7 +11,8 @@ use cyberguard_dast::{DastEngine, DastScanner, DastTarget, FindingSeverity};
 use cyberguard_fix::{FixEngine, FixScanOptions, RemediationEngine, SourceLanguage};
 use cyberguard_iac::{IacEngine, IacScanner};
 use cyberguard_net::{
-    verify_scope_hmac, NetworkEngine, NetworkScanner, ScopeGate, DEFAULT_TOP_PORTS,
+    generate_scope_hmac, verify_scope_hmac, NetworkEngine, NetworkScanner, ScopeGate,
+    SecurityScope, DEFAULT_TOP_PORTS,
 };
 use cyberguard_pipeline::{PipelineEngine, PipelineScanner};
 use cyberguard_sast::{NativeRuleEngine, SastAnalyzer, ScanContext};
@@ -58,6 +59,9 @@ pub enum Commands {
 
     /// Audit cloud, network, and supply-chain assets
     Audit(AuditArgs),
+
+    /// Sign or verify a .security-scope.yaml Proof-of-Authorization file
+    Scope(ScopeArgs),
 
     /// Perform network reconnaissance against an authorized target with Scope Gate enforcement
     Recon(ReconArgs),
@@ -156,6 +160,47 @@ pub struct AuditArgs {
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
+pub struct ScopeArgs {
+    #[command(subcommand)]
+    pub command: ScopeCommands,
+}
+
+#[derive(Subcommand, Debug, PartialEq, Eq)]
+pub enum ScopeCommands {
+    /// Sign a scope file with an HMAC-SHA256 engagement key
+    Sign(ScopeSignArgs),
+
+    /// Verify a scope file signature
+    Verify(ScopeVerifyArgs),
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct ScopeSignArgs {
+    /// Path to the .security-scope.yaml file
+    #[arg(long, default_value = ".security-scope.yaml")]
+    pub scope: PathBuf,
+
+    /// HMAC-SHA256 engagement key
+    #[arg(long, env = "CYBERGUARD_SCOPE_KEY", value_name = "KEY")]
+    pub key: String,
+
+    /// Write the signature back into the scope file
+    #[arg(long)]
+    pub write: bool,
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct ScopeVerifyArgs {
+    /// Path to the .security-scope.yaml file
+    #[arg(long, default_value = ".security-scope.yaml")]
+    pub scope: PathBuf,
+
+    /// HMAC-SHA256 engagement key
+    #[arg(long, env = "CYBERGUARD_SCOPE_KEY", value_name = "KEY")]
+    pub key: String,
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
 pub struct ReconArgs {
     /// Target hostname or IP address to scan
     pub target: String,
@@ -164,9 +209,13 @@ pub struct ReconArgs {
     #[arg(long, default_value = ".security-scope.yaml")]
     pub scope: PathBuf,
 
-    /// Optional HMAC-SHA256 secret key to verify scope authenticity
-    #[arg(long)]
+    /// HMAC-SHA256 secret key to verify scope authenticity (required unless --allow-localhost-unverified)
+    #[arg(long, env = "CYBERGUARD_SCOPE_KEY")]
     pub scope_key: Option<String>,
+
+    /// Allow an unverified, loopback-only scan for local development
+    #[arg(long)]
+    pub allow_localhost_unverified: bool,
 
     /// Target ports to scan ('top100', '80,443', '1-1024')
     #[arg(long, default_value = "top100")]
@@ -201,6 +250,10 @@ pub struct DastArgs {
     /// Cryptographic HMAC-SHA256 scope validation key
     #[arg(long, env = "CYBERGUARD_SCOPE_KEY")]
     pub scope_key: Option<String>,
+
+    /// Allow an unverified, loopback-only DAST scan for local development
+    #[arg(long)]
+    pub allow_localhost_unverified: bool,
 
     /// Maximum requests per second (rate limit)
     #[arg(long, default_value_t = 25)]
@@ -259,6 +312,10 @@ pub struct ApiArgs {
     /// Scope authorization HMAC key for verified enterprise scans
     #[arg(long, value_name = "KEY", env = "CYBERGUARD_SCOPE_KEY")]
     pub scope_key: Option<String>,
+
+    /// Allow an unverified, loopback-only API fuzz run for local development
+    #[arg(long)]
+    pub allow_localhost_unverified: bool,
 
     /// Maximum requests per second to avoid triggering live rate limits
     #[arg(long, default_value_t = 25)]
@@ -1113,18 +1170,70 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        Some(Commands::Recon(args)) => {
-            if !args.scope.exists() {
-                anyhow::bail!(
-                    "Scope file not found at '{}'. Network reconnaissance strictly requires cryptographic Proof-of-Authorization via .security-scope.yaml.",
-                    args.scope.display()
+        Some(Commands::Scope(args)) => match args.command {
+            ScopeCommands::Sign(args) => {
+                let content = std::fs::read_to_string(&args.scope).map_err(|e| {
+                    anyhow::anyhow!(
+                        "Failed to read scope file '{}': {}",
+                        args.scope.display(),
+                        e
+                    )
+                })?;
+                let mut scope: SecurityScope = serde_yaml::from_str(&content)
+                    .map_err(|e| anyhow::anyhow!("Invalid scope YAML: {}", e))?;
+                let signature = generate_scope_hmac(&scope, args.key.as_bytes());
+                scope.signature = Some(signature.clone());
+
+                if args.write {
+                    let yaml = serde_yaml::to_string(&scope)
+                        .map_err(|e| anyhow::anyhow!("Failed to serialize scope: {}", e))?;
+                    std::fs::write(&args.scope, yaml).map_err(|e| {
+                        anyhow::anyhow!(
+                            "Failed to write scope file '{}': {}",
+                            args.scope.display(),
+                            e
+                        )
+                    })?;
+                    println!(
+                        "✅ Signed '{}' and wrote the signature back.",
+                        args.scope.display()
+                    );
+                } else {
+                    println!("{signature}");
+                    println!(
+                        "\nAdd this line to {}:\nsignature: \"{}\"",
+                        args.scope.display(),
+                        signature
+                    );
+                }
+            }
+            ScopeCommands::Verify(args) => {
+                let gate = ScopeGate::from_file(&args.scope)?;
+                verify_scope_hmac(&gate.scope, args.key.as_bytes())?;
+                println!(
+                    "✅ Scope '{}' signature verified for engagement '{}'.",
+                    args.scope.display(),
+                    gate.scope.engagement_id
                 );
             }
-
-            let gate = ScopeGate::from_file(&args.scope)?;
-            if let Some(ref key) = args.scope_key {
-                verify_scope_hmac(&gate.scope, key.as_bytes())?;
-            }
+        },
+        Some(Commands::Recon(args)) => {
+            let gate = if args.allow_localhost_unverified {
+                ScopeGate::localhost_unverified()
+            } else {
+                if !args.scope.exists() {
+                    anyhow::bail!(
+                        "Scope file not found at '{}'. Network reconnaissance strictly requires cryptographic Proof-of-Authorization via .security-scope.yaml.",
+                        args.scope.display()
+                    );
+                }
+                let key = args.scope_key.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Network reconnaissance requires --scope-key (or CYBERGUARD_SCOPE_KEY) to verify the scope HMAC. Use --allow-localhost-unverified only for loopback development targets."
+                    )
+                })?;
+                ScopeGate::from_file_verified(&args.scope, key.as_bytes())?
+            };
 
             let parsed_ports = parse_ports_spec(&args.ports)?;
             let engine = NetworkEngine::new(gate)
@@ -1191,49 +1300,26 @@ async fn main() -> anyhow::Result<()> {
             let target_url = Url::parse(&normalized_target)
                 .map_err(|e| anyhow::anyhow!("Invalid target URL '{}': {}", args.target, e))?;
 
-            let host = target_url
-                .host_str()
-                .ok_or_else(|| anyhow::anyhow!("Missing host in target URL '{}'", args.target))?;
-
-            let gate = if let Some(ref scope_path) = args.scope {
+            let gate = if args.allow_localhost_unverified {
+                ScopeGate::localhost_unverified()
+            } else {
+                let scope_path = args.scope.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Dynamic scanning requires --scope and --scope-key. Use --allow-localhost-unverified only for loopback development targets."
+                    )
+                })?;
                 if !scope_path.exists() {
                     anyhow::bail!(
                         "Scope file not found at '{}'. Dynamic scanning strictly requires authorization via .security-scope.yaml.",
                         scope_path.display()
                     );
                 }
-                let g = ScopeGate::from_file(scope_path)?;
-                if let Some(ref key) = args.scope_key {
-                    verify_scope_hmac(&g.scope, key.as_bytes())?;
-                }
-                g
-            } else {
-                let is_ip = host.parse::<std::net::IpAddr>().is_ok();
-                let ephemeral_scope = cyberguard_net::models::SecurityScope {
-                    engagement_id: "ephemeral-dast-scan".to_string(),
-                    valid_from: None,
-                    valid_until: None,
-                    authorized_cidrs: if is_ip {
-                        if host.contains(':') {
-                            vec![format!("{}/128", host)]
-                        } else {
-                            vec![format!("{}/32", host)]
-                        }
-                    } else if host.eq_ignore_ascii_case("localhost") {
-                        vec!["127.0.0.1/32".to_string(), "::1/128".to_string()]
-                    } else {
-                        vec![]
-                    },
-                    excluded_cidrs: vec![],
-                    authorized_domains: if !is_ip {
-                        vec![host.to_string()]
-                    } else {
-                        vec![]
-                    },
-                    authorized_ports: vec![],
-                    signature: None,
-                };
-                ScopeGate::new(ephemeral_scope)
+                let key = args.scope_key.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Dynamic scanning requires --scope-key (or CYBERGUARD_SCOPE_KEY) to verify the scope HMAC."
+                    )
+                })?;
+                ScopeGate::from_file_verified(scope_path, key.as_bytes())?
             };
 
             let mut dast_target = DastTarget::new(target_url.clone()).with_insecure(args.insecure);
@@ -1308,6 +1394,7 @@ async fn main() -> anyhow::Result<()> {
                 dry_run: args.dry_run,
                 scope_path: args.scope.clone(),
                 scope_key: args.scope_key.clone(),
+                allow_localhost_unverified: args.allow_localhost_unverified,
                 max_rps: args.max_rps,
                 timeout_ms: args.timeout,
                 headers: args.headers.clone(),

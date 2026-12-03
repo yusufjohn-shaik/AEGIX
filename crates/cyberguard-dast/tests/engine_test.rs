@@ -1,7 +1,6 @@
 use cyberguard_dast::engine::DastEngine;
 use cyberguard_dast::models::DastTarget;
 use cyberguard_dast::traits::DastScanner;
-use cyberguard_net::models::SecurityScope;
 use cyberguard_net::ScopeGate;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -49,16 +48,8 @@ async fn test_dast_engine_end_to_end_scan_and_sarif() {
     let target_url = Url::parse(&format!("http://127.0.0.1:{}", port)).unwrap();
     let target = DastTarget::new(target_url);
 
-    let scope = ScopeGate::new(SecurityScope {
-        engagement_id: "test-engine".to_string(),
-        valid_from: None,
-        valid_until: None,
-        authorized_cidrs: vec!["127.0.0.1/32".to_string()],
-        excluded_cidrs: vec![],
-        authorized_domains: vec![],
-        authorized_ports: vec![],
-        signature: None,
-    });
+    // Explicit loopback-only development mode; remote scans require a signed scope.
+    let scope = ScopeGate::localhost_unverified();
 
     let engine = DastEngine::new().with_timeout_ms(2000);
     let report = engine.scan(&target, &scope).await.unwrap();

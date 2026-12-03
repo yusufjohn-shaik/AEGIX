@@ -1,6 +1,6 @@
 use cyberguard_net::models::{PortStatus, SecurityScope};
 use cyberguard_net::nmap::parse_grepable_nmap;
-use cyberguard_net::scope::ScopeGate;
+use cyberguard_net::scope::{generate_scope_hmac, ScopeAuthorization, ScopeGate};
 use cyberguard_net::traits::NetworkScanner;
 use cyberguard_net::NetworkEngine;
 use tokio::net::TcpListener;
@@ -39,7 +39,12 @@ async fn test_network_engine_full_scan_and_sarif() {
         signature: None,
     };
 
-    let gate = ScopeGate::new(scope);
+    let key = b"engine-test-key";
+    let mut gate = ScopeGate::new(scope);
+    gate.scope.signature = Some(generate_scope_hmac(&gate.scope, key));
+    gate.verify_hmac(key).expect("Test scope must verify");
+    assert_eq!(gate.authorization(), ScopeAuthorization::Verified);
+
     let engine = NetworkEngine::new(gate);
 
     let report = engine

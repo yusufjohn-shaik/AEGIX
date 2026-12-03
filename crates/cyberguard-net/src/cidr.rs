@@ -70,7 +70,7 @@ impl Cidr {
         // Canonicalize IPv4-mapped or IPv4-compatible IPv6 addresses (e.g., ::ffff:192.168.1.1)
         let effective_ip = match ip {
             IpAddr::V6(v6) => {
-                if let Some(v4) = v6.to_ipv4() {
+                if let Some(v4) = v6.to_ipv4_mapped() {
                     IpAddr::V4(v4)
                 } else {
                     IpAddr::V6(v6)
@@ -99,13 +99,19 @@ impl Cidr {
     }
 }
 
-/// Checks if an IP is a blacklisted bogon, cloud metadata endpoint, or unsafe address.
-/// Returns the reason if blacklisted, or `None` if safe for public/authorized inspection.
+/// Checks if an IP is a blacklisted bogon, cloud metadata endpoint, private/reserved range,
+/// or unsafe address. Returns the reason if blacklisted, or `None` if the address is globally
+/// routable.
+///
+/// Private and loopback ranges are reported here so callers can require explicit scope
+/// authorization. Use [`is_hard_block_bogon`] to distinguish addresses that must never be
+/// scanned (metadata, link-local, multicast, unspecified) from ranges that may be scanned only
+/// when a signed scope explicitly lists them.
 #[must_use]
 pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
     // Canonicalize IPv4-mapped or IPv4-compatible IPv6 addresses (e.g. ::ffff:169.254.169.254)
     if let IpAddr::V6(v6) = ip {
-        if let Some(v4) = v6.to_ipv4() {
+        if let Some(v4) = v6.to_ipv4_mapped() {
             return is_bogon_or_metadata(IpAddr::V4(v4));
         }
     }
@@ -124,9 +130,59 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
                 return Some("Azure WireServer Host Channel (168.63.129.16)");
             }
 
+            // 100.100.100.200/32 (Alibaba Cloud Instance Metadata Service)
+            if u == 0x6464_64C8 {
+                return Some("Alibaba Cloud Instance Metadata Service (100.100.100.200)");
+            }
+
             // 127.0.0.0/8 (Loopback)
             if (u & 0xFF00_0000) == 0x7F00_0000 {
                 return Some("Loopback range (127.0.0.0/8)");
+            }
+
+            // 10.0.0.0/8 (Private)
+            if (u & 0xFF00_0000) == 0x0A00_0000 {
+                return Some("Private-use range (10.0.0.0/8, RFC 1918)");
+            }
+
+            // 172.16.0.0/12 (Private)
+            if (u & 0xFFF0_0000) == 0xAC10_0000 {
+                return Some("Private-use range (172.16.0.0/12, RFC 1918)");
+            }
+
+            // 192.168.0.0/16 (Private)
+            if (u & 0xFFFF_0000) == 0xC0A8_0000 {
+                return Some("Private-use range (192.168.0.0/16, RFC 1918)");
+            }
+
+            // 100.64.0.0/10 (Carrier-Grade NAT)
+            if (u & 0xFFC0_0000) == 0x6440_0000 {
+                return Some("Carrier-Grade NAT range (100.64.0.0/10, RFC 6598)");
+            }
+
+            // 192.0.0.0/24 (IETF Protocol Assignments)
+            if (u & 0xFFFF_FF00) == 0xC000_0000 {
+                return Some("IETF Protocol Assignments (192.0.0.0/24)");
+            }
+
+            // 192.0.2.0/24 (TEST-NET-1)
+            if (u & 0xFFFF_FF00) == 0xC000_0200 {
+                return Some("Documentation range (192.0.2.0/24, TEST-NET-1)");
+            }
+
+            // 198.18.0.0/15 (Benchmarking)
+            if (u & 0xFFFE_0000) == 0xC612_0000 {
+                return Some("Benchmarking range (198.18.0.0/15, RFC 2544)");
+            }
+
+            // 198.51.100.0/24 (TEST-NET-2)
+            if (u & 0xFFFF_FF00) == 0xC633_6400 {
+                return Some("Documentation range (198.51.100.0/24, TEST-NET-2)");
+            }
+
+            // 203.0.113.0/24 (TEST-NET-3)
+            if (u & 0xFFFF_FF00) == 0xCB00_7100 {
+                return Some("Documentation range (203.0.113.0/24, TEST-NET-3)");
             }
 
             // 0.0.0.0/8 (This host on this network)
@@ -137,6 +193,11 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
             // 224.0.0.0/4 (Multicast)
             if (u & 0xF000_0000) == 0xE000_0000 {
                 return Some("Multicast range (224.0.0.0/4)");
+            }
+
+            // 240.0.0.0/4 (Reserved)
+            if (u & 0xF000_0000) == 0xF000_0000 {
+                return Some("Reserved range (240.0.0.0/4)");
             }
 
             // 255.255.255.255/32 (Broadcast)
@@ -156,9 +217,22 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
                 return Some("IPv6 Link-Local address (fe80::/10)");
             }
 
-            // AWS IMDSv6 (fd00:ec2::254)
-            if ipv6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254) {
-                return Some("AWS IMDSv6 endpoint (fd00:ec2::254)");
+            // fc00::/7 (IPv6 Unique Local Address)
+            if (u & 0xFE00_0000_0000_0000_0000_0000_0000_0000)
+                == 0xFC00_0000_0000_0000_0000_0000_0000_0000
+            {
+                // AWS IMDSv6 lives inside the ULA range and is a hard block.
+                if ipv6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254) {
+                    return Some("AWS IMDSv6 endpoint (fd00:ec2::254)");
+                }
+                return Some("IPv6 Unique Local Address range (fc00::/7, RFC 4193)");
+            }
+
+            // fec0::/10 (Deprecated IPv6 Site-Local)
+            if (u & 0xFFC0_0000_0000_0000_0000_0000_0000_0000)
+                == 0xFEC0_0000_0000_0000_0000_0000_0000_0000
+            {
+                return Some("Deprecated IPv6 Site-Local range (fec0::/10)");
             }
 
             // ::1/128 (IPv6 Loopback)
@@ -176,7 +250,69 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
                 return Some("IPv6 Multicast range (ff00::/8)");
             }
 
+            // 2001:db8::/32 (Documentation)
+            if (u & 0xFFFF_FFFF_0000_0000_0000_0000_0000_0000)
+                == 0x2001_0DB8_0000_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 Documentation range (2001:db8::/32)");
+            }
+
+            // 2002::/16 (6to4 transition)
+            if (u & 0xFFFF_0000_0000_0000_0000_0000_0000_0000)
+                == 0x2002_0000_0000_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 6to4 transition range (2002::/16)");
+            }
+
+            // 64:ff9b::/96 (NAT64 well-known prefix)
+            if (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
+                == 0x0064_FF9B_0000_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 NAT64 well-known prefix (64:ff9b::/96)");
+            }
+
             None
+        }
+    }
+}
+
+/// Returns `true` for addresses that must never be contacted, even when a scope explicitly
+/// authorizes them: cloud metadata services, link-local, multicast, unspecified, and other
+/// special-purpose ranges.
+///
+/// Private, loopback, CGNAT, ULA, and documentation ranges return `false` here; they may be
+/// scanned only when a signed scope explicitly lists them.
+#[must_use]
+pub fn is_hard_block_bogon(ip: IpAddr) -> bool {
+    if let IpAddr::V6(v6) = ip {
+        if let Some(v4) = v6.to_ipv4_mapped() {
+            return is_hard_block_bogon(IpAddr::V4(v4));
+        }
+    }
+
+    match ip {
+        IpAddr::V4(ipv4) => {
+            let u = u32::from(ipv4);
+            // Unspecified, link-local/metadata, Azure/AWS/Alibaba metadata, multicast,
+            // reserved, and broadcast.
+            (u & 0xFF00_0000) == 0
+                || (u & 0xFFFF_0000) == 0xA9FE_0000
+                || u == 0xA83F_8110
+                || u == 0x6464_64C8
+                || (u & 0xF000_0000) == 0xE000_0000
+                || (u & 0xF000_0000) == 0xF000_0000
+        }
+        IpAddr::V6(ipv6) => {
+            let u = u128::from(ipv6);
+            ipv6.is_unspecified()
+                || (u & 0xFFC0_0000_0000_0000_0000_0000_0000_0000)
+                    == 0xFE80_0000_0000_0000_0000_0000_0000_0000
+                || ipv6.is_multicast()
+                || ipv6 == Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254)
+                || (u & 0xFFFF_0000_0000_0000_0000_0000_0000_0000)
+                    == 0x2002_0000_0000_0000_0000_0000_0000_0000
+                || (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
+                    == 0x0064_FF9B_0000_0000_0000_0000_0000_0000
         }
     }
 }

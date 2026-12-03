@@ -1,7 +1,9 @@
-use cyberguard_net::cidr::{is_bogon_or_metadata, Cidr};
+use cyberguard_net::cidr::{is_bogon_or_metadata, is_hard_block_bogon, Cidr};
 use cyberguard_net::error::NetError;
 use cyberguard_net::models::SecurityScope;
-use cyberguard_net::scope::{generate_scope_hmac, verify_scope_hmac, ScopeGate};
+use cyberguard_net::scope::{
+    generate_scope_hmac, verify_scope_hmac, ScopeAuthorization, ScopeGate,
+};
 use std::net::{IpAddr, Ipv4Addr};
 
 #[test]
@@ -244,4 +246,157 @@ fn test_domain_only_scope_rejects_direct_ips() {
         gate.validate_target("8.8.8.8", 80),
         Err(NetError::ScopeViolation(_))
     ));
+}
+
+#[test]
+fn test_private_and_reserved_ranges_are_classified_as_bogons() {
+    for raw in [
+        "10.0.0.1",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "100.100.100.200",
+        "fc00::1",
+        "fd00:ec2::254",
+        "2002::1",
+    ] {
+        let ip: IpAddr = raw.parse().unwrap();
+        assert!(
+            is_bogon_or_metadata(ip).is_some(),
+            "{ip} must be classified as a bogon or reserved range"
+        );
+    }
+
+    // Public documentation and private ranges are soft blocks; metadata is a hard block.
+    let private: IpAddr = "10.0.0.1".parse().unwrap();
+    assert!(!is_hard_block_bogon(private));
+    let metadata: IpAddr = "169.254.169.254".parse().unwrap();
+    assert!(is_hard_block_bogon(metadata));
+}
+
+#[test]
+fn test_private_range_requires_explicit_scope_entry() {
+    let mut scope = SecurityScope {
+        engagement_id: "ENG-PRIVATE".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["93.184.216.0/24".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![80],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope.clone());
+
+    // Not listed: rejected even though it is a private range.
+    assert!(gate.validate_ip("10.0.0.1".parse().unwrap(), 80).is_err());
+
+    // Explicitly listed: allowed.
+    scope.authorized_cidrs = vec!["10.0.0.0/8".to_string()];
+    let gate = ScopeGate::new(scope);
+    assert!(gate.validate_ip("10.0.0.1".parse().unwrap(), 80).is_ok());
+}
+
+#[test]
+fn test_metadata_is_hard_blocked_even_when_authorized() {
+    let scope = SecurityScope {
+        engagement_id: "ENG-METADATA".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["169.254.0.0/16".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![80],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope);
+    assert!(matches!(
+        gate.validate_ip("169.254.169.254".parse().unwrap(), 80),
+        Err(NetError::BogonBlacklisted { .. })
+    ));
+}
+
+#[test]
+fn test_unverified_scope_is_rejected_by_engines() {
+    let scope = SecurityScope {
+        engagement_id: "ENG-UNVERIFIED".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["93.184.216.0/24".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope);
+
+    assert_eq!(gate.authorization(), ScopeAuthorization::Unverified);
+    assert!(matches!(
+        gate.require_authorized(),
+        Err(NetError::ScopeUnverified(_))
+    ));
+}
+
+#[test]
+fn test_localhost_unverified_scope_is_loopback_only() {
+    let gate = ScopeGate::localhost_unverified();
+    assert_eq!(gate.authorization(), ScopeAuthorization::LocalUnverified);
+    assert!(gate.require_authorized().is_ok());
+
+    assert!(gate.validate_host("localhost", 8080).is_ok());
+    assert!(gate.validate_host("127.0.0.1", 8080).is_ok());
+    assert!(gate.validate_host("::1", 8080).is_ok());
+
+    assert!(gate.validate_host("example.com", 443).is_err());
+    assert!(gate.validate_host("10.0.0.1", 80).is_err());
+    assert!(gate.validate_ip("8.8.8.8".parse().unwrap(), 443).is_err());
+}
+
+#[test]
+fn test_hmac_covers_authorized_ports() {
+    let mut scope = SecurityScope {
+        engagement_id: "ENG-PORTS".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["198.51.100.0/24".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+
+    let key = b"ports-are-signed";
+    scope.signature = Some(generate_scope_hmac(&scope, key));
+    assert!(verify_scope_hmac(&scope, key).is_ok());
+
+    // Adding a port after signing must invalidate the signature.
+    scope.authorized_ports.push(22);
+    assert!(matches!(
+        verify_scope_hmac(&scope, key),
+        Err(NetError::InvalidSignature { .. })
+    ));
+}
+
+#[test]
+fn test_default_route_is_rejected() {
+    let yaml = r#"
+engagement_id: "ENG-DEFAULT-ROUTE"
+authorized_cidrs:
+  - "0.0.0.0/0"
+"#;
+    assert!(ScopeGate::from_yaml_str(yaml).is_err());
+
+    let mut scope = SecurityScope {
+        engagement_id: "ENG-DEFAULT-ROUTE".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["::/0".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+    scope.signature = Some(generate_scope_hmac(&scope, b"default-route-key"));
+    let mut gate = ScopeGate::new(scope);
+    assert!(gate.verify_hmac(b"default-route-key").is_err());
 }

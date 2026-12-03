@@ -101,15 +101,17 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - **MCP tool arguments:** Arbitrary paths or malicious injection delivered via autonomous AI agents or indirect prompt injections.
 
 #### 1. Confirmed Exploits: Critical (P0)
-- [ ] **C1: Scope Gate is Optional and Forgeable (`cyberguard-cli`, `cyberguard-dast`, `cyberguard-api`, `cyberguard-net`):**
+- [x] **C1: Scope Gate is Optional and Forgeable (`cyberguard-cli`, `cyberguard-dast`, `cyberguard-api`, `cyberguard-net`):** *(Closed 2026-12-03)*
   - **Attack:** Omission of `--scope` causes `cli/main.rs:1100-1139` to synthesize an ephemeral unsigned scope authorizing any target. Omission of `--scope-key` accepts forged/unsigned scope YAML files. `ApiConfig::scope_key` is never read (`api/models.rs:149`), and engines never verify HMAC signatures (`api/fuzzer.rs:49-85`). `aegix dast http://10.0.0.5:8080` probes internal hosts while falsely asserting authorization is enforced.
   - **Fix:** Make `--scope` and `--scope-key` mandatory by default, moving local unverified testing behind `--allow-localhost-unverified`; enforce cryptographic HMAC validation inside `ScopeGate` construction across all network engines.
+  - **Status:** Closed. `recon`, `dast`, and live `api` fuzzing now require a signed scope; `--allow-localhost-unverified` is loopback-only; `aegix scope sign|verify` added; `ScopeGate::require_authorized()` is called by every network engine. Regression tests in `cyberguard-net/tests/scope_test.rs`, `cyberguard-cli/tests/recon_cli_test.rs`, and `dast_cli_test.rs`.
 - [ ] **C2: OpenAPI `$ref` Arbitrary File Read & Decompression Hang (`cyberguard-api`):**
   - **Attack:** In `api/parser.rs:28-33, 654-669`, passing a bare filename (e.g. `spec.yaml`) sets `path.parent() == ""`; canonicalization fallback leaves `""`, and `starts_with("")` evaluates to true for every path. An attacker spec referencing `$ref: /etc/passwd` or `$ref: ../../.aws/credentials` leaks host secrets in findings; referencing `$ref: /dev/zero` triggers unbounded reads and process OOM.
   - **Fix:** Canonicalize base directory with fallback to `std::env::current_dir()`; strictly enforce directory containment (`canonical_target.starts_with(&base_dir)`) and bound file reads with `.take(MAX_SPEC_BYTES)`.
-- [ ] **C3: SSRF to Internal & Cloud Metadata Networks (`cyberguard-net`, `cyberguard-dast`):**
+- [x] **C3: SSRF to Internal & Cloud Metadata Networks (`cyberguard-net`, `cyberguard-dast`):** *(Closed 2026-12-03)*
   - **Attack:** In `net/cidr.rs:105-181`, `is_bogon_or_metadata` omits RFC 1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`, including Alibaba IMDS `100.100.100.200`), IPv6 ULA (`fc00::/7` except `fd00:ec2::254`), and 6to4. Domain-only scopes authorize any hostname; redirects in `dast/client.rs:239-250` re-validate through this weak gate. An in-scope endpoint redirecting to cloud metadata yields authenticated probes with caller-supplied headers.
   - **Fix:** Expand bogon filtering to cover all private, CGNAT, Alibaba metadata, and IPv6 ULA ranges; fail closed on redirects and re-validate resolved IPs against the hardened bogon filter before following.
+  - **Status:** Closed. RFC 1918, CGNAT, Alibaba IMDS, IPv6 ULA/site-local, 6to4, NAT64, documentation, benchmark, and reserved ranges are classified; metadata/link-local/multicast are hard-blocked even when a scope authorizes them; private ranges require an explicit CIDR; default routes are rejected; redirects re-validate every hop.
 - [ ] **C4: MCP Tools Unconfined Path Access (`cyberguard-mcp`):**
   - **Attack:** In `mcp/executor/facade.rs:62-79, 923-1056, 1075-1108`, `extract_path()` only checks `path.exists()`. An AI agent executing `aegix_scan {"path":"/root/.ssh"}` streams private keys into LLM context; `aegix_fix {"path":"/etc","auto_apply":true}` rewrites system files; `sarif_path: "/proc/self/environ"` leaks process secrets.
   - **Fix:** Confine MCP tool paths strictly to the workspace root directory; reject paths resolving outside the workspace; enforce read-only execution by default and require explicit confirmation for patch application.
@@ -133,9 +135,10 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] **H10: Fabricated Attack Paths & Cartesian Edge Proliferation (`cyberguard-graph`):**
   - **Attack:** In `graph/correlation.rs:118-131, 149-190, 215-235, 282-301` and `ingestion.rs:51-95`, Cartesian cross-joins connect unrelated vulnerabilities, secrets, and synthetic impact nodes. Ingest classification misses Aegix's own `CG-*` rule IDs, misclassifying findings and fabricating non-existent "exfiltration to cloud" attack graphs.
   - **Fix:** Ground graph correlation in actual verified call-graph and data-flow edges; map `CG-*` rule prefixes correctly; prune unverified edges.
-- [ ] **H11: DNS Pinning Fail-Open & Multi-Port Validation Bypass (`cyberguard-dast`, `cyberguard-net`):**
+- [x] **H11: DNS Pinning Fail-Open & Multi-Port Validation Bypass (`cyberguard-dast`, `cyberguard-net`):** *(Closed 2026-12-03)*
   - **Attack:** In `dast/client.rs:18-53`, `net/engine.rs:114-131`, and `net/scope.rs:288-297`, `PinnedResolver` falls back to live unvalidated DNS on cache miss and keys only by hostname (bracketed IPv6 `[::1]` guarantees a miss). Only `effective_ports.first()` is validated (`--ports 80,22,3389` scans all three), and `authorized_ports` is omitted from HMAC scope signatures.
   - **Fix:** Fail closed on resolver cache misses; strip IPv6 brackets; validate every port in port scan requests; include `authorized_ports` in HMAC signatures.
+  - **Status:** Closed. `PinnedResolver` returns an error on cache miss instead of live DNS; pin keys normalize brackets and case; every port is validated against the pinned IP; HMAC canonical format `aegix-scope-v2` signs `authorized_ports` with length-prefixed fields and constant-time comparison.
 
 #### 3. Medium & Systemic Robustness Issues (P1/P2)
 - [ ] **Detection Suppression & Baseline Collisions:**
@@ -298,3 +301,322 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - Map finding categories to regulatory standards (SOC 2 Type II CC7.1/CC7.2, ISO/IEC 27001 A.12.6, PCI-DSS v4.0 Requirement 6).
 - [ ] **Customer Discovery Program:**
   - Conduct 20–30 structured interviews with AppSec leads, CISOs, and Platform/DevOps managers to validate pricing and enterprise features.
+
+---
+
+## 🎯 BUCKET 3: DECEMBER 2026 OPEN-SOURCE LAUNCH & SPONSORSHIP
+
+**Goal:** Ship Aegix **v1.0.0** as a trustworthy, honest, installable open-source security platform by **2026-12-31**, and turn on a sponsorship program that can fund maintenance and the first paid-product experiments.
+
+**Positioning:** Aegix is a deterministic, local-first security platform for source code, dependencies, containers, cloud/IaC, CI/CD, mobile, APIs, and authorized network testing. It runs without an LLM, without a cloud account, and without uploading code. The MCP server is an optional interface for AI agents — the agent is not the brain; the rules, parsers, graph algorithms, and scoring engines are.
+
+**December rule:** Do not start the paid startup product. Ship the open-source project that earns the right to build it. A paid control plane, SSO, compliance packs, and a sales motion belong to 2027. **Trust is worth more than the date: if a P0 is still open on 2026-12-31, delay the launch.**
+
+### 3.0 Capability Documentation: "Aegix Without an Agent"
+
+- [ ] Publish `docs/CAPABILITIES.md` with a command-by-command matrix covering everything Aegix can do with no LLM, no agent, and no network:
+
+  | Capability | Command | What it does today | Current limitation |
+  | :--- | :--- | :--- | :--- |
+  | SAST | `aegix scan` | Regex rules for SQLi, CMDi, hardcoded secrets, path traversal, weak crypto; inline suppression; baseline; SARIF/JSON | Regex-only; no interprocedural taint in SAST yet |
+  | Secret detection | `aegix scan --secrets-only` | Shannon entropy + provider patterns (AWS, GitHub, Stripe, OpenAI, Slack, PEM); masking | No safe liveness verification yet |
+  | SCA & SBOM | `aegix audit` | Cargo/npm lockfile parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching | Embedded advisory catalog only; no live OSV/GHSA sync |
+  | Container | `aegix scan --container-only` | Dockerfile linter (8 rules); OCI/tar package discovery | Real OCI layer traversal incomplete |
+  | Network recon | `aegix recon` | HMAC scope gate, TCP scan, banner grab, Nmap adapter | Bogon filter incomplete (P0) |
+  | DAST | `aegix dast` | Security headers, sensitive endpoints, reflection, redirect validation, Nuclei adapter | Scope optional in some paths (P0) |
+  | API | `aegix api` | OpenAPI 3.0/3.1 & Swagger 2.0 lint, contract fuzzing, Schemathesis adapter | `$ref` containment (P0) |
+  | Cloud | `aegix cloud` | AWS/GCP/Azure config & IAM posture, CSPM/CIEM rules | Static config analysis; no live cloud API polling |
+  | IaC | `aegix iac` | Kubernetes/Helm/Terraform static checks | HCL parser edge cases |
+  | Pipeline | `aegix pipeline` | GitHub Actions/GitLab CI audit, SLSA/DSSE parsing, artifact digest checks | DSSE signatures not verified yet (P0) |
+  | Mobile | `aegix mobile` | APK/IPA, AndroidManifest, Info.plist, entitlements, AXML/binary plist, MASVS/OWASP rules | Archive allocation caps (P0) |
+  | Threat modeling | `aegix threat` | SARIF → MITRE ATT&CK mapping, STRIDE, Navigator layer export | Quality depends on finding quality |
+  | Attack graph | `aegix trace` | In-memory DAG, path risk, Mermaid/JSON/SARIF CodeFlow | Fabricated/cartesian edges (P0) |
+  | Risk prioritization | `aegix risk` | CVSS × EPSS × reachability; Cargo metadata; call graph; offline EPSS; `--fail-on` | Short-name call resolution |
+  | Auto-fix | `aegix fix` | Tokenizer/AST patches, taint analysis, unified diff, test generation | Patch correctness (P0) |
+  | Reporting | `aegix report` | Posture score, compliance scorecards, HTML/JSON/terminal dashboard | HTML escaping (P0) |
+  | Distribution | `aegix dist`, `aegix update` | Deterministic archives, manifests, SHA-256/512, Homebrew/Debian/RPM/OCI metadata, atomic self-update with rollback | No signed release pipeline yet |
+  | MCP server | `aegix mcp` | 14 tools, JSON-RPC 2.0 stdio, prompts/resources | Workspace confinement (P0) |
+
+- [ ] Add a "What Aegix does **not** do" section: no LLM/agent required; no AI reasoning; no live cloud API polling; no live OSV/GHSA sync; no real OCI layer traversal yet; no DSSE signature verification yet; no malware/AV; no runtime protection; no business-logic flaws; no distributed tracing; no auto-apply without human review.
+- [ ] Add an "Agent-optional architecture" diagram showing: CLI / CI / IDE / MCP agent → deterministic engines → SARIF/JSON/HTML.
+- [ ] Add a "Local-first data handling" statement: code does not leave the machine by default; network scans require explicit signed scope; telemetry is opt-in.
+- [ ] Rewrite the README around the capability matrix and honest limitations; remove stale demo output and stale module-status claims.
+- [ ] Add `docs/ARCHITECTURE.md`, `docs/QUICKSTART.md`, `docs/CI.md`, `docs/MCP.md`, `docs/RULES.md`, `docs/LIMITATIONS.md`, `docs/FAQ.md`, `docs/ROADMAP.md`, `docs/SPONSORSHIP.md`.
+- [ ] Add migration guides: Semgrep → Aegix, Trivy → Aegix, Gitleaks → Aegix, and baseline/suppression import.
+- [ ] Add a reproducible demo repository and a 3-minute demo video/GIF that shows a real scan, a real finding, SARIF export, and a real fix diff.
+
+### 3.1 December Release Gate — Must-Have Security
+
+- [ ] Close **C1–C4** from Phase 2.0:
+  - [ ] Mandatory `--scope` + HMAC verification inside every network engine; local unverified testing only behind an explicit `--allow-localhost-unverified` flag.
+  - [ ] Canonicalize and confine OpenAPI `$ref` resolution; bound all spec reads.
+  - [ ] Expand bogon filtering to RFC 1918, CGNAT `100.64.0.0/10`, Alibaba IMDS `100.100.100.200`, IPv6 ULA `fc00::/7`, 6to4; fail closed on redirects.
+  - [ ] Confine MCP tool paths to workspace roots; read-only by default; explicit confirmation for writes.
+- [ ] Close **H5–H11** from Phase 2.0:
+  - [ ] DSSE/SLSA signature verification or fail-closed "unverified" status.
+  - [ ] Hard allocation ceilings for ZIP/AXML/chunk headers.
+  - [ ] Subprocess environment scrubbing and correct TLS flag mapping.
+  - [ ] Contextual HTML escaping in all reports.
+  - [ ] Correct fix synthesizers; disable unsafe auto-fixes until proven.
+  - [ ] Ground graph edges in real call/data-flow evidence; map `CG-*` IDs correctly.
+  - [ ] Fail-closed DNS pinning; validate every port; include `authorized_ports` in HMAC signatures.
+- [ ] Fix suppression/baseline collisions, symlink escapes, unbounded readers, and UTF-8 boundary panics from Phase 2.0.
+- [ ] Add paired known-bad/known-good regression fixtures for every security rule and every P0 fix.
+- [ ] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
+- [ ] Run `cargo audit` and `cargo deny` in CI; add license audit.
+- [ ] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
+- [ ] Dogfood `aegix scan .` in CI and upload SARIF; exclude intentional vulnerable fixtures from the release gate.
+- [ ] Publish a short "self-audit and fixes" document with the open findings, fixes, and remaining risks.
+
+### 3.2 December Release Gate — Packaging & Adoption
+
+- [ ] `aegix init` generates config, policy, CI workflow, ignore file, and baseline.
+- [ ] One-line install for Linux and macOS (Homebrew tap and/or signed install script with checksum verification).
+- [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself.
+- [ ] Distroless, non-root Docker image published to GHCR.
+- [ ] `cargo install` path verified.
+- [ ] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x86_64 (Windows can be stretch).
+- [ ] Shell completions and man page.
+- [ ] `aegix --version`, `--help`, and every subcommand help text reviewed for accuracy.
+- [ ] A clean, 5-minute quickstart that works on a fresh machine.
+- [ ] A public status page and changelog.
+
+### 3.3 December Release Gate — Trust & Supply Chain
+
+- [ ] `security.txt`, coordinated disclosure policy, and a CVE/security-advisory process.
+- [ ] Signed releases (Cosign or minisign) and SLSA provenance for Aegix artifacts.
+- [ ] Reproducible build instructions and a CI reproducibility check.
+- [ ] OpenSSF Scorecard workflow and OpenSSF Best Practices badge application.
+- [ ] Start an independent penetration test; publish the summary when complete (completion can be January).
+- [ ] Add a `TRADEMARK.md` policy for forks and a clear Apache 2.0 / commercial boundary.
+- [ ] Add `GOVERNANCE.md`, `MAINTAINERS.md`, and a release cadence.
+- [ ] Add issue/PR templates, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and DCO enforcement.
+- [ ] Add `FUNDING.yml` and sponsor acknowledgments.
+
+### 3.4 December Release Gate — Sponsorship
+
+- [ ] Launch GitHub Sponsors with tiers:
+  - Supporter — $5/month: name in `SPONSORS.md`.
+  - Backer — $25/month: name + priority issue triage.
+  - Sponsor — $100/month: logo + monthly roadmap update.
+  - Gold — $500/month: logo, quarterly call, early access to release candidates.
+  - Platinum — $2,000/month: logo, dedicated onboarding, roadmap input, security advisory preview.
+- [ ] Launch Open Collective (or a transparent equivalent) for public budget tracking.
+- [ ] Write `docs/SPONSORSHIP.md`: why fund Aegix, use of funds, goals, benefits, and the "no pay-to-play" policy.
+- [ ] Create a one-page corporate sponsor deck and a 10-slide version.
+- [ ] Funding goal: **$2,000–$5,000/month** initially; target 20 individual sponsors + 2 corporate sponsors.
+- [ ] Budget split: 40% maintenance, 25% security audits, 15% docs/community, 10% infrastructure, 10% bounties.
+- [ ] Sponsor policy: sponsors do not get to weaken rules, suppress findings, or influence security verdicts; disclose all sponsors.
+- [ ] Publish a monthly public update: shipped, fixed, blocked, spent, next.
+- [ ] Apply to relevant grants: OpenSSF, Sovereign Tech Fund, NLnet/NGI Zero, GitHub Accelerator, and regional FOSS funds where eligible.
+- [ ] Reach out to 20 corporate sponsors: AI coding tool vendors, cloud providers, security consultancies, and companies already using Aegix.
+- [ ] Add a `SPONSORS.md`, README sponsor badge, and a "Sponsor Aegix" section in the docs.
+
+### 3.5 December Release Gate — Community
+
+- [ ] Open Discord and GitHub Discussions.
+- [ ] Create 20+ `good first issue` tickets with clear scope and acceptance criteria.
+- [ ] Write a rule-authoring guide and a "write your first rule" tutorial.
+- [ ] Hold a monthly community call; publish notes.
+- [ ] Publish a launch blog post and a technical deep-dive.
+- [ ] Submit talks to BSides/OWASP/security meetups.
+- [ ] Create a contributor ladder: contributor → reviewer → maintainer.
+- [ ] Add a "security research" section for responsible disclosure and safe harbor.
+- [ ] Add a public roadmap with voting, without promising dates you cannot keep.
+- [ ] Target 3 external contributors by 2026-12-31 (stretch).
+
+### 3.6 December Release Gate — Launch
+
+- [ ] Tag `v1.0.0` with signed release notes.
+- [ ] Publish a simple landing page: pitch, demo, install, docs, sponsors, security policy.
+- [ ] Launch on Hacker News, Reddit (`r/rust`, `r/netsec`, `r/cybersecurity`), X/LinkedIn, and relevant Discord/Slack communities.
+- [ ] Publish the 3-minute demo video and GIF.
+- [ ] Publish a short reproducible benchmark (not the full competitive benchmark): scan speed, memory, and detection on the fixture corpus.
+- [ ] Publish a "What Aegix is / is not" page to prevent overclaiming.
+- [ ] Stretch: MCP registry listing, Homebrew core, VS Code extension alpha, GitHub App beta.
+
+### 3.7 Definition of Done for 2026-12-31
+
+- [ ] `v1.0.0` tagged, signed, and reproducible.
+- [ ] All P0 issues closed; no known critical/high self-audit findings.
+- [ ] 306+ tests pass; `cargo fmt --check` and `cargo clippy -- -D warnings` clean.
+- [ ] `cargo audit` / `cargo deny` clean or documented.
+- [ ] Fuzz smoke targets run in CI.
+- [ ] Install → first scan in under 5 minutes on Linux and macOS.
+- [ ] Demo video, GIF, and demo repo published.
+- [ ] README and SECURITY_MODEL contain no claims contradicted by code.
+- [ ] Sponsorship live with at least 10 sponsors or $1,000/month (minimum viable signal).
+- [ ] Discord/Discussions active; 20+ good first issues published.
+- [ ] OpenSSF Scorecard passing; Best Practices badge application submitted.
+- [ ] Launch post published.
+- [ ] No paid features, no pricing page, no enterprise sales motion yet.
+
+### 3.8 Explicitly Deferred to 2027
+
+- [ ] Paid control plane, SSO/SAML, RBAC, compliance evidence packs, air-gapped license service.
+- [ ] Design partner program, pricing page, Stripe billing, sales collateral.
+- [ ] SOC 2 Type I/II, ISO 27001, FedRAMP.
+- [ ] Full competitive benchmark and independent audit completion.
+- [ ] Cloud dashboard, multi-tenancy, MSSP mode.
+- [ ] GitHub App, VS Code/JetBrains extension, MCP gateway (stretch only in December).
+- [ ] Any auto-apply fix behavior without human approval.
+
+### 3.9 December Week-by-Week Plan
+
+- [ ] **Week 1 (Dec 3–9):** Close C1–C4 and H8; reconcile docs; add regression fixtures; cut `v0.9.1`.
+- [ ] **Week 2 (Dec 10–16):** Close H5–H7 and H9–H11; packaging, install, `aegix init`, demo; cut `v0.9.2`.
+- [ ] **Week 3 (Dec 17–23):** Docs, trust assets, sponsorship pages, community setup, benchmark, landing page; cut `v1.0.0-rc1`.
+- [ ] **Week 4 (Dec 24–31):** Launch, sponsor outreach, `v1.0.0`, retrospective, publish January roadmap.
+- [ ] If a P0 slips, move the launch date. Do not ship a security tool with known P0s.
+
+### 3.10 Definition of Done for Every Feature
+
+No feature is "done" because it compiles. Every feature must ship as a vertical slice:
+
+- [ ] Code + unit tests + integration test.
+- [ ] A known-bad fixture (true positive) and a known-good fixture (true negative).
+- [ ] CLI help text, docs page, and a copy-paste example.
+- [ ] Security review against `SECURITY_MODEL.md`; no new unbounded read, allocation, or subprocess path.
+- [ ] No new `unwrap()`/`expect()` on untrusted input.
+- [ ] Bounded memory and time; explicit limits for attacker-controlled sizes.
+- [ ] SARIF/JSON output remains valid and deterministic.
+- [ ] Changelog entry and release note.
+- [ ] Demo command or screenshot for the launch/docs.
+- [ ] No claim in the README that the feature does not actually enforce.
+- [ ] If it touches network, MCP, archives, HTML, or subprocesses: a regression test for the abuse case.
+
+---
+
+## 🚀 BUCKET 4: POST-LAUNCH STARTUP & PAID PRODUCT (2027)
+
+**Thesis:** The open-source project earns trust and distribution. The paid product sells the workflow a team cannot build for itself: agent governance, policy, audit, compliance evidence, and support. Do not sell "21 modules." Sell one urgent outcome.
+
+### 4.0 Wedge & Positioning
+
+- [ ] Choose the primary wedge: **AI-agent security control plane** (recommended for speed) or **air-gapped AppSec for regulated/defense** (higher ACV, longer cycle).
+- [ ] Write a one-page positioning doc: ICP, buyer, champion, pain, alternatives, why now, differentiation, one-sentence pitch.
+- [ ] Recommended pitch: "Aegix is the security control plane for AI coding agents: it blocks secrets and dangerous actions, scans every agent-written diff, and gives security teams an audit trail."
+- [ ] Conduct 20 buyer interviews before writing another engine.
+- [ ] Validate pricing with 5 paid design partners before publishing a pricing page.
+- [ ] Keep the 21 modules as the engine room; the paid pitch stays narrow.
+
+### 4.1 Paid Workflow Features (Beyond TODO Phase 2.5)
+
+- [ ] **MCP gateway / policy engine:** allow/deny tools, paths, domains, commands; per-repo policy; versioned policy-as-code.
+- [ ] **Secret redaction proxy:** redact credentials from tool outputs before the model sees them; log what was redacted.
+- [ ] **MCP server inventory & risk scan:** discover configured MCP servers, score permissions, detect prompt-injection/tool-poisoning patterns, enforce allowlists.
+- [ ] **Agent audit log:** who/what/when, policy decisions, blocks, redactions, findings; SIEM export; retention controls.
+- [ ] **PR risk budget:** no new critical/high, no new secrets, no new reachable vulnerabilities; exceptions with owner and expiry.
+- [ ] **Fix verification:** apply patch in a sandbox, run tests, open a PR with diff and results; never auto-apply to main.
+- [ ] **Compliance evidence packs:** SOC 2, ISO 27001, PCI DSS, DORA, NIS2 mapping with evidence, retention, auditor view.
+- [ ] **Air-gapped license and update service:** signed license files, offline bundles, mirror support, no phone-home.
+- [ ] **Team dashboard:** multi-repo posture, trends, ownership routing (CODEOWNERS), SLA aging, exceptions.
+- [ ] **SSO/SAML, RBAC, audit retention, API/webhooks, Jira/Linear/Slack integrations.**
+- [ ] **Support/SLA:** 24×5, P1 response target, onboarding, quarterly review, named contact.
+- [ ] **Customer value dashboard / ROI report:** secrets blocked, vulns fixed, MTTR, audit hours saved.
+
+### 4.2 Packaging & Pricing Hypotheses
+
+- [ ] Free / Community: local CLI, scanners, SARIF, community rules, individual use.
+- [ ] Team: MCP gateway, policy packs, secret redaction, audit log (30 days), GitHub App, PR gate, Slack, email support; hypothesis **$25–35/dev/month annual**.
+- [ ] Business: SSO/SAML, RBAC, 1-year audit retention, compliance evidence, custom policies, priority support; hypothesis **$55–75/dev/month annual**.
+- [ ] Enterprise: on-prem/air-gapped, offline updates, custom rules, SLA, TAM, DPA, security review; hypothesis **$25k–$75k+/year**.
+- [ ] Design partner: paid pilot, weekly onboarding, co-designed policy packs, case study; hypothesis **~$1k/month for 6 months**.
+- [ ] Test pricing with 10–20 interviews; do not publish until at least 5 buyers say yes.
+- [ ] Add Stripe billing, annual invoicing, purchase orders, and reseller support.
+- [ ] Add signed license keys for self-hosted/air-gapped deployments; no phone-home requirement.
+- [ ] Keep the open-source core genuinely useful; charge for governance, audit, compliance, air-gap, and support.
+- [ ] Add a trademark policy so forks cannot use the Aegix brand.
+
+### 4.3 Trust & Enterprise Readiness
+
+- [ ] Independent penetration test; publish a summary.
+- [ ] SOC 2 Type I, then Type II; ISO 27001 only if the ICP demands it.
+- [ ] Trust center: `security.txt`, disclosure policy, subprocessors, DPA, status page, incident-response plan.
+- [ ] Cyber/E&O insurance; liability terms that match the product's risk.
+- [ ] Pre-answered customer security questionnaire (CAIQ/SIG-style).
+- [ ] Data handling: local-first, no code upload by default, opt-in telemetry, encryption, retention/deletion.
+- [ ] Export control and sanctions review if selling air-gapped/gov.
+- [ ] CVE/CNA process or partner; bug bounty.
+- [ ] Business continuity, backups, and disaster recovery.
+- [ ] Human-approved, PR-based, tested, reversible fixes only; never silent auto-apply.
+
+### 4.4 Adoption & Distribution
+
+- [ ] One-line install on every supported platform; `aegix init`.
+- [ ] Real GitHub App: checks, annotations, PR comments, status gates, multi-tenant webhooks.
+- [ ] VS Code/JetBrains extension with inline diagnostics and "fix with Aegix."
+- [ ] MCP registry listing and one-click install for Claude, Cursor, and similar agents.
+- [ ] Homebrew core, Docker Hub, GHCR, crates.io, GitHub Marketplace Action.
+- [ ] Migration guides/importers for Semgrep, Trivy, Gitleaks, and existing baselines.
+- [ ] Docs site, status page, changelog, deprecation policy.
+- [ ] Support channels: Slack/Discord, email, SLA for paid users.
+
+### 4.5 Proof & Sales Assets
+
+- [ ] Public reproducible benchmark: precision, recall, false-positive rate, scan speed, peak RSS, per-rule quality.
+- [ ] Verified-fix corpus: patch correctness, tests passing, no regressions.
+- [ ] Case studies with numbers: secrets blocked, vulnerabilities fixed, MTTR reduced, audit-prep hours saved.
+- [ ] ROI calculator and customer value dashboard.
+- [ ] "Aegix Verified" badge (optional, only if kept honest).
+- [ ] 5-minute demo, security whitepaper, comparison pages, migration guide.
+- [ ] Three killer demos: credential read blocked/redacted; SQLi PR gate with fix; audit log of every agent action.
+
+### 4.6 Go-to-Market
+
+- [ ] ICP: mid-market SaaS, 100–1,000 employees, 50–300 engineers, adopting AI coding tools, facing SOC 2/ISO pressure.
+- [ ] Champion: staff/platform engineer. Buyer: Head of AppSec or CISO.
+- [ ] 5–10 paid design partners, 90 days, weekly calls, logo rights, case study.
+- [ ] Channels: GitHub Marketplace, MCP registry, Homebrew, Docker Hub, VS Code Marketplace, Hacker News, security conferences, SEO/content, podcasts, AI coding tool vendors, MSSPs, cloud marketplaces.
+- [ ] Content/SEO: "MCP security," "AI agent guardrails," "air-gapped SAST," "Semgrep/Trivy alternative."
+- [ ] Outbound to 100 targeted accounts, not spray-and-pray.
+- [ ] Product-led bottom-up plus sales-assisted expansion.
+- [ ] Price from day one; no free pilots.
+- [ ] Sales assets: demo, trust center, security whitepaper, migration guide, comparison pages, ROI calculator.
+
+### 4.7 Startup Operations
+
+- [ ] Entity, trademark, domain, brand email.
+- [ ] Terms, privacy policy, DPA, EULA, acceptable use, export control.
+- [ ] Cyber/E&O insurance, accounting, Stripe/invoicing, GST/VAT.
+- [ ] CRM, support tooling, status page, docs.
+- [ ] Metrics: activation, weekly active seats, trial → paid, ARPA, NRR, churn, CAC payback, FP rate, p95 scan time, findings fixed.
+- [ ] First hires: detection engineer, then DevRel/sales engineer; advisors: AppSec leader, AI-infra founder.
+- [ ] Fundraising narrative: "security control plane for AI agents," not "all-in-one scanner."
+- [ ] Liability: human-approved fixes, PR-based, tested, reversible; terms cap liability.
+
+### 4.8 Feature-by-Feature Build Order
+
+| Order | Deliverable | Exit criteria |
+| :---: | :--- | :--- |
+| 1 | P0 security closure + regression tests | No known critical/high self-audit findings |
+| 2 | Honest docs + capability matrix + install + signed v1.0 | 5-minute activation; no overclaims |
+| 3 | Sponsorship + community launch | 10+ sponsors or $1k/month; active Discord |
+| 4 | MCP gateway + policy + redaction + audit log | 5 paid design partners using it weekly |
+| 5 | PR risk budget + exceptions + GitHub App | 3 teams gate every PR with Aegix |
+| 6 | MCP inventory + compliance evidence | First compliance-driven deal |
+| 7 | Fix verification + air-gapped license | First air-gapped pilot |
+| 8 | Dashboard + SSO/RBAC + billing | First self-serve paid team |
+| 9 | Public benchmark + case studies | 3 publishable case studies |
+| 10 | Paid launch | First 10 paying customers; first $10k MRR |
+
+### 4.9 What Not to Build Yet
+
+- [ ] "All-in-one" paid pitch or a 21-module sales deck.
+- [ ] Cloud dashboard before 5 paid design partners.
+- [ ] SSO/RBAC before 10 paying customers.
+- [ ] Rule-count race; compete on signal quality.
+- [ ] FedRAMP, multi-tenant MSSP mode, or a mobile app before the core paid workflow works.
+- [ ] Custom LLM or "AI brain" features before deterministic detection is trusted.
+- [ ] Auto-apply fixes without human approval.
+- [ ] Free team features that give away the paid workflow.
+- [ ] Any claim that Aegix replaces a full AppSec program.
+
+### 4.10 Sponsorship-to-Startup Boundary
+
+- [ ] Sponsorship funds maintenance, security audits, docs, community, and infrastructure — not proprietary sales.
+- [ ] Keep the open-source core Apache 2.0; never paywall security fixes.
+- [ ] Sponsors get recognition and input, not control over findings or rules.
+- [ ] Publish the budget and roadmap monthly.
+- [ ] Transition plan: sponsored OSS project → commercial company with a separate paid product and clear boundary.
+- [ ] If sponsorship revenue exceeds maintenance costs, publish how the surplus is allocated (audits, bounties, docs, infrastructure, reserve).

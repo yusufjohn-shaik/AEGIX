@@ -173,6 +173,19 @@ Aegix includes an asynchronous network reconnaissance engine with mandatory Scop
 ./target/release/aegix recon 127.0.0.1 --scope tests/fixtures/network-scope/.security-scope.yaml --scope-key fixture-secret-key-2026 --ports 80,443,8080
 ```
 
+The HMAC signature is mandatory and covers the engagement metadata, CIDRs, domains, and `authorized_ports`. Sign or verify a scope with:
+
+```bash
+aegix scope sign --scope .security-scope.yaml --key "$CYBERGUARD_SCOPE_KEY" --write
+aegix scope verify --scope .security-scope.yaml --key "$CYBERGUARD_SCOPE_KEY"
+```
+
+For loopback-only development, an explicit escape hatch exists. It authorizes only `127.0.0.0/8`, `::1`, and `localhost`, and cannot scan a remote target:
+
+```bash
+aegix dast http://127.0.0.1:8080 --allow-localhost-unverified
+```
+
 ### 5. Run Dynamic Application Security Testing (DAST)
 
 Audit active web applications and APIs for security misconfigurations, sensitive endpoint exposures, and injection reflections with atomic IP-pinned redirect protection:

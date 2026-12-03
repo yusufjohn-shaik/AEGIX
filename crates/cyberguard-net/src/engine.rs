@@ -104,13 +104,17 @@ impl NetworkEngine {
 #[async_trait]
 impl NetworkScanner for NetworkEngine {
     async fn validate_scope(&self, target: &str, port: u16) -> Result<PinnedTarget, NetError> {
+        self.gate.require_authorized()?;
         self.gate.validate_target(target, port)
     }
 
     async fn scan(&self, target: &str, ports: &[u16]) -> Result<NetworkAuditReport, NetError> {
         let start_time = Instant::now();
 
-        // 1. Determine effective ports
+        // 1. Fail closed: no scan without a verified scope (or explicit localhost mode).
+        self.gate.require_authorized()?;
+
+        // 2. Determine effective ports
         let effective_ports: Vec<u16> = if ports.is_empty() {
             DEFAULT_TOP_PORTS.iter().map(|(p, _)| *p).collect()
         } else {
@@ -119,10 +123,16 @@ impl NetworkScanner for NetworkEngine {
 
         let first_port = effective_ports.first().copied().unwrap_or(80);
 
-        // 2. Validate target through Scope Gate and acquire DNS-pinned target
+        // 3. Validate target through Scope Gate and acquire DNS-pinned target
         let pinned_target = self.gate.validate_target(target, first_port)?;
 
-        // 3. Execute scan (supervised Nmap or pure-Rust async connect scanner)
+        // 4. Validate every port against the same pinned IP so a scan cannot smuggle
+        // ports that the scope does not authorize.
+        for port in &effective_ports {
+            let _ = self.gate.validate_ip(pinned_target.ip, *port)?;
+        }
+
+        // 5. Execute scan (supervised Nmap or pure-Rust async connect scanner)
         let findings = if self.use_nmap {
             run_supervised_nmap(&pinned_target, &effective_ports).await?
         } else {

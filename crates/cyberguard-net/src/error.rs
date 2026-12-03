@@ -28,6 +28,9 @@ pub enum NetError {
     #[error("Signature missing on scope file, but signature verification was enforced")]
     MissingSignature,
 
+    #[error("Scope authorization is unverified: {0}")]
+    ScopeUnverified(String),
+
     #[error("Failed to parse scope definition: {0}")]
     ScopeParseError(String),
 

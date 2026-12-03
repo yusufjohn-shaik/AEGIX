@@ -147,6 +147,8 @@ pub struct ApiConfig {
     pub dry_run: bool,
     pub scope_path: Option<PathBuf>,
     pub scope_key: Option<String>,
+    /// Permit an unverified, loopback-only scope for local development and tests.
+    pub allow_localhost_unverified: bool,
     pub max_rps: u32,
     pub timeout_ms: u64,
     pub headers: Vec<String>,
@@ -166,6 +168,7 @@ impl Default for ApiConfig {
             dry_run: false,
             scope_path: None,
             scope_key: None,
+            allow_localhost_unverified: false,
             max_rps: 25,
             timeout_ms: 5000,
             headers: Vec::new(),

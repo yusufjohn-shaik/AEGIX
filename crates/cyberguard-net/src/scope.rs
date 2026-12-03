@@ -6,9 +6,20 @@ use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::cidr::{is_bogon_or_metadata, Cidr};
+use crate::cidr::{is_bogon_or_metadata, is_hard_block_bogon, Cidr};
 use crate::error::NetError;
 use crate::models::{PinnedTarget, SecurityScope};
+
+/// Authorization state of a [`ScopeGate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeAuthorization {
+    /// Loaded from an untrusted source and not yet HMAC-verified. Network engines must reject it.
+    Unverified,
+    /// HMAC-SHA256 verified against an engagement key.
+    Verified,
+    /// Explicit localhost-only development mode. Only loopback targets are permitted.
+    LocalUnverified,
+}
 
 /// Scope Gate enforcing strict boundary validation before opening network sockets.
 #[derive(Debug, Clone)]
@@ -16,10 +27,14 @@ pub struct ScopeGate {
     pub scope: SecurityScope,
     pub authorized_cidrs: Vec<Cidr>,
     pub excluded_cidrs: Vec<Cidr>,
+    authorization: ScopeAuthorization,
 }
 
 impl ScopeGate {
     /// Construct a new ScopeGate from a declarative SecurityScope.
+    ///
+    /// The gate starts [`ScopeAuthorization::Unverified`]. Call [`ScopeGate::verify_hmac`] with
+    /// the engagement key before handing it to a network engine.
     pub fn new(scope: SecurityScope) -> Self {
         let authorized_cidrs = scope
             .authorized_cidrs
@@ -36,10 +51,34 @@ impl ScopeGate {
             scope,
             authorized_cidrs,
             excluded_cidrs,
+            authorization: ScopeAuthorization::Unverified,
         }
     }
 
+    /// Build an explicit localhost-only gate for local development and tests.
+    ///
+    /// This bypasses HMAC verification but authorizes only `127.0.0.0/8`, `::1`, and the
+    /// `localhost` hostname. It must never be used for remote targets.
+    #[must_use]
+    pub fn localhost_unverified() -> Self {
+        let scope = SecurityScope {
+            engagement_id: "local-unverified-development".to_string(),
+            valid_from: None,
+            valid_until: None,
+            authorized_cidrs: vec!["127.0.0.0/8".to_string(), "::1/128".to_string()],
+            excluded_cidrs: vec![],
+            authorized_domains: vec!["localhost".to_string()],
+            authorized_ports: vec![],
+            signature: None,
+        };
+        let mut gate = Self::new(scope);
+        gate.authorization = ScopeAuthorization::LocalUnverified;
+        gate
+    }
+
     /// Load and parse a `.security-scope.yaml` configuration file from disk.
+    ///
+    /// The returned gate is unverified until [`ScopeGate::verify_hmac`] succeeds.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, NetError> {
         let path = path.as_ref();
         let content = std::fs::read_to_string(path).map_err(|e| {
@@ -48,11 +87,92 @@ impl ScopeGate {
         Self::from_str(&content)
     }
 
+    /// Load a scope file and verify its HMAC signature in one step.
+    pub fn from_file_verified(path: impl AsRef<Path>, secret_key: &[u8]) -> Result<Self, NetError> {
+        let mut gate = Self::from_file(path)?;
+        gate.verify_hmac(secret_key)?;
+        Ok(gate)
+    }
+
     /// Parse a `.security-scope.yaml` YAML string.
     pub fn from_yaml_str(yaml_str: &str) -> Result<Self, NetError> {
         let scope: SecurityScope = serde_yaml::from_str(yaml_str)
             .map_err(|e| NetError::ScopeParseError(format!("Invalid YAML syntax: {e}")))?;
-        Ok(Self::new(scope))
+
+        // Reject malformed CIDRs instead of silently dropping them.
+        for cidr in scope
+            .authorized_cidrs
+            .iter()
+            .chain(scope.excluded_cidrs.iter())
+        {
+            Cidr::parse(cidr).map_err(|e| {
+                NetError::ScopeParseError(format!("Invalid CIDR '{cidr}' in scope: {e}"))
+            })?;
+        }
+
+        let gate = Self::new(scope);
+        if gate.has_default_route() {
+            return Err(NetError::ScopeParseError(
+                "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
+                    .to_string(),
+            ));
+        }
+        Ok(gate)
+    }
+
+    /// Current authorization state.
+    #[must_use]
+    pub fn authorization(&self) -> ScopeAuthorization {
+        self.authorization
+    }
+
+    /// Verify the scope HMAC and mark the gate authorized.
+    pub fn verify_hmac(&mut self, secret_key: &[u8]) -> Result<(), NetError> {
+        if self.has_default_route() {
+            return Err(NetError::ScopeParseError(
+                "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
+                    .to_string(),
+            ));
+        }
+        verify_scope_hmac(&self.scope, secret_key)?;
+        self.authorization = ScopeAuthorization::Verified;
+        Ok(())
+    }
+
+    /// Fail closed unless the gate is verified or explicitly localhost-only.
+    ///
+    /// Network engines must call this before opening a socket.
+    pub fn require_authorized(&self) -> Result<(), NetError> {
+        if self.authorization == ScopeAuthorization::Unverified {
+            return Err(NetError::ScopeUnverified(format!(
+                "Engagement '{}' has not been HMAC-verified. Pass --scope-key or use --allow-localhost-unverified for loopback-only testing.",
+                self.scope.engagement_id
+            )));
+        }
+
+        if self.authorized_cidrs.is_empty() && self.scope.authorized_domains.is_empty() {
+            return Err(NetError::ScopeViolation(format!(
+                "Scope configuration for engagement '{}' defines zero authorized CIDRs or domains. All scanning is forbidden.",
+                self.scope.engagement_id
+            )));
+        }
+
+        if self.has_default_route() {
+            return Err(NetError::ScopeViolation(format!(
+                "Scope configuration for engagement '{}' authorizes a default route (0.0.0.0/0 or ::/0). List explicit CIDRs instead.",
+                self.scope.engagement_id
+            )));
+        }
+
+        Ok(())
+    }
+
+    /// Returns `true` if any authorized CIDR is a default route.
+    #[must_use]
+    pub fn has_default_route(&self) -> bool {
+        self.authorized_cidrs
+            .iter()
+            .any(|c| matches!(c, Cidr::V4 { prefix: 0, .. } | Cidr::V6 { prefix: 0, .. }))
     }
 }
 
@@ -98,7 +218,20 @@ impl ScopeGate {
     pub fn validate_ip(&self, ip: IpAddr, port: u16) -> Result<PinnedTarget, NetError> {
         self.check_expiration()?;
 
-        // 0. Fail-closed: An empty scope with no CIDRs and no domains authorizes nothing
+        // 0. Localhost-only mode: never permit a non-loopback address, even if a malformed
+        // scope tries to authorize one.
+        let canonical_ip = match ip {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+            IpAddr::V4(_) => ip,
+        };
+        if self.authorization == ScopeAuthorization::LocalUnverified && !canonical_ip.is_loopback()
+        {
+            return Err(NetError::ScopeViolation(format!(
+                "Local-unverified mode permits only loopback targets; {ip} is not loopback."
+            )));
+        }
+
+        // 1. Fail-closed: An empty scope with no CIDRs and no domains authorizes nothing
         if self.authorized_cidrs.is_empty() && self.scope.authorized_domains.is_empty() {
             return Err(NetError::ScopeViolation(format!(
                 "Scope configuration for engagement '{}' defines zero authorized CIDRs or domains. All scanning is forbidden.",
@@ -106,12 +239,13 @@ impl ScopeGate {
             )));
         }
 
-        // 1. Bogon & Metadata Check
+        // 2. Bogon & Metadata Check.
+        // Hard blocks (metadata, link-local, multicast, unspecified) are never permitted.
+        // Private/reserved ranges are permitted only when a CIDR explicitly lists them.
         if let Some(bogon_reason) = is_bogon_or_metadata(ip) {
-            let is_authorized_loopback =
-                ip.is_loopback() && self.authorized_cidrs.iter().any(|c| c.contains(ip));
+            let explicitly_authorized = self.authorized_cidrs.iter().any(|c| c.contains(ip));
 
-            if !is_authorized_loopback {
+            if is_hard_block_bogon(ip) || !explicitly_authorized {
                 return Err(NetError::BogonBlacklisted {
                     target: ip.to_string(),
                     ip,
@@ -120,7 +254,7 @@ impl ScopeGate {
             }
         }
 
-        // 2. Excluded CIDRs Check
+        // 3. Excluded CIDRs Check
         for excluded in &self.excluded_cidrs {
             if excluded.contains(ip) {
                 return Err(NetError::ScopeViolation(format!(
@@ -130,7 +264,7 @@ impl ScopeGate {
             }
         }
 
-        // 3. Authorized CIDRs Check
+        // 4. Authorized CIDRs Check
         if !self.authorized_cidrs.is_empty() {
             let in_authorized = self.authorized_cidrs.iter().any(|c| c.contains(ip));
             if !in_authorized {
@@ -141,7 +275,7 @@ impl ScopeGate {
             }
         }
 
-        // 4. Authorized Ports Check
+        // 5. Authorized Ports Check
         if !self.scope.authorized_ports.is_empty() && !self.scope.authorized_ports.contains(&port) {
             return Err(NetError::ScopeViolation(format!(
                 "Port {port} is not permitted by authorized_ports whitelist ({:?})",
@@ -157,7 +291,26 @@ impl ScopeGate {
         let host = host.trim();
         self.check_expiration()?;
 
-        // 0. Fail-closed check
+        // 0. Localhost-only mode: reject remote hostnames and non-loopback literals.
+        if self.authorization == ScopeAuthorization::LocalUnverified {
+            let is_loopback_literal = host
+                .parse::<IpAddr>()
+                .map(|ip| {
+                    let canonical = match ip {
+                        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+                        IpAddr::V4(_) => ip,
+                    };
+                    canonical.is_loopback()
+                })
+                .unwrap_or(false);
+            if !host.eq_ignore_ascii_case("localhost") && !is_loopback_literal {
+                return Err(NetError::ScopeViolation(format!(
+                    "Local-unverified mode permits only 'localhost' or loopback IP literals; '{host}' is not allowed."
+                )));
+            }
+        }
+
+        // 1. Fail-closed check
         if self.authorized_cidrs.is_empty() && self.scope.authorized_domains.is_empty() {
             return Err(NetError::ScopeViolation(format!(
                 "Scope configuration for engagement '{}' defines zero authorized CIDRs or domains. All scanning is forbidden.",
@@ -283,18 +436,36 @@ pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     res
 }
 
+/// Canonical HMAC format version. Bump when the signed field set changes.
+pub const SCOPE_HMAC_VERSION: &str = "aegix-scope-v2";
+
+/// Append a length-prefixed field so delimiters inside values cannot create ambiguity.
+fn push_canonical_field(buf: &mut String, value: &str) {
+    use std::fmt::Write;
+    let _ = write!(buf, "{}:{value}", value.len());
+}
+
 /// Generates a canonical hex HMAC-SHA256 signature for a `SecurityScope`.
+///
+/// Version 2 signs the engagement metadata, CIDRs, domains, and `authorized_ports`.
 #[must_use]
 pub fn generate_scope_hmac(scope: &SecurityScope, secret_key: &[u8]) -> String {
-    let canonical = format!(
-        "{}:{}:{}:{}:{}:{}",
-        scope.engagement_id,
-        scope.valid_from.as_deref().unwrap_or(""),
-        scope.valid_until.as_deref().unwrap_or(""),
-        scope.authorized_cidrs.join(","),
-        scope.excluded_cidrs.join(","),
-        scope.authorized_domains.join(",")
-    );
+    let ports = scope
+        .authorized_ports
+        .iter()
+        .map(u16::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let mut canonical = String::new();
+    push_canonical_field(&mut canonical, SCOPE_HMAC_VERSION);
+    push_canonical_field(&mut canonical, &scope.engagement_id);
+    push_canonical_field(&mut canonical, scope.valid_from.as_deref().unwrap_or(""));
+    push_canonical_field(&mut canonical, scope.valid_until.as_deref().unwrap_or(""));
+    push_canonical_field(&mut canonical, &scope.authorized_cidrs.join(","));
+    push_canonical_field(&mut canonical, &scope.excluded_cidrs.join(","));
+    push_canonical_field(&mut canonical, &scope.authorized_domains.join(","));
+    push_canonical_field(&mut canonical, &ports);
 
     let digest = hmac_sha256(secret_key, canonical.as_bytes());
     let mut hex = String::with_capacity(64);
@@ -305,6 +476,18 @@ pub fn generate_scope_hmac(scope: &SecurityScope, secret_key: &[u8]) -> String {
     hex
 }
 
+/// Constant-time comparison for lowercase hex signatures.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 /// Verifies that a `SecurityScope` carries a valid HMAC-SHA256 signature.
 pub fn verify_scope_hmac(scope: &SecurityScope, secret_key: &[u8]) -> Result<(), NetError> {
     let signature = scope
@@ -313,7 +496,10 @@ pub fn verify_scope_hmac(scope: &SecurityScope, secret_key: &[u8]) -> Result<(),
         .ok_or(NetError::MissingSignature)?;
     let expected = generate_scope_hmac(scope, secret_key);
 
-    if signature.eq_ignore_ascii_case(&expected) {
+    if constant_time_eq(
+        signature.to_ascii_lowercase().as_bytes(),
+        expected.as_bytes(),
+    ) {
         Ok(())
     } else {
         Err(NetError::InvalidSignature {

@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use cyberguard_net::{verify_scope_hmac, NetworkEngine, NetworkScanner, ScopeGate};
+use cyberguard_net::{
+    generate_scope_hmac, NetworkEngine, NetworkScanner, ScopeAuthorization, ScopeGate,
+};
 use std::path::PathBuf;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -29,14 +31,8 @@ async fn test_recon_with_scope_fixture() {
         .join("network-scope")
         .join(".security-scope.yaml");
 
-    let gate = ScopeGate::from_file(&fixture_path).expect("Scope file must exist and parse");
-
-    // Verify HMAC Proof-of-Authorization
     let secret_key = b"fixture-secret-key-2026";
-    assert!(
-        verify_scope_hmac(&gate.scope, secret_key).is_ok(),
-        "Scope HMAC signature must verify cleanly"
-    );
+    let mut gate = ScopeGate::from_file(&fixture_path).expect("Scope file must exist and parse");
 
     // Spawn mock listener on localhost
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -48,10 +44,15 @@ async fn test_recon_with_scope_fixture() {
         }
     });
 
-    let mut allowed_gate = gate.clone();
-    allowed_gate.scope.authorized_ports.push(port);
+    // The dynamic test port is not in the signed fixture. Add it and re-sign the scope so
+    // the test exercises the same verification path as production.
+    gate.scope.authorized_ports.push(port);
+    gate.scope.signature = Some(generate_scope_hmac(&gate.scope, secret_key));
+    gate.verify_hmac(secret_key)
+        .expect("Re-signed scope HMAC must verify");
+    assert_eq!(gate.authorization(), ScopeAuthorization::Verified);
 
-    let engine = NetworkEngine::new(allowed_gate);
+    let engine = NetworkEngine::new(gate);
 
     // In-scope scan succeeds
     let report = engine
@@ -87,6 +88,20 @@ async fn test_recon_with_scope_fixture() {
     assert!(
         metadata_target.is_err(),
         "Cloud metadata IP must be rejected by Bogon blacklist"
+    );
+
+    // An unsigned scope must never reach the scanner.
+    let unverified_gate = ScopeGate::from_file(&fixture_path).unwrap();
+    let unverified_engine = NetworkEngine::new(unverified_gate);
+    assert!(
+        unverified_engine.scan("127.0.0.1", &[port]).await.is_err(),
+        "Unverified scope must be rejected before scanning"
+    );
+
+    // Every port in a multi-port scan must be authorized.
+    assert!(
+        engine.scan("127.0.0.1", &[port, 1]).await.is_err(),
+        "A port outside authorized_ports must reject the whole scan"
     );
 }
 
