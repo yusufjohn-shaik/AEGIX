@@ -21,6 +21,12 @@
 [Threat Model](SECURITY_MODEL.md) •
 [Contributing](CONTRIBUTING.md)
 
+<br/>
+
+<p align="center">
+  <img src="assets/demo.gif" alt="Aegix Terminal Demo — Instant SAST, Secret Detection, and OASIS SARIF v2.1.0 Output" width="880" />
+</p>
+
 </div>
 
 ---
