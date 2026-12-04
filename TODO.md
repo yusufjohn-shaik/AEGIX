@@ -377,7 +377,10 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - Container: 8/8 Dockerfile rules in `tests/fixtures/rule-matrix/container`.
   - DAST headers: 7/7 header rules in `tests/fixtures/rule-matrix/dast/headers`; exposure and reflection checks keep their paired mock-server positive/negative tests.
   - P0/P1 fixes keep their dedicated regression suites (scope gates, `$ref` containment, bogon filtering, MCP confinement, DSSE, archive caps, subprocess environment, HTML escaping, baseline/symlink/transport/sanitizer hardening).
-- [ ] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
+- [x] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
+  - `fuzz/` contains four `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`).
+  - `.github/workflows/fuzz-smoke.yml` runs each target for 60 seconds on pushes, pull requests, and manual dispatch.
+  - The fuzz crate is checked on stable locally; the CI job installs nightly and `cargo-fuzz` before running the smoke pass.
 - [ ] Run `cargo audit` and `cargo deny` in CI; add license audit.
 - [ ] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
 - [ ] Dogfood `aegix scan .` in CI and upload SARIF; exclude intentional vulnerable fixtures from the release gate.

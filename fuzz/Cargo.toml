@@ -1,0 +1,43 @@
+[package]
+name = "aegix-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aegix-sca = { path = "../crates/aegix-sca" }
+aegix-container = { path = "../crates/aegix-container" }
+
+[[bin]]
+name = "fuzz_cargo_lock"
+path = "fuzz_targets/fuzz_cargo_lock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_npm_lock"
+path = "fuzz_targets/fuzz_npm_lock.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_dockerfile"
+path = "fuzz_targets/fuzz_dockerfile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_oci_tar"
+path = "fuzz_targets/fuzz_oci_tar.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
