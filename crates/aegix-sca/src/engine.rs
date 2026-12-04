@@ -3,11 +3,15 @@ use crate::error::ScaError;
 use crate::models::{ScaFinding, ScaReport};
 use crate::parsers::{CargoLockParser, NpmLockParser};
 use crate::traits::{LockfileParser, ScaAnalyzer};
+use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
 use async_trait::async_trait;
-use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
+
+/// Maximum size of a single lockfile (16 MiB). Real lockfiles are far smaller;
+/// the cap prevents a malicious or generated file from exhausting memory.
+const MAX_LOCKFILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Production SCA Engine for lockfile discovery, SBOM extraction, and vulnerability matching.
 pub struct ScaEngine {
@@ -41,6 +45,11 @@ impl ScaEngine {
         ];
 
         Self { db, parsers }
+    }
+
+    /// Returns true when the given path is a lockfile this engine understands.
+    pub fn can_parse(&self, path: &Path) -> bool {
+        self.parsers.iter().any(|parser| parser.can_parse(path))
     }
 
     /// Converts an SCA scan report into standard OASIS SARIF v2.1.0 telemetry.
@@ -134,10 +143,21 @@ impl ScaAnalyzer for ScaEngine {
         let mut report = ScaReport::new(target.to_path_buf());
 
         let mut lockfiles = Vec::new();
+        let metadata = std::fs::symlink_metadata(target)?;
 
-        if target.is_file() {
+        if metadata.file_type().is_symlink() {
+            return Err(ScaError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", target.display()),
+            )));
+        }
+
+        if metadata.file_type().is_file() {
+            if !self.parsers.iter().any(|parser| parser.can_parse(target)) {
+                return Err(ScaError::UnsupportedFormat(target.to_path_buf()));
+            }
             lockfiles.push(target.to_path_buf());
-        } else if target.is_dir() {
+        } else if metadata.file_type().is_dir() {
             for entry in WalkDir::new(target)
                 .follow_links(false)
                 .into_iter()
@@ -149,24 +169,38 @@ impl ScaAnalyzer for ScaEngine {
                         && file_name != "vendor"
                         && file_name != "dist"
                 })
-                .flatten()
             {
+                let entry = entry.map_err(|err| {
+                    ScaError::Io(std::io::Error::other(format!(
+                        "failed to traverse '{}': {}",
+                        target.display(),
+                        err
+                    )))
+                })?;
+
+                // Never follow a symlink discovered during traversal.
+                if !entry.file_type().is_file() {
+                    continue;
+                }
                 let path = entry.path();
-                if path.is_file() {
-                    for parser in &self.parsers {
-                        if parser.can_parse(path) {
-                            lockfiles.push(path.to_path_buf());
-                            break;
-                        }
-                    }
+                if self.parsers.iter().any(|parser| parser.can_parse(path)) {
+                    lockfiles.push(path.to_path_buf());
                 }
             }
+        } else {
+            return Err(ScaError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "SCA target '{}' is not a regular file or directory",
+                    target.display()
+                ),
+            )));
         }
 
         report.lockfiles_scanned = lockfiles.clone();
 
         for lockfile in lockfiles {
-            let content = fs::read_to_string(&lockfile)?;
+            let content = read_to_string_bounded(&lockfile, MAX_LOCKFILE_BYTES)?;
             for parser in &self.parsers {
                 if parser.can_parse(&lockfile) {
                     let packages = parser.parse(&lockfile, &content)?;

@@ -7,15 +7,11 @@ use crate::models::{RiskPrioritizationReport, RiskTier};
 use crate::traits::RiskExporter;
 use std::fmt::Write;
 
-/// Strips ASCII/C1 control characters to prevent ANSI escape injection from untrusted SARIF or code strings.
+/// Sanitizes untrusted SARIF/code text for terminal display. Delegates to the
+/// shared sanitizer so ANSI escapes, C0/C1 controls, bidi overrides, and
+/// zero-width characters are all neutralized consistently.
 pub fn sanitize_terminal_text(input: &str) -> String {
-    input
-        .chars()
-        .filter(|&c| {
-            let code = c as u32;
-            c == ' ' || (!(code < 0x20 || code == 0x7F || (0x80..=0x9F).contains(&code)))
-        })
-        .collect()
+    aegix_core::sanitize_terminal(input, 4096)
 }
 
 #[derive(Debug, Default, Clone)]

@@ -99,3 +99,56 @@ async fn test_mobile_engine_scan_reader() {
     assert_eq!(report.total_documents_scanned, 1);
     assert!(report.findings.iter().any(|f| f.rule_id == "CG-MOB-001"));
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_mobile_rejects_symlink_target() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_mobile_symlink_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("AndroidManifest.xml");
+    std::fs::write(
+        &target,
+        "<?xml version=\"1.0\"?><manifest package=\"com.example\" />",
+    )
+    .unwrap();
+    let link = dir.join("link.xml");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let engine = MobileEngine::new(false);
+    engine
+        .scan_file(&link)
+        .await
+        .expect_err("symlink mobile target must be rejected");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_mobile_rejects_oversized_manifest() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_mobile_oversize_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("network_security_config.xml");
+    let file = std::fs::File::create(&target).unwrap();
+    file.set_len(10 * 1024 * 1024 + 1).unwrap();
+    drop(file);
+
+    let engine = MobileEngine::new(false);
+    engine
+        .scan_file(&target)
+        .await
+        .expect_err("oversized mobile manifest must fail closed");
+    let _ = std::fs::remove_dir_all(&dir);
+}

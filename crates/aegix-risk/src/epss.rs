@@ -103,15 +103,16 @@ impl EpssCatalog {
         Ok(count)
     }
 
-    /// Resolves `(cvss, epss, score_source, fixed_version)` according to strict precedence:
-    /// SARIF properties > External `--epss-db` > `VulnerabilityDatabase` > CWE Heuristic > `SarifLevel`.
+    /// Resolves `(cvss, epss, score_source, fixed_version)` using trusted
+    /// intelligence only: external bundle > embedded advisory DB > CWE prior >
+    /// severity default. SARIF `cvss`/`epss`/`path_risk` properties are never
+    /// trusted because scanned or third-party SARIF can set them to zero to
+    /// hide a finding (or to ten to distort prioritization).
     pub fn resolve(
         &self,
         rule_id: &str,
         cve_hint: Option<&str>,
         cwe_hint: Option<&str>,
-        explicit_cvss: Option<f64>,
-        explicit_epss: Option<f64>,
         level: SarifLevel,
     ) -> (f64, f64, ScoreSource, Option<String>) {
         let keys: Vec<String> = [Some(rule_id), cve_hint]
@@ -134,77 +135,41 @@ impl EpssCatalog {
             SarifLevel::None => (0.0, 0.01),
         };
 
-        // 1. Both CVSS and EPSS explicitly attached in SARIF properties
-        if let (Some(c), Some(e)) = (explicit_cvss, explicit_epss) {
-            if c.is_finite() && e.is_finite() {
-                return (
-                    sanitize_clamped(c, 0.0, 10.0, default_cvss),
-                    sanitize_clamped(e, 0.0, 1.0, default_epss),
-                    ScoreSource::SarifProperty,
-                    fixed_version,
-                );
-            }
-        }
-
-        // 2. External offline EPSS bundle
+        // 1. External offline EPSS bundle (operator-supplied trusted input).
         if let Some(ext) = ext_match {
-            let cvss = explicit_cvss
-                .filter(|v| v.is_finite())
-                .or(ext.cvss)
-                .or_else(|| emb_match.and_then(|m| m.cvss))
-                .unwrap_or(default_cvss);
             return (
-                sanitize_clamped(cvss, 0.0, 10.0, default_cvss),
-                ext.epss,
+                sanitize_clamped(ext.cvss.unwrap_or(default_cvss), 0.0, 10.0, default_cvss),
+                sanitize_clamped(ext.epss, 0.0, 1.0, default_epss),
                 ScoreSource::ExternalEpssDb,
                 fixed_version,
             );
         }
 
-        // 3. Embedded VulnerabilityDatabase
+        // 2. Embedded VulnerabilityDatabase.
         if let Some(emb) = emb_match {
-            let cvss = explicit_cvss
-                .filter(|v| v.is_finite())
-                .or(emb.cvss)
-                .unwrap_or(default_cvss);
-            let epss = explicit_epss.filter(|v| v.is_finite()).unwrap_or(emb.epss);
             return (
-                sanitize_clamped(cvss, 0.0, 10.0, default_cvss),
-                sanitize_clamped(epss, 0.0, 1.0, default_epss),
+                sanitize_clamped(emb.cvss.unwrap_or(default_cvss), 0.0, 10.0, default_cvss),
+                sanitize_clamped(emb.epss, 0.0, 1.0, default_epss),
                 ScoreSource::AdvisoryDb,
                 fixed_version,
             );
         }
 
-        // 4. CWE heuristic priors for SAST / API / IaC findings
+        // 3. CWE heuristic priors for SAST / API / IaC findings.
         if let Some((cwe_cvss, cwe_epss)) = cwe_hint.and_then(lookup_cwe_prior) {
-            let cvss = explicit_cvss.filter(|v| v.is_finite()).unwrap_or(cwe_cvss);
-            let epss = explicit_epss.filter(|v| v.is_finite()).unwrap_or(cwe_epss);
             return (
-                sanitize_clamped(cvss, 0.0, 10.0, default_cvss),
-                sanitize_clamped(epss, 0.0, 1.0, default_epss),
+                sanitize_clamped(cwe_cvss, 0.0, 10.0, default_cvss),
+                sanitize_clamped(cwe_epss, 0.0, 1.0, default_epss),
                 ScoreSource::CweHeuristic,
                 fixed_version,
             );
         }
 
-        // 5. Fallback severity default (never 0.0 for Error/Warning)
-        let cvss = explicit_cvss
-            .filter(|v| v.is_finite())
-            .unwrap_or(default_cvss);
-        let epss = explicit_epss
-            .filter(|v| v.is_finite())
-            .unwrap_or(default_epss);
-        let source = if explicit_cvss.is_some() && explicit_cvss.is_some_and(f64::is_finite) {
-            ScoreSource::SarifProperty
-        } else {
-            ScoreSource::SeverityDefault
-        };
-
+        // 4. Severity default (never 0.0 for Error/Warning).
         (
-            sanitize_clamped(cvss, 0.0, 10.0, default_cvss),
-            sanitize_clamped(epss, 0.0, 1.0, default_epss),
-            source,
+            default_cvss,
+            default_epss,
+            ScoreSource::SeverityDefault,
             fixed_version,
         )
     }

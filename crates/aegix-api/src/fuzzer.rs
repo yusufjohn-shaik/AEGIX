@@ -9,6 +9,9 @@ use aegix_dast::models::DastTarget;
 use aegix_net::ScopeGate;
 use async_trait::async_trait;
 use reqwest::header::RETRY_AFTER;
+
+/// Upper bound on a server-provided `Retry-After` delay.
+const MAX_RETRY_AFTER_SECS: u64 = 30;
 use reqwest::Method;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -262,11 +265,14 @@ async fn fuzz_operation(
             Ok((status, resp_headers, body_bytes)) => {
                 // Adaptive 429 backoff
                 if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    // Cap server-controlled backoff so a hostile or broken
+                    // `Retry-After: 31536000` cannot stall the scan for a year.
                     let backoff_secs = resp_headers
                         .get(RETRY_AFTER)
                         .and_then(|v| v.to_str().ok())
                         .and_then(|s| s.parse::<u64>().ok())
-                        .unwrap_or(2);
+                        .unwrap_or(2)
+                        .clamp(1, MAX_RETRY_AFTER_SECS);
                     warn!(
                         "Target returned 429 Too Many Requests; backing off for {}s",
                         backoff_secs

@@ -34,7 +34,6 @@ impl K8sAuditor for DefaultK8sAuditor {
         };
 
         let resource_name = manifest.metadata.name.as_deref().unwrap_or("unnamed");
-        let is_system = manifest.is_system_workload();
 
         // --------------------------------------------------------------------
         // CG-IAC-003: Host Namespace Sharing (PID/IPC/Net)
@@ -43,7 +42,7 @@ impl K8sAuditor for DefaultK8sAuditor {
         let host_ipc = pod_spec.host_ipc.unwrap_or(false);
         let host_net = pod_spec.host_network.unwrap_or(false);
 
-        if host_pid || host_ipc || (host_net && !is_system) {
+        if host_pid || host_ipc || host_net {
             let (line, col) = if host_pid {
                 IacParser::calculate_line_hint(raw_content, "hostPID")
             } else if host_ipc {
@@ -84,7 +83,7 @@ impl K8sAuditor for DefaultK8sAuditor {
             // CG-IAC-001: Privileged Container Allowed
             // ----------------------------------------------------------------
             let is_privileged = sec_ctx.and_then(|s| s.privileged).unwrap_or(false);
-            if is_privileged && !is_system {
+            if is_privileged {
                 let (line, col) = IacParser::calculate_line_hint(raw_content, "privileged");
                 findings.push(Self::build_finding(
                     IacRuleId::CgIac001,
@@ -125,7 +124,7 @@ impl K8sAuditor for DefaultK8sAuditor {
                     && ctr_run_as_user.is_none()
                     && pod_run_as_user.is_none());
 
-            if runs_as_root && !is_system {
+            if runs_as_root {
                 let (line, col) = IacParser::calculate_line_hint(raw_content, "runAsNonRoot");
                 let (final_line, final_col) = if line == 1 {
                     IacParser::calculate_line_hint(raw_content, &container.name)
@@ -190,7 +189,7 @@ impl K8sAuditor for DefaultK8sAuditor {
                 .map(|l| l.contains_key("cpu") && l.contains_key("memory"))
                 .unwrap_or(false);
 
-            if !has_limits && !is_system {
+            if !has_limits {
                 let (line, col) = IacParser::calculate_line_hint(raw_content, &container.name);
                 findings.push(Self::build_finding(
                     IacRuleId::CgIac005,
@@ -214,7 +213,7 @@ impl K8sAuditor for DefaultK8sAuditor {
             let read_only_root = sec_ctx
                 .and_then(|s| s.read_only_root_filesystem)
                 .unwrap_or(false);
-            if !read_only_root && !is_system {
+            if !read_only_root {
                 let (line, col) =
                     IacParser::calculate_line_hint(raw_content, "readOnlyRootFilesystem");
                 let (final_line, final_col) = if line == 1 {

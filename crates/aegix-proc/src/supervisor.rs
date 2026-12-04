@@ -42,18 +42,14 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
 
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    // Reap the child even if the caller drops the future early.
+    cmd.kill_on_drop(true);
 
     // Unix process-group isolation: ensures child and any spawned descendants
     // belong to a separate process group and cannot survive parent timeout.
+    // `process_group` is a safe std API; no `pre_exec` unsafe block is needed.
     #[cfg(unix)]
-    #[allow(unsafe_code)]
-    unsafe {
-        cmd.pre_exec(|| {
-            nix::unistd::setpgid(Pid::from_raw(0), Pid::from_raw(0))
-                .map_err(std::io::Error::other)?;
-            Ok(())
-        });
-    }
+    cmd.process_group(0);
 
     let mut child = cmd.spawn().map_err(|e| {
         AegixError::Process(ProcessError::ExecutionFailed {
@@ -62,7 +58,12 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
         })
     })?;
 
-    let child_pid = child.id().map(|id| Pid::from_raw(id as i32));
+    // A pid must fit in a positive i32 before it can be used with killpg.
+    let child_pid = child
+        .id()
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+        .map(Pid::from_raw);
 
     let mut stdout_pipe = child.stdout.take();
     let mut stderr_pipe = child.stderr.take();
@@ -155,16 +156,23 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
             })
         }
         Err(_) => {
-            // Timeout expired: terminate process group
+            // Timeout expired. Signal the isolated process group only while
+            // the child is still unreaped, so a recycled PID can never be hit.
+            #[cfg(unix)]
             if let Some(pid) = child_pid {
-                #[cfg(unix)]
-                {
+                let still_running = matches!(child.try_wait(), Ok(None));
+                if still_running {
                     let _ = killpg(pid, Signal::SIGTERM);
                     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                    let _ = killpg(pid, Signal::SIGKILL);
+                    if matches!(child.try_wait(), Ok(None)) {
+                        let _ = killpg(pid, Signal::SIGKILL);
+                    }
                 }
             }
+
+            // Kill and reap the direct child as a fallback (and on non-Unix).
             let _ = child.kill().await;
+            let _ = child.wait().await;
 
             Err(AegixError::Process(ProcessError::Timeout {
                 command: options.command,

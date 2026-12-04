@@ -10,7 +10,6 @@ use crate::traits::{CiemAuditor, CloudScanner, CspmAuditor};
 use aegix_core::baseline::AegixBaseline;
 use aegix_core::sarif::{SarifLog, SarifResult};
 use async_trait::async_trait;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -53,13 +52,12 @@ impl CloudScanner for CloudEngine {
 }
 
 impl CloudEngine {
-    /// Computes deterministic SHA-256 location fingerprint for a finding.
+    /// Computes the canonical fingerprint for a finding using the same rule
+    /// and location data exported to SARIF, so baselines and filters agree.
     pub fn compute_fingerprint(finding: &crate::models::CloudFinding) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(finding.rule_id.as_bytes());
-        hasher.update(finding.resource_id.as_bytes());
-        hasher.update(finding.configuration_path.as_bytes());
-        format!("{:x}", hasher.finalize())
+        let mut result = SarifResult::new(&finding.rule_id, finding.severity, "");
+        result.add_location(finding.resource_id.clone(), 1, Some(1), None, None);
+        result.fingerprint()
     }
 
     /// Generates a new baseline snapshot from an audit report.
@@ -101,7 +99,7 @@ impl CloudEngine {
     pub fn to_sarif(
         &self,
         report: &CloudAuditReport,
-        target_path: &Path,
+        _target_path: &Path,
         baseline: Option<&AegixBaseline>,
     ) -> SarifLog {
         let mut log = SarifLog::new("Aegix Cloud Posture Engine", env!("CARGO_PKG_VERSION"));
@@ -119,18 +117,12 @@ impl CloudEngine {
             let mut sarif_result =
                 SarifResult::new(&finding.rule_id, finding.severity, &finding.description);
             sarif_result.confidence = Some(finding.confidence);
-            sarif_result.add_location(
-                target_path.to_string_lossy().to_string(),
-                1,
-                Some(1),
-                None,
-                None,
-            );
+            sarif_result.add_location(finding.resource_id.clone(), 1, Some(1), None, None);
 
             let mut fp_map = HashMap::new();
-            fp_map.insert("sha256/v1".to_string(), fingerprint.clone());
-            fp_map.insert("logicalLocationTokenHash/v1".to_string(), fingerprint);
+            fp_map.insert("sha256/v1".to_string(), fingerprint);
             sarif_result.partial_fingerprints = Some(fp_map);
+            sarif_result.compute_deterministic_fingerprint();
 
             log.add_result(sarif_result);
         }
@@ -161,13 +153,25 @@ impl CloudEngine {
             );
         } else {
             for f in &report.findings {
-                out.push_str(&format!("[{:?}] {} - {}\n", f.severity, f.rule_id, f.title));
+                out.push_str(&format!(
+                    "[{:?}] {} - {}\n",
+                    f.severity,
+                    aegix_core::sanitize_terminal(&f.rule_id, 200),
+                    aegix_core::sanitize_terminal(&f.title, 500)
+                ));
                 out.push_str(&format!(
                     "  Resource: {} ({})\n",
-                    f.resource_id, f.configuration_path
+                    aegix_core::sanitize_terminal(&f.resource_id, 500),
+                    aegix_core::sanitize_terminal(&f.configuration_path, 500)
                 ));
-                out.push_str(&format!("  Details:  {}\n", f.description));
-                out.push_str(&format!("  Remedy:   {}\n\n", f.remediation));
+                out.push_str(&format!(
+                    "  Details:  {}\n",
+                    aegix_core::sanitize_terminal(&f.description, 2000)
+                ));
+                out.push_str(&format!(
+                    "  Remedy:   {}\n\n",
+                    aegix_core::sanitize_terminal(&f.remediation, 2000)
+                ));
             }
         }
         out

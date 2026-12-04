@@ -6,7 +6,6 @@ use crate::models::{
     RuleDirection, SecurityGroupRule, ServerSideEncryption, Statement,
 };
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -22,14 +21,37 @@ impl CloudParser {
     pub fn parse_path(path: &Path) -> Result<CloudConfig, CloudError> {
         if path == Path::new("-") {
             let mut content = String::new();
-            std::io::stdin().read_to_string(&mut content)?;
+            std::io::stdin()
+                .take(MAX_CONFIG_FILE_SIZE as u64 + 1)
+                .read_to_string(&mut content)?;
+            if content.len() > MAX_CONFIG_FILE_SIZE {
+                return Err(CloudError::FileSizeLimitExceeded {
+                    size: content.len(),
+                    max_allowed: MAX_CONFIG_FILE_SIZE,
+                });
+            }
             return Self::parse_str(&content, Path::new("stdin.json"));
         }
 
-        if path.is_dir() {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(CloudError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", path.display()),
+            )));
+        }
+        if metadata.file_type().is_dir() {
             Self::parse_dir(path)
-        } else {
+        } else if metadata.file_type().is_file() {
             Self::parse_file(path)
+        } else {
+            Err(CloudError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "cloud scan target '{}' is not a regular file or directory",
+                    path.display()
+                ),
+            )))
         }
     }
 
@@ -42,23 +64,29 @@ impl CloudParser {
         for entry in WalkDir::new(dir)
             .into_iter()
             .filter_entry(|e| !e.file_name().to_string_lossy().starts_with('.'))
-            .flatten()
         {
+            let entry = entry.map_err(|err| {
+                CloudError::Io(std::io::Error::other(format!(
+                    "failed to traverse '{}': {}",
+                    dir.display(),
+                    err
+                )))
+            })?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let p = entry.path();
-            if p.is_file() {
-                if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
-                    let ext_lower = ext.to_ascii_lowercase();
-                    if ext_lower == "json" || ext_lower == "yaml" || ext_lower == "yml" {
-                        if let Ok(config) = Self::parse_file(p) {
-                            if primary_provider == CloudProvider::Generic
-                                && config.detected_provider != CloudProvider::Generic
-                            {
-                                primary_provider = config.detected_provider;
-                            }
-                            aggregated_resources.extend(config.resources);
-                            aggregated_policies.extend(config.policies);
-                        }
+            if let Some(ext) = p.extension().and_then(|s| s.to_str()) {
+                let ext_lower = ext.to_ascii_lowercase();
+                if ext_lower == "json" || ext_lower == "yaml" || ext_lower == "yml" {
+                    let config = Self::parse_file(p)?;
+                    if primary_provider == CloudProvider::Generic
+                        && config.detected_provider != CloudProvider::Generic
+                    {
+                        primary_provider = config.detected_provider;
                     }
+                    aggregated_resources.extend(config.resources);
+                    aggregated_policies.extend(config.policies);
                 }
             }
         }
@@ -72,19 +100,7 @@ impl CloudParser {
 
     /// Ingests a single configuration file from disk.
     pub fn parse_file(path: &Path) -> Result<CloudConfig, CloudError> {
-        let mut file = File::open(path)?;
-        let metadata = file.metadata()?;
-        let size = metadata.len() as usize;
-
-        if size > MAX_CONFIG_FILE_SIZE {
-            return Err(CloudError::FileSizeLimitExceeded {
-                size,
-                max_allowed: MAX_CONFIG_FILE_SIZE,
-            });
-        }
-
-        let mut content = String::with_capacity(size);
-        file.read_to_string(&mut content)?;
+        let content = aegix_core::read_to_string_bounded(path, MAX_CONFIG_FILE_SIZE as u64)?;
         Self::parse_str(&content, path)
     }
 

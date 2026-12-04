@@ -29,4 +29,4 @@ pub use context::ScanContext;
 pub use engine::NativeRuleEngine;
 pub use rules::{SastRule, SeverityThreshold};
 pub use traits::SastAnalyzer;
-pub use walker::collect_source_files;
+pub use walker::{collect_source_files, collect_source_files_strict};

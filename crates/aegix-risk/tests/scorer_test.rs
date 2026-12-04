@@ -1,7 +1,7 @@
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
 use aegix_risk::{
     EpssCatalog, ReachabilityStatus, RiskEngine, RiskPrioritizer, RiskScanOptions, RiskTier,
-    ScoreSource,
+    RustReachabilityIndex, ScoreSource, TriFactorScorer, WorkspaceDependencyGraph,
 };
 use std::path::PathBuf;
 
@@ -20,28 +20,16 @@ fn test_epss_catalog_precedence_and_external_override() {
     let mut catalog = EpssCatalog::embedded();
 
     // Exact embedded RUSTSEC match (chrono)
-    let (cvss, epss, src, fixed) = catalog.resolve(
-        "RUSTSEC-2020-0071",
-        None,
-        None,
-        None,
-        None,
-        SarifLevel::Error,
-    );
+    let (cvss, epss, src, fixed) =
+        catalog.resolve("RUSTSEC-2020-0071", None, None, SarifLevel::Error);
     assert_eq!(cvss, 7.5);
     assert_eq!(epss, 0.12);
     assert_eq!(src, ScoreSource::AdvisoryDb);
     assert_eq!(fixed.as_deref(), Some("0.4.20"));
 
     // CWE heuristic fallback for SQLi
-    let (sast_cvss, sast_epss, sast_src, _) = catalog.resolve(
-        "CG-SQLI-001",
-        None,
-        Some("CWE-89"),
-        None,
-        None,
-        SarifLevel::Error,
-    );
+    let (sast_cvss, sast_epss, sast_src, _) =
+        catalog.resolve("CG-SQLI-001", None, Some("CWE-89"), SarifLevel::Error);
     assert_eq!(sast_cvss, 9.8);
     assert_eq!(sast_epss, 0.85);
     assert_eq!(sast_src, ScoreSource::CweHeuristic);
@@ -58,14 +46,8 @@ fn test_epss_catalog_precedence_and_external_override() {
     let loaded = catalog.load_external_json(&db_path).unwrap();
     assert_eq!(loaded, 1);
 
-    let (ecvss, eepss, esrc, efixed) = catalog.resolve(
-        "RUSTSEC-2020-0071",
-        None,
-        None,
-        None,
-        None,
-        SarifLevel::Error,
-    );
+    let (ecvss, eepss, esrc, efixed) =
+        catalog.resolve("RUSTSEC-2020-0071", None, None, SarifLevel::Error);
     assert_eq!(ecvss, 8.8);
     assert_eq!(eepss, 0.91);
     assert_eq!(esrc, ScoreSource::ExternalEpssDb);
@@ -201,14 +183,53 @@ fn main() {
     assert_eq!(tokio_f.breakdown.status, ReachabilityStatus::Unreachable);
     assert_eq!(tokio_f.breakdown.tier, RiskTier::Suppressed);
 
-    // Graph chain path_risk 88.0 mapped to cvss 8.8, NotApplicable pass-through
+    // Graph-supplied `path_risk` is untrusted metadata and is ignored for
+    // scoring; the Error severity default applies and no suppression occurs.
     let graph_f = report
         .findings
         .iter()
         .find(|f| f.rule_id == "PATH-EXPLOIT-CHAIN")
         .unwrap();
-    assert_eq!(graph_f.breakdown.cvss, 8.8);
+    assert_eq!(graph_f.breakdown.cvss, 7.5);
+    assert_eq!(graph_f.breakdown.epss, 0.35);
+    assert_eq!(graph_f.breakdown.score_source, ScoreSource::SeverityDefault);
     assert_eq!(graph_f.breakdown.status, ReachabilityStatus::NotApplicable);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn test_untrusted_sarif_score_properties_are_ignored() {
+    let mut result = SarifResult::new(
+        "CG-SQLI-001",
+        SarifLevel::Error,
+        "Raw SQL concatenation inside handler",
+    );
+    result.add_location("src/main.rs", 4, None, None, None);
+    result.properties = Some(serde_json::json!({
+        "cvss": 0.0,
+        "epss": 0.0,
+        "path_risk": 0.0,
+        "reachability": 0.0,
+        "cwe": "CWE-89"
+    }));
+
+    let prioritized = TriFactorScorer::new().score_sarif_result(
+        "attacker-supplied-sarif",
+        &result,
+        &RustReachabilityIndex::default(),
+        &WorkspaceDependencyGraph::default(),
+        &EpssCatalog::embedded(),
+    );
+
+    assert_eq!(prioritized.breakdown.cvss, 9.8);
+    assert_eq!(prioritized.breakdown.epss, 0.85);
+    assert_eq!(
+        prioritized.breakdown.score_source,
+        ScoreSource::CweHeuristic
+    );
+    assert_ne!(
+        prioritized.breakdown.status,
+        ReachabilityStatus::Unreachable
+    );
 }

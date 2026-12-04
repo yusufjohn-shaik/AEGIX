@@ -131,9 +131,6 @@ impl TriFactorScorer {
                 .and_then(|v| v.as_str())
                 .map(str::to_string)
         };
-        let prop_f64 =
-            |key: &str| -> Option<f64> { props.and_then(|m| m.get(key)).and_then(|v| v.as_f64()) };
-
         // Extract location
         let (file_path, line) = result
             .locations
@@ -166,17 +163,13 @@ impl TriFactorScorer {
         let cve_hint = prop_str("cve");
         let cwe_hint = prop_str("cwe");
 
-        // Handle aegix-graph `path_risk` (0..=100) mapping cleanly into CVSS (0..=10)
-        let explicit_cvss = prop_f64("cvss")
-            .or_else(|| prop_f64("path_risk").map(|pr| (pr / 10.0).clamp(0.0, 10.0)));
-        let explicit_epss = prop_f64("epss");
-
+        // Score only from trusted intelligence. SARIF properties such as
+        // `cvss`, `epss`, and `path_risk` are attacker-controlled and could
+        // otherwise hide or inflate a finding.
         let (cvss, epss, score_source, cat_fixed) = catalog.resolve(
             &result.rule_id,
             cve_hint.as_deref(),
             cwe_hint.as_deref(),
-            explicit_cvss,
-            explicit_epss,
             result.level,
         );
         let fixed_version = prop_str("fixedVersion").or(cat_fixed);
@@ -195,31 +188,15 @@ impl TriFactorScorer {
                     ),
                 )
             } else {
-                // Non-Cargo package in SARIF (e.g. npm/PyPI) - preserve attached reachability or NotApplicable
-                let attached = prop_f64("reachability");
-                if let Some(r) = attached.filter(|v| v.is_finite()) {
-                    let st = if r >= 0.99 {
-                        ReachabilityStatus::VerifiedReachable
-                    } else if r <= 0.01 {
-                        ReachabilityStatus::Unreachable
-                    } else {
-                        ReachabilityStatus::TransitiveReachable
-                    };
-                    (
-                        st,
-                        Vec::new(),
-                        format!(
-                            "Non-Cargo dependency '{}' reachability ({:.2}) preserved from SARIF",
-                            pkg, r
-                        ),
-                    )
-                } else {
-                    (
-                        ReachabilityStatus::NotApplicable,
-                        Vec::new(),
-                        format!("Non-Cargo dependency '{}' (Rust reachability N/A)", pkg),
-                    )
-                }
+                // Non-Cargo package in SARIF (e.g. npm/PyPI). An attached
+                // `reachability` property is untrusted and must not be able to
+                // mark a finding unreachable, so no suppression is derived
+                // from SARIF metadata.
+                (
+                    ReachabilityStatus::NotApplicable,
+                    Vec::new(),
+                    format!("Non-Cargo dependency '{}' (Rust reachability N/A)", pkg),
+                )
             }
         } else if let Some(ref uri) = file_path {
             resolve_file_reachability(uri, line, index, dep_graph)

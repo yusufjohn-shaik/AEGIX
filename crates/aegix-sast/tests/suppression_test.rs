@@ -68,17 +68,28 @@ os.system(f"ping -c 1 {host}")
 }
 
 #[test]
-fn test_inline_suppression_blanket_all() {
+fn test_inline_suppression_blanket_all_requires_explicit_all() {
     let engine = NativeRuleEngine::default();
-    let code = r#"
-// aegix:ignore
+    let explicit = r#"
+// aegix:ignore ALL
 let query = format!("SELECT * FROM users WHERE id = {}", user_id);
 "#;
-    let results = engine.scan_file_content("test.rs", code);
+    let results = engine.scan_file_content("test.rs", explicit);
     assert_eq!(
         results.len(),
         0,
-        "Blanket ignore should suppress all findings on target line"
+        "Explicit ALL should suppress all findings on the target line"
+    );
+
+    // A bare directive is ambiguous and must not silently suppress every rule.
+    let bare = r#"
+// aegix:ignore
+let query = format!("SELECT * FROM users WHERE id = {}", user_id);
+"#;
+    let results = engine.scan_file_content("test.rs", bare);
+    assert!(
+        !results.is_empty(),
+        "Bare aegix:ignore must not suppress findings"
     );
 }
 

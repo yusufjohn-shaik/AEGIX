@@ -149,14 +149,14 @@ fn test_deterministic_fingerprint_stability_and_uniqueness() {
 
     // Identical rule and location produce identical fingerprint
     assert_eq!(
-        fp1.get("logicalLocationTokenHash/v1"),
-        fp2.get("logicalLocationTokenHash/v1")
+        fp1.get(aegix_core::sarif::FINGERPRINT_KEY),
+        fp2.get(aegix_core::sarif::FINGERPRINT_KEY)
     );
 
     // Different location produces different fingerprint
     assert_ne!(
-        fp1.get("logicalLocationTokenHash/v1"),
-        fp3.get("logicalLocationTokenHash/v1")
+        fp1.get(aegix_core::sarif::FINGERPRINT_KEY),
+        fp3.get(aegix_core::sarif::FINGERPRINT_KEY)
     );
 }
 

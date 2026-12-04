@@ -68,11 +68,13 @@ impl RustCallGraphAnalyzer {
                 .flatten()
             {
                 let path = entry.path();
-                if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                if entry.file_type().is_file() && path.extension().is_some_and(|ext| ext == "rs") {
                     if let Ok(meta) = entry.metadata() {
                         if meta.len() > MAX_RS_FILE_BYTES {
                             continue;
                         }
+                    } else {
+                        continue;
                     }
 
                     let rel_to_crate = path.strip_prefix(&dir).unwrap_or(path);
@@ -131,7 +133,8 @@ impl ReachabilityAnalyzer for RustCallGraphAnalyzer {
         let mut test_imported_idents: BTreeSet<String> = BTreeSet::new();
 
         for (file_path, (rel_path, is_lib, is_test_dir)) in workspace_files {
-            let Ok(content) = std::fs::read_to_string(&file_path) else {
+            let Ok(content) = aegix_core::read_to_string_bounded(&file_path, MAX_RS_FILE_BYTES)
+            else {
                 continue;
             };
             let tokens = tokenize_rust(&content);
@@ -163,9 +166,26 @@ impl ReachabilityAnalyzer for RustCallGraphAnalyzer {
             let callees = fn_adj.entry(qual_name.clone()).or_default();
             for short_callee in &func.intra_calls {
                 if let Some(targets) = short_name_to_qual.get(short_callee) {
-                    for t in targets {
-                        if t != qual_name {
-                            callees.insert(t.clone());
+                    // Prefer a same-file definition when it is unambiguous.
+                    // Falling back to every same-named function preserves the
+                    // conservative "possibly reachable" property.
+                    let same_file: Vec<&String> = targets
+                        .iter()
+                        .filter(|t| {
+                            *t != qual_name
+                                && parsed_functions
+                                    .get(*t)
+                                    .is_some_and(|f| f.rel_path == func.rel_path)
+                        })
+                        .collect();
+
+                    if same_file.len() == 1 {
+                        callees.insert(same_file[0].clone());
+                    } else {
+                        for t in targets {
+                            if t != qual_name {
+                                callees.insert(t.clone());
+                            }
                         }
                     }
                 }

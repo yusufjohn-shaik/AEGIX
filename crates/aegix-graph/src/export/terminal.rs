@@ -25,6 +25,10 @@ impl TerminalExporter {
             text.to_string()
         }
     }
+
+    fn clean(value: &str, max_chars: usize) -> String {
+        aegix_core::sanitize_terminal(value, max_chars)
+    }
 }
 
 impl GraphExporter for TerminalExporter {
@@ -118,7 +122,10 @@ impl GraphExporter for TerminalExporter {
 
                 for (hop_idx, node_id) in path.node_ids.iter().enumerate() {
                     let node = graph.get_node(node_id);
-                    let label = node.map(|n| n.label.as_str()).unwrap_or("Unknown Node");
+                    let label = Self::clean(
+                        node.map(|n| n.label.as_str()).unwrap_or("Unknown Node"),
+                        500,
+                    );
                     let kind_str = node
                         .map(|n| format!("[{:?}]", n.kind))
                         .unwrap_or_else(|| "[Node]".to_string());
@@ -126,9 +133,13 @@ impl GraphExporter for TerminalExporter {
                     let loc_str = if let Some(n) = node {
                         if let Some(ref loc) = n.location {
                             if let Some(ref url) = loc.url_or_route {
-                                format!(" ({})", url)
+                                format!(" ({})", Self::clean(url, 500))
                             } else if let Some(ref file) = loc.file_path {
-                                format!(" ({}:{})", file, loc.line_number.unwrap_or(0))
+                                format!(
+                                    " ({}:{})",
+                                    Self::clean(file, 500),
+                                    loc.line_number.unwrap_or(0)
+                                )
                             } else {
                                 String::new()
                             }
@@ -152,8 +163,8 @@ impl GraphExporter for TerminalExporter {
                         let edge_kind = path
                             .edge_kinds
                             .get(hop_idx - 1)
-                            .map(|k| k.as_str())
-                            .unwrap_or("traverses");
+                            .map(|k| Self::clean(k.as_str(), 100))
+                            .unwrap_or_else(|| "traverses".to_string());
 
                         let node_color = if hop_idx == path.node_ids.len() - 1 {
                             red
@@ -165,7 +176,7 @@ impl GraphExporter for TerminalExporter {
                             out,
                             "{}└─[{}]─> {} {}{}",
                             indent,
-                            self.color(yellow, edge_kind),
+                            self.color(yellow, &edge_kind),
                             self.color(node_color, &kind_str),
                             label,
                             self.color(gray, &loc_str)
@@ -207,7 +218,7 @@ impl GraphExporter for TerminalExporter {
                     "\n{}. {} {}",
                     idx + 1,
                     self.color(cyan, &format!("[{:?}]", cp.node_kind)),
-                    self.color(bold, &cp.node_label)
+                    self.color(bold, &Self::clean(&cp.node_label, 500))
                 )?;
                 writeln!(
                     out,
@@ -218,7 +229,7 @@ impl GraphExporter for TerminalExporter {
                 writeln!(
                     out,
                     "   Guidance: {}",
-                    self.color(green, &cp.remediation_guidance)
+                    self.color(green, &Self::clean(&cp.remediation_guidance, 2000))
                 )?;
             }
         }

@@ -5,8 +5,6 @@ use crate::models::{
 };
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 pub const MAX_IAC_FILE_SIZE: usize = 10 * 1024 * 1024; // 10 MB ceiling
@@ -14,21 +12,89 @@ pub const MAX_DOCUMENTS_PER_FILE: usize = 500; // Document stream ceiling
 
 pub struct IacParser;
 
-impl IacParser {
-    pub fn parse_file(path: &Path) -> Result<Vec<IacDocument>, IacError> {
-        let mut file = File::open(path)?;
-        let metadata = file.metadata()?;
-        let size = metadata.len() as usize;
+/// Tracks HCL lexical state so braces inside strings, comments, and heredocs
+/// never change block depth. A crafted `description = "}"` otherwise closes a
+/// resource early and can hide every attribute that follows it.
+#[derive(Debug, Default)]
+struct HclScanState {
+    in_block_comment: bool,
+    heredoc: Option<String>,
+}
 
-        if size > MAX_IAC_FILE_SIZE {
-            return Err(IacError::FileSizeLimitExceeded {
-                size,
-                max_allowed: MAX_IAC_FILE_SIZE,
-            });
+impl HclScanState {
+    /// Returns the net brace delta for one line, ignoring non-structural braces.
+    fn brace_delta(&mut self, line: &str) -> i64 {
+        if let Some(terminator) = self.heredoc.clone() {
+            if line.trim() == terminator {
+                self.heredoc = None;
+            }
+            return 0;
         }
 
-        let mut content = String::with_capacity(size);
-        file.read_to_string(&mut content)?;
+        let mut delta: i64 = 0;
+        let mut chars = line.char_indices().peekable();
+        let mut in_string = false;
+
+        while let Some((idx, ch)) = chars.next() {
+            if self.in_block_comment {
+                if ch == '*' && line[idx + 1..].starts_with('/') {
+                    self.in_block_comment = false;
+                    chars.next();
+                }
+                continue;
+            }
+
+            if in_string {
+                match ch {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '"' => in_string = false,
+                    _ => {}
+                }
+                continue;
+            }
+
+            match ch {
+                '"' => in_string = true,
+                '#' => break,
+                '/' => {
+                    if line[idx + 1..].starts_with('/') {
+                        break;
+                    }
+                    if line[idx + 1..].starts_with('*') {
+                        self.in_block_comment = true;
+                        chars.next();
+                    }
+                }
+                '<' => {
+                    if line[idx + 1..].starts_with('<') {
+                        let rest = &line[idx + 2..];
+                        let rest = rest.strip_prefix('-').unwrap_or(rest);
+                        let marker: String = rest
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        if !marker.is_empty() {
+                            self.heredoc = Some(marker);
+                            break;
+                        }
+                    }
+                }
+                '{' => delta += 1,
+                '}' => delta -= 1,
+                _ => {}
+            }
+        }
+
+        delta
+    }
+}
+
+impl IacParser {
+    pub fn parse_file(path: &Path) -> Result<Vec<IacDocument>, IacError> {
+        let content = aegix_core::read_to_string_bounded(path, MAX_IAC_FILE_SIZE as u64)?;
         Self::parse_str(&content, path)
     }
 
@@ -272,25 +338,20 @@ impl IacParser {
 
     /// Extracts lines inside an open brace `{` until matching closing brace `}`.
     fn extract_braced_block(lines: &[&str], start_line_idx: usize) -> (Vec<String>, usize) {
-        let mut depth = 0;
+        let mut state = HclScanState::default();
+        let mut depth: i64 = 0;
         let mut block_lines = Vec::new();
         let mut curr = start_line_idx;
 
         while curr < lines.len() {
             let line = lines[curr];
-            for ch in line.chars() {
-                if ch == '{' {
-                    depth += 1;
-                } else if ch == '}' {
-                    depth -= 1;
-                }
-            }
+            depth += state.brace_delta(line);
 
             if curr > start_line_idx {
                 block_lines.push(line.to_string());
             }
 
-            if depth == 0 && curr >= start_line_idx {
+            if depth <= 0 && curr >= start_line_idx {
                 return (block_lines, curr + 1);
             }
             curr += 1;
@@ -315,18 +376,13 @@ impl IacParser {
             if trimmed.ends_with('{') && !trimmed.contains('=') {
                 let block_name = trimmed.trim_end_matches('{').trim().to_string();
                 let mut nested_lines = Vec::new();
-                let mut depth = 1;
+                let mut depth: i64 = 1;
+                let mut state = HclScanState::default();
                 idx += 1;
 
                 while idx < lines.len() && depth > 0 {
                     let nline = lines[idx].as_str();
-                    for ch in nline.chars() {
-                        if ch == '{' {
-                            depth += 1;
-                        } else if ch == '}' {
-                            depth -= 1;
-                        }
-                    }
+                    depth += state.brace_delta(nline);
                     if depth > 0 {
                         nested_lines.push(nline.to_string());
                     }
@@ -463,5 +519,45 @@ impl IacParser {
             }
         }
         (1, 1)
+    }
+}
+
+#[cfg(test)]
+mod p1_hcl_state_tests {
+    use super::HclScanState;
+
+    #[test]
+    fn braces_in_strings_and_comments_are_ignored() {
+        let mut state = HclScanState::default();
+        assert_eq!(
+            state.brace_delta(r#"description = "closing } and opening {""#),
+            0
+        );
+        assert_eq!(state.brace_delta("# comment with }"), 0);
+        assert_eq!(state.brace_delta("// comment with {"), 0);
+        assert_eq!(state.brace_delta("/* block comment {"), 0);
+        assert_eq!(state.brace_delta("still inside the comment }"), 0);
+        assert_eq!(state.brace_delta("*/"), 0);
+        assert_eq!(state.brace_delta(r#"resource "aws_s3_bucket" "b" {"#), 1);
+        assert_eq!(state.brace_delta("}"), -1);
+    }
+
+    #[test]
+    fn heredoc_braces_are_ignored_until_terminator() {
+        let mut state = HclScanState::default();
+        assert_eq!(state.brace_delta("policy = <<-EOF"), 0);
+        assert_eq!(state.brace_delta(r#"  { "Statement": [] }"#), 0);
+        assert_eq!(state.brace_delta("EOF"), 0);
+        assert_eq!(state.brace_delta("}"), -1);
+    }
+
+    #[test]
+    fn escaped_quotes_do_not_end_string_state() {
+        let mut state = HclScanState::default();
+        assert_eq!(
+            state.brace_delta(r#"description = "a \"quoted\" } value""#),
+            0
+        );
+        assert_eq!(state.brace_delta("}"), -1);
     }
 }

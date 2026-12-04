@@ -73,8 +73,66 @@ CMD ["/bin/bash"]
             "SARIF result must have deterministic fingerprint"
         );
         let fps = r.partial_fingerprints.as_ref().unwrap();
-        assert!(fps.contains_key("logicalLocationTokenHash/v1"));
+        assert!(fps.contains_key(aegix_core::sarif::FINGERPRINT_KEY));
     }
 
     let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_container_rejects_symlink_targets() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_container_symlink_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dockerfile = dir.join("Dockerfile");
+    std::fs::write(&dockerfile, "FROM alpine:3.19\nUSER root\n").unwrap();
+    let dockerfile_link = dir.join("Dockerfile.link");
+    std::os::unix::fs::symlink(&dockerfile, &dockerfile_link).unwrap();
+
+    let archive = dir.join("image.tar");
+    std::fs::write(&archive, [0u8; 1024]).unwrap();
+    let archive_link = dir.join("image.link");
+    std::os::unix::fs::symlink(&archive, &archive_link).unwrap();
+
+    let engine = ContainerEngine::new();
+    engine
+        .scan_dockerfile(&dockerfile_link)
+        .await
+        .expect_err("symlink Dockerfile must be rejected");
+    engine
+        .scan_image_archive(&archive_link)
+        .await
+        .expect_err("symlink archive must be rejected");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_container_rejects_oversized_dockerfile() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_container_oversize_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let dockerfile = dir.join("Dockerfile");
+    let file = std::fs::File::create(&dockerfile).unwrap();
+    file.set_len(10 * 1024 * 1024 + 1).unwrap();
+    drop(file);
+
+    let engine = ContainerEngine::new();
+    engine
+        .scan_dockerfile(&dockerfile)
+        .await
+        .expect_err("oversized Dockerfile must fail closed");
+    let _ = std::fs::remove_dir_all(&dir);
 }

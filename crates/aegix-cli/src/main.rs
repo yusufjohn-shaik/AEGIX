@@ -5,6 +5,7 @@ use aegix_cloud::{CloudEngine, CloudScanner};
 use aegix_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use aegix_core::config::AegixConfig;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
+use aegix_core::text::sanitize_terminal;
 use aegix_core::AegixBaseline;
 use aegix_dast::{DastEngine, DastScanner, DastTarget, FindingSeverity};
 use aegix_fix::{FixEngine, FixScanOptions, RemediationEngine, SourceLanguage};
@@ -1024,8 +1025,14 @@ async fn main() -> anyhow::Result<()> {
                 }
                 OutputFormat::Terminal => {
                     println!("🛡️  Aegix Scanner v{}", env!("CARGO_PKG_VERSION"));
-                    println!("Target: {}", args.path.display());
-                    println!("Workspace: {}", config.general.workspace_dir.display());
+                    println!(
+                        "Target: {}",
+                        sanitize_terminal(&args.path.display().to_string(), 500)
+                    );
+                    println!(
+                        "Workspace: {}",
+                        sanitize_terminal(&config.general.workspace_dir.display().to_string(), 500)
+                    );
                     if args.baseline.is_some() && suppressed_count > 0 {
                         println!(
                             "ℹ️  Baseline active: {} pre-existing finding(s) suppressed.",
@@ -1073,15 +1080,23 @@ async fn main() -> anyhow::Result<()> {
                                 SarifLevel::None => "⚪ NONE ",
                             };
 
-                            println!("{} [{}] {}", sev_label, f.rule_id, loc_str);
-                            println!("   └── {}", f.message.text);
+                            println!(
+                                "{} [{}] {}",
+                                sev_label,
+                                sanitize_terminal(&f.rule_id, 200),
+                                sanitize_terminal(&loc_str, 500)
+                            );
+                            println!("   └── {}", sanitize_terminal(&f.message.text, 2000));
                             if let Some(conf) = f.confidence {
                                 println!("   └── Confidence: {}", conf);
                             }
                             if let Some(fps) = &f.partial_fingerprints {
-                                if let Some(hash) = fps.get("logicalLocationTokenHash/v1") {
+                                if let Some(hash) = fps.get(aegix_core::sarif::FINGERPRINT_KEY) {
                                     let preview = if hash.len() > 16 { &hash[..16] } else { hash };
-                                    println!("   └── Fingerprint: {}", preview);
+                                    println!(
+                                        "   └── Fingerprint: {}",
+                                        sanitize_terminal(preview, 64)
+                                    );
                                 }
                             }
                         }
@@ -1121,7 +1136,10 @@ async fn main() -> anyhow::Result<()> {
                         "🛡️  Aegix SCA & Supply Chain Auditor v{}",
                         env!("CARGO_PKG_VERSION")
                     );
-                    println!("Target: {}", target_path.display());
+                    println!(
+                        "Target: {}",
+                        sanitize_terminal(&target_path.display().to_string(), 500)
+                    );
                     println!(
                         "Scanned {} lockfile(s) | Total dependencies: {} ({} direct, {} transitive)",
                         report.lockfiles_scanned.len(),
@@ -1159,12 +1177,15 @@ async fn main() -> anyhow::Result<()> {
                             println!(
                                 "{} [{}] {}@{} ({:?})",
                                 sev_label,
-                                finding.vulnerability.id,
-                                finding.package.name,
-                                finding.package.version,
+                                sanitize_terminal(&finding.vulnerability.id, 200),
+                                sanitize_terminal(&finding.package.name, 200),
+                                sanitize_terminal(&finding.package.version, 100),
                                 finding.package.ecosystem
                             );
-                            println!("   └── {}", finding.vulnerability.summary);
+                            println!(
+                                "   └── {}",
+                                sanitize_terminal(&finding.vulnerability.summary, 2000)
+                            );
                             println!(
                                 "   └── CVSS: {:.1} | EPSS: {:.2} | Reachability: {:.1} ({}) | Tri-Factor: {:.2}",
                                 finding.vulnerability.cvss,
@@ -1174,7 +1195,10 @@ async fn main() -> anyhow::Result<()> {
                                 finding.tri_factor_score
                             );
                             if let Some(ref fixed) = finding.vulnerability.fixed_version {
-                                println!("   └── Remediation: Upgrade to {} or later", fixed);
+                                println!(
+                                    "   └── Remediation: Upgrade to {} or later",
+                                    sanitize_terminal(fixed, 200)
+                                );
                             }
                         }
                     }
@@ -1271,11 +1295,12 @@ async fn main() -> anyhow::Result<()> {
                         env!("CARGO_PKG_VERSION")
                     );
                     if let Some(ref eng) = report.engagement_id {
-                        println!("Engagement: {}", eng);
+                        println!("Engagement: {}", sanitize_terminal(eng, 300));
                     }
                     println!(
                         "Target: {} (Pinned IP: {})",
-                        report.target, report.pinned_ip
+                        sanitize_terminal(&report.target, 500),
+                        sanitize_terminal(&report.pinned_ip, 100)
                     );
                     println!(
                         "Scanned: {} ports | Discovered Open: {} | Duration: {} ms",
@@ -1294,7 +1319,10 @@ async fn main() -> anyhow::Result<()> {
                                 let banner = f.banner.as_deref().unwrap_or("-");
                                 println!(
                                     "{:<10} {:<10} {:<15} {}",
-                                    port_proto, f.status, f.service, banner
+                                    sanitize_terminal(&port_proto, 32),
+                                    sanitize_terminal(&f.status.to_string(), 32),
+                                    sanitize_terminal(&f.service, 100),
+                                    sanitize_terminal(banner, 500)
                                 );
                             }
                         }
@@ -1358,7 +1386,7 @@ async fn main() -> anyhow::Result<()> {
                 }
                 OutputFormat::Terminal => {
                     println!("🛡️  Aegix DAST Engine v{}", env!("CARGO_PKG_VERSION"));
-                    println!("Target: {}", report.target);
+                    println!("Target: {}", sanitize_terminal(&report.target, 500));
                     println!(
                         "Probed Endpoints / Checks: {} | Discovered Vulnerabilities: {}",
                         report.tested_endpoints_count,
@@ -1382,14 +1410,17 @@ async fn main() -> anyhow::Result<()> {
                             println!(
                                 "{} [{}] {}{}",
                                 badge,
-                                f.id,
-                                report.target.trim_end_matches('/'),
-                                f.endpoint
+                                sanitize_terminal(&f.id, 200),
+                                sanitize_terminal(report.target.trim_end_matches('/'), 400),
+                                sanitize_terminal(&f.endpoint, 500)
                             );
-                            println!("   └── Title: {}", f.title);
+                            println!("   └── Title: {}", sanitize_terminal(&f.title, 500));
                             println!("   └── Severity: {}", color);
-                            println!("   └── Evidence: {}", f.evidence);
-                            println!("   └── Remediation: {}", f.remediation);
+                            println!("   └── Evidence: {}", sanitize_terminal(&f.evidence, 2000));
+                            println!(
+                                "   └── Remediation: {}",
+                                sanitize_terminal(&f.remediation, 2000)
+                            );
                             println!();
                         }
                     }
@@ -1432,8 +1463,14 @@ async fn main() -> anyhow::Result<()> {
                         "🛡️  Aegix API Security Engine v{}",
                         env!("CARGO_PKG_VERSION")
                     );
-                    println!("Specification: {}", report.spec_path);
-                    println!("Dialect: {}", report.spec_version);
+                    println!(
+                        "Specification: {}",
+                        sanitize_terminal(&report.spec_path, 500)
+                    );
+                    println!(
+                        "Dialect: {}",
+                        sanitize_terminal(&report.spec_version.to_string(), 100)
+                    );
                     println!(
                         "Audited Endpoints: {} | Findings Discovered: {}",
                         report.operations_count,
@@ -1459,17 +1496,34 @@ async fn main() -> anyhow::Result<()> {
                                 SarifLevel::Note => ("🔵 NOTE ", "Low"),
                                 SarifLevel::None => ("ℹ️  INFO ", "Info"),
                             };
+                            let rule = sanitize_terminal(&f.rule_id, 200);
+                            let path = sanitize_terminal(&f.path, 500);
                             if let Some(ref m) = f.method {
-                                println!("{} [{}] {} {}", badge, f.rule_id, m, f.path);
+                                println!(
+                                    "{} [{}] {} {}",
+                                    badge,
+                                    rule,
+                                    sanitize_terminal(m, 20),
+                                    path
+                                );
                             } else {
-                                println!("{} [{}] {}", badge, f.rule_id, f.path);
+                                println!("{} [{}] {}", badge, rule, path);
                             }
-                            println!("   └── Title: {}", f.title);
+                            println!("   └── Title: {}", sanitize_terminal(&f.title, 500));
                             println!("   └── Severity: {}", color);
                             println!("   └── Confidence: {:?}", f.confidence);
-                            println!("   └── Location: {}", f.json_pointer);
-                            println!("   └── Description: {}", f.description);
-                            println!("   └── Remediation: {}", f.remediation);
+                            println!(
+                                "   └── Location: {}",
+                                sanitize_terminal(&f.json_pointer, 500)
+                            );
+                            println!(
+                                "   └── Description: {}",
+                                sanitize_terminal(&f.description, 2000)
+                            );
+                            println!(
+                                "   └── Remediation: {}",
+                                sanitize_terminal(&f.remediation, 2000)
+                            );
                             println!();
                         }
                     }
@@ -2630,7 +2684,10 @@ fn format_pipeline_terminal(report: &aegix_pipeline::PipelineReport) -> String {
     let mut out = String::new();
     out.push_str("\n🛡️  Aegix CI/CD Pipeline & SLSA Provenance Security Audit Report\n");
     out.push_str("======================================================================\n");
-    out.push_str(&format!("Target:            {}\n", report.target_path));
+    out.push_str(&format!(
+        "Target:            {}\n",
+        sanitize_terminal(&report.target_path, 500)
+    ));
     out.push_str(&format!(
         "Documents Scanned: {}\n",
         report.total_documents_scanned
@@ -2659,17 +2716,28 @@ fn format_pipeline_terminal(report: &aegix_pipeline::PipelineReport) -> String {
         out.push_str(&format!(
             "[{}] {} ({}) - {:?}\n",
             i + 1,
-            f.rule_id,
-            f.title,
+            sanitize_terminal(&f.rule_id, 200),
+            sanitize_terminal(&f.title, 500),
             f.severity
         ));
         out.push_str(&format!(
             "    Location: {}:{}:{}\n",
-            f.file_path, f.line, f.column
+            sanitize_terminal(&f.file_path, 500),
+            f.line,
+            f.column
         ));
-        out.push_str(&format!("    Scope:    {}\n", f.location_path));
-        out.push_str(&format!("    Issue:    {}\n", f.description));
-        out.push_str(&format!("    Fix:      {}\n\n", f.remediation));
+        out.push_str(&format!(
+            "    Scope:    {}\n",
+            sanitize_terminal(&f.location_path, 500)
+        ));
+        out.push_str(&format!(
+            "    Issue:    {}\n",
+            sanitize_terminal(&f.description, 2000)
+        ));
+        out.push_str(&format!(
+            "    Fix:      {}\n\n",
+            sanitize_terminal(&f.remediation, 2000)
+        ));
     }
     out
 }
@@ -2678,7 +2746,10 @@ fn format_mobile_terminal(report: &aegix_mobile::MobileReport) -> String {
     let mut out = String::new();
     out.push_str("\n📱  Aegix Mobile Application Security Audit Report\n");
     out.push_str("======================================================================\n");
-    out.push_str(&format!("Target:                 {}\n", report.target_path));
+    out.push_str(&format!(
+        "Target:                 {}\n",
+        sanitize_terminal(&report.target_path, 500)
+    ));
     out.push_str(&format!(
         "Documents Scanned:      {}\n",
         report.total_documents_scanned
@@ -2708,17 +2779,28 @@ fn format_mobile_terminal(report: &aegix_mobile::MobileReport) -> String {
         out.push_str(&format!(
             "[{}] {} ({}) - {:?}\n",
             i + 1,
-            f.rule_id,
-            f.title,
+            sanitize_terminal(&f.rule_id, 200),
+            sanitize_terminal(&f.title, 500),
             f.severity
         ));
         out.push_str(&format!(
             "    Location: {}:{}:{}\n",
-            f.file_path, f.line, f.column
+            sanitize_terminal(&f.file_path, 500),
+            f.line,
+            f.column
         ));
-        out.push_str(&format!("    Scope:    {}\n", f.location_path));
-        out.push_str(&format!("    Issue:    {}\n", f.description));
-        out.push_str(&format!("    Fix:      {}\n\n", f.remediation));
+        out.push_str(&format!(
+            "    Scope:    {}\n",
+            sanitize_terminal(&f.location_path, 500)
+        ));
+        out.push_str(&format!(
+            "    Issue:    {}\n",
+            sanitize_terminal(&f.description, 2000)
+        ));
+        out.push_str(&format!(
+            "    Fix:      {}\n\n",
+            sanitize_terminal(&f.remediation, 2000)
+        ));
     }
     out
 }

@@ -5,8 +5,6 @@ use crate::models::{
     WorkflowDefinition,
 };
 use base64::prelude::*;
-use std::fs::File;
-use std::io::Read;
 use std::path::Path;
 
 pub const MAX_PIPELINE_FILE_SIZE: usize = 10 * 1024 * 1024; // 10 MB ceiling
@@ -23,19 +21,7 @@ impl PipelineParser {
         path: &Path,
         trusted_keys: Option<&TrustedKeyRing>,
     ) -> Result<PipelineDocument, PipelineError> {
-        let mut file = File::open(path)?;
-        let metadata = file.metadata()?;
-        let size = metadata.len() as usize;
-
-        if size > MAX_PIPELINE_FILE_SIZE {
-            return Err(PipelineError::FileSizeLimitExceeded {
-                size,
-                max_allowed: MAX_PIPELINE_FILE_SIZE,
-            });
-        }
-
-        let mut content = String::with_capacity(size);
-        file.read_to_string(&mut content)?;
+        let content = aegix_core::read_to_string_bounded(path, MAX_PIPELINE_FILE_SIZE as u64)?;
         Self::parse_str_with_keys(&content, path, trusted_keys)
     }
 

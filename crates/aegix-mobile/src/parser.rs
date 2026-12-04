@@ -45,7 +45,7 @@ pub struct MobileParser;
 impl MobileParser {
     /// Ingests and parses a mobile package or manifest file from the filesystem.
     pub fn parse_file(path: &Path) -> Result<Vec<MobileDocument>, MobileError> {
-        let mut file = std::fs::File::open(path)?;
+        let mut file = aegix_core::open_regular_nofollow(path)?;
         Self::parse_reader(&mut file, path)
     }
 

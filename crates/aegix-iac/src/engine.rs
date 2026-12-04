@@ -96,13 +96,28 @@ impl IacEngine {
         AegixBaseline::from_sarif(&sarif)
     }
 
+    /// Canonical fingerprint matching the location fields written to SARIF.
+    pub fn canonical_fingerprint(finding: &crate::models::IacFinding) -> String {
+        let mut result = SarifResult::new(&finding.rule_id, finding.severity, "");
+        result.add_location(
+            finding.file_path.clone(),
+            finding.line,
+            Some(finding.column),
+            Some(finding.line),
+            Some(finding.column + 10),
+        );
+        result.fingerprint()
+    }
+
     /// Filters findings in an IaC report against an Aegix baseline snapshot.
     pub fn filter_baseline(report: &IacReport, baseline: &AegixBaseline) -> IacReport {
         let mut filtered = report.clone();
         let initial_count = filtered.findings.len();
-        filtered
-            .findings
-            .retain(|f| !baseline.fingerprints.contains(&f.fingerprint));
+        filtered.findings.retain(|f| {
+            !baseline
+                .fingerprints
+                .contains(&Self::canonical_fingerprint(f))
+        });
         filtered.suppressed_findings_count = initial_count.saturating_sub(filtered.findings.len());
         filtered
     }
@@ -119,7 +134,10 @@ impl IacEngine {
         for finding in &report.findings {
             // Baseline suppression check
             if let Some(base) = baseline {
-                if base.fingerprints.contains(&finding.fingerprint) {
+                if base
+                    .fingerprints
+                    .contains(&Self::canonical_fingerprint(finding))
+                {
                     continue;
                 }
             }
@@ -143,11 +161,8 @@ impl IacEngine {
 
             let mut fp_map = HashMap::new();
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());
-            fp_map.insert(
-                "logicalLocationTokenHash/v1".to_string(),
-                finding.fingerprint.clone(),
-            );
             sarif_result.partial_fingerprints = Some(fp_map);
+            sarif_result.compute_deterministic_fingerprint();
 
             log.add_result(sarif_result);
         }
@@ -170,7 +185,7 @@ impl IacEngine {
 
         out.push_str(&format!(
             "Target Path:                {}\n",
-            report.target_path
+            aegix_core::sanitize_terminal(&report.target_path, 500)
         ));
         out.push_str(&format!(
             "Total Documents Scanned:    {}\n",
@@ -213,22 +228,40 @@ impl IacEngine {
                 "\n[{}] {} - {} (CWE-{})\n",
                 idx + 1,
                 sev_str,
-                f.rule_id,
+                aegix_core::sanitize_terminal(&f.rule_id, 200),
                 f.cwe
             ));
-            out.push_str(&format!("     Title:        {}\n", f.title));
+            out.push_str(&format!(
+                "     Title:        {}\n",
+                aegix_core::sanitize_terminal(&f.title, 500)
+            ));
             out.push_str(&format!(
                 "     Resource:     {} ({})\n",
-                f.resource_id, f.resource_type
+                aegix_core::sanitize_terminal(&f.resource_id, 500),
+                aegix_core::sanitize_terminal(&f.resource_type, 200)
             ));
             out.push_str(&format!(
                 "     Location:     {}:{}:{}\n",
-                f.file_path, f.line, f.column
+                aegix_core::sanitize_terminal(&f.file_path, 500),
+                f.line,
+                f.column
             ));
-            out.push_str(&format!("     Path:         {}\n", f.configuration_path));
-            out.push_str(&format!("     Description:  {}\n", f.description));
-            out.push_str(&format!("     Remediation:  {}\n", f.remediation));
-            out.push_str(&format!("     Fingerprint:  {}\n", f.fingerprint));
+            out.push_str(&format!(
+                "     Path:         {}\n",
+                aegix_core::sanitize_terminal(&f.configuration_path, 500)
+            ));
+            out.push_str(&format!(
+                "     Description:  {}\n",
+                aegix_core::sanitize_terminal(&f.description, 2000)
+            ));
+            out.push_str(&format!(
+                "     Remediation:  {}\n",
+                aegix_core::sanitize_terminal(&f.remediation, 2000)
+            ));
+            out.push_str(&format!(
+                "     Fingerprint:  {}\n",
+                aegix_core::sanitize_terminal(&f.fingerprint, 128)
+            ));
         }
 
         out.push_str(
@@ -248,26 +281,49 @@ impl IacScanner for IacEngine {
         let mut all_docs = Vec::new();
         let target_str = path.display().to_string();
 
-        if path.is_dir() {
-            for entry in WalkDir::new(path).into_iter().filter_map(|e| e.ok()) {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(IacError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", path.display()),
+            )));
+        }
+
+        if metadata.file_type().is_dir() {
+            for entry in WalkDir::new(path) {
+                let entry = entry.map_err(|err| {
+                    IacError::Io(std::io::Error::other(format!(
+                        "failed to traverse '{}': {}",
+                        path.display(),
+                        err
+                    )))
+                })?;
+                if !entry.file_type().is_file() {
+                    continue;
+                }
                 let p = entry.path();
-                if p.is_file() {
-                    let ext = p
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let is_iac = ext == "yaml" || ext == "yml" || ext == "json" || ext == "tf";
-                    if is_iac {
-                        if let Ok(docs) = IacParser::parse_file(p) {
-                            all_docs.extend(docs);
-                        }
-                    }
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let is_iac = ext == "yaml" || ext == "yml" || ext == "json" || ext == "tf";
+                if is_iac {
+                    let docs = IacParser::parse_file(p)?;
+                    all_docs.extend(docs);
                 }
             }
-        } else {
+        } else if metadata.file_type().is_file() {
             let docs = IacParser::parse_file(path)?;
             all_docs.extend(docs);
+        } else {
+            return Err(IacError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "IaC scan target '{}' is not a regular file or directory",
+                    path.display()
+                ),
+            )));
         }
 
         let mut report = self.evaluate_documents(&all_docs)?;
@@ -281,7 +337,9 @@ impl IacScanner for IacEngine {
         path_hint: &Path,
     ) -> Result<IacReport, IacError> {
         let mut content = String::new();
-        reader.read_to_string(&mut content)?;
+        reader
+            .take(crate::parser::MAX_IAC_FILE_SIZE as u64 + 1)
+            .read_to_string(&mut content)?;
 
         if content.len() > crate::parser::MAX_IAC_FILE_SIZE {
             return Err(IacError::FileSizeLimitExceeded {

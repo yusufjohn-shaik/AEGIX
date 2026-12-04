@@ -27,17 +27,20 @@
 //! let query = format!("SELECT * FROM users WHERE id = {}", sanitized_id); // aegix:ignore CG-SQLI-001
 //! ```
 //!
-//! Supported directive prefixes (case-insensitive):
-//! - `aegix:ignore`
-//! - `aegix:ignore` (backward compatibility)
-//!
-//! Comment syntax supported:
+//! Supported comment syntax:
 //! - `// aegix:ignore <RULE_ID> [reason]` (Rust, Go, C/C++, Java, JS/TS)
 //! - `# aegix:ignore <RULE_ID> [reason]` (Python, Bash, YAML, Ruby)
 //! - `/* aegix:ignore <RULE_ID> */` (CSS, C block comments)
 //! - `<!-- aegix:ignore <RULE_ID> -->` (HTML, XML)
+//!
+//! Directives are recognized only inside real comments. Text that merely looks
+//! like a directive inside a string literal, template literal, URL, or block
+//! comment marker is ignored. A directive must name at least one rule; bare
+//! `aegix:ignore` is rejected rather than suppressing every finding.
 
 use std::collections::{HashMap, HashSet};
+
+const DIRECTIVE: &str = "aegix:ignore";
 
 /// Maps file line numbers (1-based) to the set of suppressed rule IDs (or `*` for all rules).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,17 +52,20 @@ impl SuppressionMap {
     /// Parse all inline suppression directives from the complete string content of a source file.
     pub fn parse(content: &str) -> Self {
         let mut map: HashMap<usize, HashSet<String>> = HashMap::new();
+        let mut lexer = LexerState::default();
 
         for (idx, line) in content.lines().enumerate() {
             let line_num = idx + 1; // 1-based line number
-            if let Some(rules) = parse_line_directive(line) {
-                // The suppression applies to:
-                // 1. The line containing the comment (e.g. inline comments)
-                // 2. The next line (e.g. comments preceding the vulnerable code statement)
-                for &target_line in &[line_num, line_num + 1] {
-                    let entry = map.entry(target_line).or_default();
-                    for rule in &rules {
-                        entry.insert(rule.to_ascii_uppercase());
+            for comment in scan_comments(line, &mut lexer) {
+                if let Some(rules) = parse_directive(&comment) {
+                    // The suppression applies to:
+                    // 1. The line containing the comment (e.g. inline comments)
+                    // 2. The next line (e.g. comments preceding the vulnerable code statement)
+                    for &target_line in &[line_num, line_num + 1] {
+                        let entry = map.entry(target_line).or_default();
+                        for rule in &rules {
+                            entry.insert(rule.to_ascii_uppercase());
+                        }
                     }
                 }
             }
@@ -89,32 +95,182 @@ impl SuppressionMap {
     }
 }
 
-/// Parse an inline suppression directive from a single line of text.
-/// Returns `Some(vec![rules])` if directive is present.
-fn parse_line_directive(line: &str) -> Option<Vec<String>> {
-    let lower = line.to_ascii_lowercase();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuoteKind {
+    Single,
+    Double,
+    Backtick,
+    TripleSingle,
+    TripleDouble,
+}
 
-    // Look for directive markers: aegix:ignore or aegix:ignore
-    let (start_idx, len) = if let Some(idx) = lower.find("aegix:ignore") {
-        (idx, "aegix:ignore".len())
-    } else {
-        let idx = lower.find("aegix:ignore")?;
-        (idx, "aegix:ignore".len())
-    };
-
-    let prefix = &line[..start_idx];
-    // Ensure the directive is preceded by a comment marker (//, #, /*, <!--) or line start whitespace
-    let is_comment = prefix.contains("//")
-        || prefix.contains('#')
-        || prefix.contains("/*")
-        || prefix.contains("<!--")
-        || prefix.trim().is_empty();
-
-    if !is_comment {
-        return None;
+impl QuoteKind {
+    fn closing(self) -> &'static str {
+        match self {
+            Self::Single => "'",
+            Self::Double => "\"",
+            Self::Backtick => "`",
+            Self::TripleSingle => "'''",
+            Self::TripleDouble => "\"\"\"",
+        }
     }
 
-    let rest = &line[start_idx + len..];
+    fn survives_line_end(self) -> bool {
+        matches!(
+            self,
+            Self::Backtick | Self::TripleSingle | Self::TripleDouble
+        )
+    }
+}
+
+#[derive(Debug, Default)]
+struct LexerState {
+    block_end: Option<&'static str>,
+    quote: Option<QuoteKind>,
+}
+
+/// Extracts comment text from a single line while tracking multi-line block
+/// comments and strings. The scanner is deliberately language-agnostic but
+/// conservative: a marker only counts when it is outside a quoted string.
+fn scan_comments(line: &str, state: &mut LexerState) -> Vec<String> {
+    let mut comments = Vec::new();
+    let mut idx = 0;
+
+    while idx < line.len() {
+        if let Some(end) = state.block_end {
+            if let Some(offset) = line[idx..].find(end) {
+                let content = &line[idx..idx + offset];
+                if !content.is_empty() {
+                    comments.push(content.to_string());
+                }
+                idx += offset + end.len();
+                state.block_end = None;
+            } else {
+                comments.push(line[idx..].to_string());
+                break;
+            }
+            continue;
+        }
+
+        if let Some(quote) = state.quote {
+            match find_closing_quote(line, idx, quote) {
+                Some(next) => {
+                    idx = next;
+                    state.quote = None;
+                }
+                None => {
+                    if !quote.survives_line_end() {
+                        state.quote = None;
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+
+        let rest = &line[idx..];
+        if rest.starts_with("//") && !is_url_slashes(line, idx) {
+            comments.push(rest[2..].to_string());
+            break;
+        }
+        if rest.starts_with("/*") {
+            state.block_end = Some("*/");
+            idx += 2;
+            continue;
+        }
+        if rest.starts_with("<!--") {
+            state.block_end = Some("-->");
+            idx += 4;
+            continue;
+        }
+        if rest.starts_with('#') && is_hash_comment_start(line, idx) {
+            comments.push(rest[1..].to_string());
+            break;
+        }
+
+        if rest.starts_with("'''") {
+            state.quote = Some(QuoteKind::TripleSingle);
+            idx += 3;
+            continue;
+        }
+        if rest.starts_with("\"\"\"") {
+            state.quote = Some(QuoteKind::TripleDouble);
+            idx += 3;
+            continue;
+        }
+        if rest.starts_with('"') {
+            state.quote = Some(QuoteKind::Double);
+            idx += 1;
+            continue;
+        }
+        if rest.starts_with('\'') {
+            state.quote = Some(QuoteKind::Single);
+            idx += 1;
+            continue;
+        }
+        if rest.starts_with('`') {
+            state.quote = Some(QuoteKind::Backtick);
+            idx += 1;
+            continue;
+        }
+
+        let ch = rest.chars().next().expect("non-empty remainder");
+        idx += ch.len_utf8();
+    }
+
+    comments
+}
+
+/// Returns the byte offset immediately after the closing quote, or `None` if
+/// the quote does not close on this line.
+fn find_closing_quote(line: &str, start: usize, quote: QuoteKind) -> Option<usize> {
+    let closing = quote.closing();
+    let mut idx = start;
+
+    while idx < line.len() {
+        if line[idx..].starts_with('\\') {
+            idx += 1;
+            if idx < line.len() {
+                let ch = line[idx..].chars().next()?;
+                idx += ch.len_utf8();
+            }
+            continue;
+        }
+        if line[idx..].starts_with(closing) {
+            return Some(idx + closing.len());
+        }
+        let ch = line[idx..].chars().next()?;
+        idx += ch.len_utf8();
+    }
+    None
+}
+
+/// `//` in an unquoted URL scheme (`https://...`) is not a comment.
+fn is_url_slashes(line: &str, idx: usize) -> bool {
+    idx > 0 && line[..idx].ends_with(':')
+}
+
+/// A `#` only starts a comment at line start or after whitespace. This avoids
+/// treating URL fragments and Rust attributes (`#[...]`) as comments.
+fn is_hash_comment_start(line: &str, idx: usize) -> bool {
+    let next = line[idx..].chars().nth(1);
+    if next.is_some_and(|c| c == '[' || c == '!') {
+        return false;
+    }
+    line[..idx]
+        .chars()
+        .next_back()
+        .is_none_or(|c| c.is_whitespace())
+}
+
+/// Parse a suppression directive from comment text.
+///
+/// Returns `None` for a bare directive with no rule identifiers. Suppressing
+/// every rule must be explicit: `aegix:ignore ALL` or `aegix:ignore *`.
+fn parse_directive(comment: &str) -> Option<Vec<String>> {
+    let lower = comment.to_ascii_lowercase();
+    let start_idx = lower.find(DIRECTIVE)?;
+    let rest = &comment[start_idx + DIRECTIVE.len()..];
 
     // Strip leading colons or equals, e.g. aegix:ignore: CG-SQLI-001 or aegix:ignore=CG-SQLI-001
     let trimmed = rest.trim_start_matches(|c: char| c == ':' || c == '=' || c.is_whitespace());
@@ -127,36 +283,34 @@ fn parse_line_directive(line: &str) -> Option<Vec<String>> {
         .trim();
 
     if cleaned.is_empty() {
-        return Some(vec!["*".to_string()]);
+        return None;
     }
 
-    // Isolate rules from optional reasons/explanations
-    // Delimiters for reason: "--", "//", "#", "reason:", "because:"
+    // Isolate rules from optional reasons/explanations.
+    let lower_cleaned = cleaned.to_ascii_lowercase();
     let rules_part = if let Some(idx) = cleaned.find("--") {
         &cleaned[..idx]
     } else if let Some(idx) = cleaned.find("//") {
         &cleaned[..idx]
     } else if let Some(idx) = cleaned.find('#') {
         &cleaned[..idx]
-    } else if let Some(idx) = cleaned.to_ascii_lowercase().find("reason:") {
+    } else if let Some(idx) = lower_cleaned.find("reason:") {
         &cleaned[..idx]
-    } else if let Some(idx) = cleaned.to_ascii_lowercase().find("because:") {
+    } else if let Some(idx) = lower_cleaned.find("because:") {
         &cleaned[..idx]
     } else {
         cleaned
     };
 
-    // Split on commas, semicolons, or whitespace
-    let mut rules = Vec::new();
-    for token in rules_part.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
-        let t = token.trim();
-        if !t.is_empty() {
-            rules.push(t.to_string());
-        }
-    }
+    let rules: Vec<String> = rules_part
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .map(ToString::to_string)
+        .collect();
 
     if rules.is_empty() {
-        Some(vec!["*".to_string()])
+        None
     } else {
         Some(rules)
     }
@@ -198,17 +352,65 @@ let query = format!("SELECT * FROM users WHERE id = {}", id);
     }
 
     #[test]
-    fn test_blanket_ignore_all() {
-        let code = r#"// aegix:ignore"#;
+    fn test_explicit_ignore_all() {
+        let code = r#"// aegix:ignore ALL"#;
         let map = SuppressionMap::parse(code);
         assert!(map.is_suppressed(1, "CG-SQLI-001"));
         assert!(map.is_suppressed(1, "ANY-RULE"));
+
+        let star = SuppressionMap::parse("// aegix:ignore *");
+        assert!(star.is_suppressed(1, "CG-SQLI-001"));
     }
 
     #[test]
-    fn test_aegix_ignore_backward_compatibility() {
+    fn test_bare_ignore_is_rejected() {
+        let code = r#"// aegix:ignore -- reviewed"#;
+        let map = SuppressionMap::parse(code);
+        assert!(!map.is_suppressed(1, "CG-SQLI-001"));
+        assert!(!map.is_suppressed(2, "CG-SQLI-001"));
+    }
+
+    #[test]
+    fn test_directive_inside_string_is_ignored() {
+        let cases = [
+            r#"let note = "// aegix:ignore CG-SQLI-001";"#,
+            r#"let note = '// aegix:ignore CG-SQLI-001';"#,
+            r#"let note = `// aegix:ignore CG-SQLI-001`;"#,
+            r#"let url = "https://example.com/#aegix:ignore CG-SQLI-001";"#,
+            r#"const note = "<!-- aegix:ignore CG-SQLI-001 -->";"#,
+        ];
+        for code in cases {
+            let map = SuppressionMap::parse(code);
+            assert!(
+                !map.is_suppressed(1, "CG-SQLI-001"),
+                "string content must not suppress: {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_template_literal_spanning_lines_is_not_a_comment() {
+        let code = "const text = `\n// aegix:ignore CG-SQLI-001\n`;\nconst query = id;\n";
+        let map = SuppressionMap::parse(code);
+        assert!(!map.is_suppressed(2, "CG-SQLI-001"));
+        assert!(!map.is_suppressed(3, "CG-SQLI-001"));
+        assert!(!map.is_suppressed(4, "CG-SQLI-001"));
+    }
+
+    #[test]
+    fn test_block_comment_directive() {
         let code = r#"/* aegix:ignore CG-CRYP-001 */"#;
         let map = SuppressionMap::parse(code);
         assert!(map.is_suppressed(1, "CG-CRYP-001"));
+
+        let html = SuppressionMap::parse("<!-- aegix:ignore CG-XSS-001 -->");
+        assert!(html.is_suppressed(1, "CG-XSS-001"));
+    }
+
+    #[test]
+    fn test_brace_text_inside_string_is_not_suppression() {
+        let code = r#"let sig = "{ // aegix:ignore CG-SQLI-001 }";"#;
+        let map = SuppressionMap::parse(code);
+        assert!(!map.is_suppressed(1, "CG-SQLI-001"));
     }
 }

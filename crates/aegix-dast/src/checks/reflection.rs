@@ -9,6 +9,11 @@ use url::Url;
 
 const CURATED_PARAMS: &[&str] = &["q", "search", "id", "redirect", "url", "next"];
 
+/// Hard ceiling on reflection probes per target. A hostile URL can otherwise
+/// supply thousands of query parameters and turn one scan into a flood.
+const MAX_REFLECTION_PARAMS: usize = 20;
+const MAX_PARAM_NAME_CHARS: usize = 128;
+
 pub async fn check_active_reflection(
     client: &DastClient,
     target_url: &Url,
@@ -17,9 +22,15 @@ pub async fn check_active_reflection(
     let mut findings = Vec::new();
     let mut params_to_test = HashSet::new();
 
-    // 1. Collect query parameters already present on the URL
+    // 1. Collect query parameters already present on the URL, bounded both in
+    // count and name length.
     for (k, _) in target_url.query_pairs() {
-        params_to_test.insert(k.to_string());
+        if params_to_test.len() >= MAX_REFLECTION_PARAMS {
+            break;
+        }
+        if k.chars().count() <= MAX_PARAM_NAME_CHARS {
+            params_to_test.insert(k.to_string());
+        }
     }
 
     // 2. If no parameters are present, fall back to the top curated parameters
@@ -41,7 +52,7 @@ pub async fn check_active_reflection(
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
 
-    for param in params_to_test {
+    for param in params_to_test.into_iter().take(MAX_REFLECTION_PARAMS) {
         let probe_url = {
             let mut u = target_url.clone();
             let mut query = u.query_pairs_mut();

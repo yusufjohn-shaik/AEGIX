@@ -2,6 +2,9 @@
 
 #![deny(unsafe_code)]
 
+/// Maximum SARIF document size accepted for threat modeling (64 MiB).
+const MAX_SARIF_BYTES: u64 = 64 * 1024 * 1024;
+
 use crate::catalog::StaticThreatCatalog;
 use crate::error::ThreatError;
 use crate::mapper::ThreatMapper;
@@ -216,12 +219,17 @@ impl ThreatScanner for ThreatEngine {
         reader: &mut (dyn Read + Send),
     ) -> Result<ThreatReport, ThreatError> {
         let mut buf = String::new();
-        reader.read_to_string(&mut buf)?;
+        reader.take(MAX_SARIF_BYTES + 1).read_to_string(&mut buf)?;
+        if buf.len() as u64 > MAX_SARIF_BYTES {
+            return Err(ThreatError::SarifParse(format!(
+                "SARIF input exceeds the {MAX_SARIF_BYTES} byte limit"
+            )));
+        }
         self.scan_sarif(&buf).await
     }
 
     async fn scan_file(&self, path: &Path) -> Result<ThreatReport, ThreatError> {
-        let content = std::fs::read_to_string(path)?;
+        let content = aegix_core::read_to_string_bounded(path, MAX_SARIF_BYTES)?;
         self.scan_sarif(&content).await
     }
 }

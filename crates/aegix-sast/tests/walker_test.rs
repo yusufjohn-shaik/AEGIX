@@ -89,3 +89,57 @@ fn test_walker_depth_limiting() {
 
     let _ = fs::remove_dir_all(&test_root);
 }
+
+#[cfg(unix)]
+#[test]
+fn test_direct_symlink_target_is_rejected() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_sast_symlink_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("real.rs");
+    fs::write(&target, "fn main() {}").unwrap();
+    let link = dir.join("link.rs");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let ctx = ScanContext::new(&link);
+    let err = aegix_sast::collect_source_files_strict(&ctx)
+        .expect_err("symlink source target must be rejected");
+    assert!(err.to_string().to_lowercase().contains("symlink"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_oversized_direct_source_fails_closed() {
+    use aegix_sast::{NativeRuleEngine, SastAnalyzer};
+
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_sast_oversize_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("big.rs");
+    fs::write(&target, "fn main() { let x = 1; }\n").unwrap();
+
+    let mut ctx = ScanContext::new(&target);
+    ctx.max_file_size_bytes = 8;
+    let err = NativeRuleEngine::default()
+        .analyze(&ctx)
+        .await
+        .expect_err("oversized source must fail closed");
+    assert!(
+        err.to_string().to_lowercase().contains("read")
+            || err.to_string().to_lowercase().contains("size")
+            || err.to_string().contains("exceed")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

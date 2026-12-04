@@ -14,14 +14,13 @@
 
 //! In-process Static Application Security Testing (SAST) rule execution engine.
 
-use aegix_core::{AegixError, SarifResult, SuppressionMap};
-use async_trait::async_trait;
-use std::fs;
-
 use crate::context::ScanContext;
 use crate::rules::{default_rules, SastRule, SeverityThreshold};
 use crate::traits::SastAnalyzer;
-use crate::walker::collect_source_files;
+use crate::walker::{collect_source_files_strict, is_supported_source};
+use aegix_core::{read_to_string_bounded, AegixError, SarifResult, SuppressionMap};
+use async_trait::async_trait;
+use std::fs;
 
 /// High-performance in-process SAST rule evaluation engine.
 #[derive(Clone, Debug)]
@@ -101,6 +100,56 @@ impl NativeRuleEngine {
     }
 }
 
+impl NativeRuleEngine {
+    /// Validate an explicit scan target before discovery.
+    ///
+    /// Direct file targets previously bypassed extension and size checks and
+    /// could be symlinks pointing outside the workspace. Rejecting them here
+    /// keeps `collect_source_files` infallible without hiding invalid targets.
+    fn validate_scan_target(ctx: &ScanContext) -> Result<(), AegixError> {
+        let target = &ctx.target_path;
+        let meta = fs::symlink_metadata(target).map_err(|err| {
+            AegixError::Validation(format!(
+                "cannot access scan target '{}': {}",
+                target.display(),
+                err
+            ))
+        })?;
+
+        let file_type = meta.file_type();
+        if file_type.is_symlink() {
+            return Err(AegixError::Validation(format!(
+                "refusing to scan symlink target '{}'",
+                target.display()
+            )));
+        }
+
+        if file_type.is_file() {
+            if !is_supported_source(target, &ctx.allowed_extensions) {
+                return Err(AegixError::Validation(format!(
+                    "unsupported source extension for target '{}'",
+                    target.display()
+                )));
+            }
+            if meta.len() > ctx.max_file_size_bytes {
+                return Err(AegixError::Validation(format!(
+                    "target '{}' is {} bytes, exceeding the {} byte limit",
+                    target.display(),
+                    meta.len(),
+                    ctx.max_file_size_bytes
+                )));
+            }
+        } else if !file_type.is_dir() {
+            return Err(AegixError::Validation(format!(
+                "scan target '{}' is not a regular file or directory",
+                target.display()
+            )));
+        }
+
+        Ok(())
+    }
+}
+
 #[async_trait]
 impl SastAnalyzer for NativeRuleEngine {
     fn name(&self) -> &str {
@@ -108,24 +157,39 @@ impl SastAnalyzer for NativeRuleEngine {
     }
 
     async fn analyze(&self, ctx: &ScanContext) -> Result<Vec<SarifResult>, AegixError> {
-        let source_files = collect_source_files(ctx);
+        Self::validate_scan_target(ctx)?;
+
+        let source_files = collect_source_files_strict(ctx)?;
         let mut all_results = Vec::new();
+        let mut unreadable: Vec<String> = Vec::new();
 
         for file_path in source_files {
             let path_str = file_path.to_string_lossy().to_string();
-            match fs::read_to_string(&file_path) {
+            match read_to_string_bounded(&file_path, ctx.max_file_size_bytes) {
                 Ok(content) => {
                     let mut file_findings = self.scan_file_content(&path_str, &content);
                     all_results.append(&mut file_findings);
                 }
                 Err(err) => {
-                    tracing::debug!(
+                    tracing::warn!(
                         path = %path_str,
                         error = %err,
-                        "Skipping unreadable or non-UTF8 source file"
+                        "Source file could not be read"
                     );
+                    unreadable.push(format!("{}: {}", path_str, err));
                 }
             }
+        }
+
+        if !unreadable.is_empty() {
+            // A skipped file is a coverage hole. Fail closed so a scan never
+            // reports "clean" while silently omitting source.
+            let shown: Vec<&str> = unreadable.iter().take(5).map(String::as_str).collect();
+            return Err(AegixError::Validation(format!(
+                "failed to read {} source file(s): {}",
+                unreadable.len(),
+                shown.join("; ")
+            )));
         }
 
         // Apply minimum severity filtering if specified in context

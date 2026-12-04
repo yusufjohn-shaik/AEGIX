@@ -19,10 +19,23 @@
 //! Subsequent CI/CD runs filter against this baseline, allowing builds to pass while ensuring
 //! that any *new* vulnerability regressions immediately trigger build failure.
 
+use crate::safe_fs::read_to_string_bounded;
 use crate::sarif::{SarifLog, SarifResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::Path;
+
+/// Current baseline schema version.
+///
+/// Version 2 pins the fingerprint algorithm to the canonical, delimiter-safe
+/// `logicalLocationTokenHash/v2` scheme. Version 1 baselines used an ambiguous
+/// concatenation and are rejected on load (fail closed) instead of silently
+/// failing to suppress.
+pub const BASELINE_VERSION: &str = "2.0.0";
+
+/// Maximum accepted baseline file size (64 MiB).
+pub const MAX_BASELINE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Canonical snapshot of known/accepted security findings in a codebase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +78,7 @@ impl AegixBaseline {
     /// Create an empty baseline.
     pub fn new() -> Self {
         Self {
-            version: "1.0.0".to_string(),
+            version: BASELINE_VERSION.to_string(),
             tool: format!("Aegix v{}", env!("CARGO_PKG_VERSION")),
             generated_at: chrono::Utc::now().to_rfc3339(),
             total_findings: 0,
@@ -102,7 +115,7 @@ impl AegixBaseline {
         }
 
         Self {
-            version: "1.0.0".to_string(),
+            version: BASELINE_VERSION.to_string(),
             tool: format!("Aegix v{}", env!("CARGO_PKG_VERSION")),
             generated_at: chrono::Utc::now().to_rfc3339(),
             total_findings: fingerprints.len(),
@@ -140,19 +153,74 @@ impl AegixBaseline {
         suppressed
     }
 
-    /// Load baseline from a file path.
+    /// Load baseline from a regular, non-symlink file with a size ceiling.
     pub fn load_from_path(path: impl AsRef<Path>) -> Result<Self, std::io::Error> {
-        let content = std::fs::read_to_string(path)?;
+        let content = read_to_string_bounded(path.as_ref(), MAX_BASELINE_BYTES)?;
         let baseline: Self = serde_json::from_str(&content)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        baseline
+            .ensure_supported_version()
+            .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
         Ok(baseline)
     }
 
-    /// Save baseline to a file path as indented JSON.
+    /// Save baseline to a file path as indented JSON using a same-directory
+    /// temporary file and atomic rename, so a symlink at the destination is
+    /// replaced rather than followed.
     pub fn save_to_path(&self, path: impl AsRef<Path>) -> Result<(), std::io::Error> {
+        self.ensure_supported_version()
+            .map_err(|msg| std::io::Error::new(std::io::ErrorKind::InvalidData, msg))?;
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, json)?;
-        Ok(())
+
+        let path = path.as_ref();
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "baseline.json".to_string());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = parent.join(format!(
+            ".{}.{}.{}.tmp",
+            file_name,
+            std::process::id(),
+            nanos
+        ));
+
+        let write_result = (|| {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, path)?;
+            Ok::<(), std::io::Error>(())
+        })();
+
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        write_result
+    }
+
+    /// Reject baselines generated with an incompatible fingerprint scheme.
+    fn ensure_supported_version(&self) -> Result<(), String> {
+        let major = self
+            .version
+            .split('.')
+            .next()
+            .and_then(|part| part.parse::<u32>().ok());
+        match major {
+            Some(major) if major >= 2 => Ok(()),
+            _ => Err(format!(
+                "unsupported baseline version '{}': regenerate the baseline with this Aegix release",
+                self.version
+            )),
+        }
     }
 }
 
@@ -180,6 +248,61 @@ mod tests {
         assert_eq!(suppressed, 1);
         assert_eq!(current_results.len(), 1);
         assert_eq!(current_results[0].rule_id, "CG-CMDI-001");
+    }
+
+    #[test]
+    fn test_version_one_baseline_is_rejected() {
+        let baseline = AegixBaseline {
+            version: "1.0.0".to_string(),
+            ..AegixBaseline::new()
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "aegix-baseline-v1-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("baseline.json");
+        std::fs::write(&path, serde_json::to_string(&baseline).unwrap()).unwrap();
+
+        let err = AegixBaseline::load_from_path(&path).expect_err("v1 baseline must fail closed");
+        assert!(
+            err.to_string().contains("unsupported baseline version"),
+            "unexpected error: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_load_rejects_symlink_baseline() {
+        let dir = std::env::temp_dir().join(format!(
+            "aegix-baseline-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("real.json");
+        std::fs::write(
+            &target,
+            serde_json::to_string(&AegixBaseline::new()).unwrap(),
+        )
+        .unwrap();
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let err = AegixBaseline::load_from_path(&link).expect_err("symlink must be rejected");
+        assert!(
+            err.raw_os_error().is_some(),
+            "expected OS-level rejection: {err}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

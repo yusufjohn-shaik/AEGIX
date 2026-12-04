@@ -82,7 +82,7 @@ impl DastEngine {
             result.compute_deterministic_fingerprint();
 
             if let Some(ref mut map) = result.partial_fingerprints {
-                if let Some(hash) = map.get("logicalLocationTokenHash/v1").cloned() {
+                if let Some(hash) = map.get(aegix_core::sarif::FINGERPRINT_KEY).cloned() {
                     map.insert("deterministicSha256".to_string(), hash);
                 }
             }

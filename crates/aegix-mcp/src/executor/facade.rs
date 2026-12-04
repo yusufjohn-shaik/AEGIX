@@ -228,13 +228,53 @@ impl AegixEngineFacade {
     }
 
     /// Format a collection of SarifResults into structured Markdown telemetry.
-    fn format_sarif_results(results: &[SarifResult], target_path: &str, limit: usize) -> String {
+    /// Sanitize untrusted text before embedding it in a Markdown report.
+    fn sanitize_markdown(value: &str, max_chars: usize) -> String {
+        aegix_core::sanitize_markdown_cell(value, max_chars)
+    }
+
+    fn format_sarif_results(
+        results: &[SarifResult],
+        target_path: &str,
+        limit: usize,
+        engine_failures: &[String],
+    ) -> String {
         let total = results.len();
-        if total == 0 {
+        let target = Self::sanitize_markdown(target_path, 300);
+
+        if total == 0 && engine_failures.is_empty() {
             return format!(
                 "✅ **No security vulnerabilities detected** in target: `{}`\n",
-                target_path
+                target
             );
+        }
+
+        let mut out = String::new();
+
+        if !engine_failures.is_empty() {
+            out.push_str("### ⚠️ Aegix Scan Incomplete\n\n");
+            out.push_str(&format!(
+                "**{} engine(s) failed.** Findings below are partial; an empty findings list does **not** establish that the target is clean.\n\n",
+                engine_failures.len()
+            ));
+            for failure in engine_failures.iter().take(10) {
+                out.push_str(&format!("- {}\n", Self::sanitize_markdown(failure, 500)));
+            }
+            if engine_failures.len() > 10 {
+                out.push_str(&format!(
+                    "- …and {} more engine failure(s)\n",
+                    engine_failures.len() - 10
+                ));
+            }
+            out.push('\n');
+        }
+
+        if total == 0 {
+            out.push_str(&format!(
+                "### 🛡️ Aegix Scan Report (partial): `{}`\n\nNo findings were produced by the engines that completed.\n",
+                target
+            ));
+            return out;
         }
 
         let errors = results
@@ -250,8 +290,12 @@ impl AegixEngineFacade {
             .filter(|r| r.level == SarifLevel::Note || r.level == SarifLevel::None)
             .count();
 
-        let mut out = String::new();
-        out.push_str(&format!("### 🛡️ Aegix Scan Report: `{}`\n\n", target_path));
+        let header = if engine_failures.is_empty() {
+            format!("### 🛡️ Aegix Scan Report: `{}`\n\n", target)
+        } else {
+            format!("### 🛡️ Aegix Scan Report (partial): `{}`\n\n", target)
+        };
+        out.push_str(&header);
         out.push_str(&format!(
             "**Total Findings:** {} (🔴 Errors: {}, 🟡 Warnings: {}, 🔵 Notes/Info: {})\n\n",
             total, errors, warnings, notes
@@ -287,14 +331,13 @@ impl AegixEngineFacade {
                 })
                 .unwrap_or_else(|| "-".to_string());
 
-            let clean_msg = res.message.text.replace('|', "\\|").replace('\n', " ");
             out.push_str(&format!(
                 "| {} | {} | `{}` | `{}` | {} |\n",
                 idx + 1,
                 sev_tag,
-                res.rule_id,
-                loc_str,
-                clean_msg
+                Self::sanitize_markdown(&res.rule_id, 200),
+                Self::sanitize_markdown(&loc_str, 300),
+                Self::sanitize_markdown(&res.message.text, 2000)
             ));
         }
 
@@ -319,86 +362,128 @@ impl AegixEngineFacade {
         };
         let limit = Self::extract_limit(&args);
         let path_str = path.to_string_lossy().to_string();
+        let is_dir = path.is_dir();
 
         let mut all_findings = Vec::new();
+        let mut engine_failures: Vec<String> = Vec::new();
 
         // 1. SAST
         let sast_engine = NativeRuleEngine::default();
         let ctx = ScanContext::new(&path);
-        if let Ok(findings) = sast_engine.analyze(&ctx).await {
-            all_findings.extend(findings);
+        match sast_engine.analyze(&ctx).await {
+            Ok(findings) => all_findings.extend(findings),
+            Err(err) => engine_failures.push(format!("SAST: {err}")),
         }
 
         // 2. Secrets
         let secret_engine = SecretEngine::default();
-        if let Ok(raw_secrets) = secret_engine.scan_path(&path).await {
-            all_findings.extend(secret_engine.to_sarif(&raw_secrets));
+        match secret_engine.scan_path(&path).await {
+            Ok(raw_secrets) => all_findings.extend(secret_engine.to_sarif(&raw_secrets)),
+            Err(err) => engine_failures.push(format!("Secrets: {err}")),
         }
 
-        // 3. SCA (Dependencies)
+        // 3. SCA (Dependencies) — only for lockfiles or directory trees.
         let sca_engine = ScaEngine::new();
-        if let Ok(report) = sca_engine.scan(&path).await {
-            let sarif = sca_engine.to_sarif_log(&report);
-            for run in sarif.runs {
-                all_findings.extend(run.results);
+        if is_dir || sca_engine.can_parse(&path) {
+            match sca_engine.scan(&path).await {
+                Ok(report) => {
+                    let sarif = sca_engine.to_sarif_log(&report);
+                    for run in sarif.runs {
+                        all_findings.extend(run.results);
+                    }
+                }
+                Err(err) => engine_failures.push(format!("SCA: {err}")),
             }
         }
 
-        // 4. IaC (Kubernetes & Terraform)
+        // 4. IaC (Kubernetes, Terraform)
         let iac_engine = IacEngine::new();
-        if let Ok(report) = iac_engine.scan_file(&path).await {
-            let sarif = iac_engine.to_sarif(&report, &path, None);
-            for run in sarif.runs {
-                all_findings.extend(run.results);
+        let iac_ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let iac_applicable = is_dir
+            || path_str.ends_with(".tf.json")
+            || matches!(iac_ext.as_str(), "yaml" | "yml" | "json" | "tf");
+        if iac_applicable {
+            match iac_engine.scan_file(&path).await {
+                Ok(report) => {
+                    let sarif = iac_engine.to_sarif(&report, &path, None);
+                    for run in sarif.runs {
+                        all_findings.extend(run.results);
+                    }
+                }
+                Err(err) => engine_failures.push(format!("IaC: {err}")),
             }
         }
 
         // 5. CI/CD Pipelines
         let pipeline_engine = PipelineEngine::new();
-        let pipe_res = if path.is_dir() {
-            pipeline_engine.scan_directory(&path).await
-        } else {
-            pipeline_engine.scan_file(&path, None).await
-        };
-        if let Ok(report) = pipe_res {
-            if let Ok(sarif) = pipeline_engine.to_sarif(&report) {
-                for run in sarif.runs {
-                    all_findings.extend(run.results);
-                }
+        let pipeline_applicable = is_dir || matches!(iac_ext.as_str(), "yaml" | "yml" | "json");
+        if pipeline_applicable {
+            let pipe_res = if is_dir {
+                pipeline_engine.scan_directory(&path).await
+            } else {
+                pipeline_engine.scan_file(&path, None).await
+            };
+            match pipe_res {
+                Ok(report) => match pipeline_engine.to_sarif(&report) {
+                    Ok(sarif) => {
+                        for run in sarif.runs {
+                            all_findings.extend(run.results);
+                        }
+                    }
+                    Err(err) => engine_failures.push(format!("Pipeline SARIF: {err}")),
+                },
+                Err(err) => engine_failures.push(format!("Pipeline: {err}")),
             }
         }
 
         // 6. Mobile manifests
         let mobile_engine = MobileEngine::new(false);
-        let mob_res = if path.is_dir() {
-            mobile_engine.scan_directory(&path).await
-        } else {
-            mobile_engine.scan_file(&path).await
-        };
-        if let Ok(report) = mob_res {
-            if let Ok(sarif) = mobile_engine.to_sarif(&report) {
-                for run in sarif.runs {
-                    all_findings.extend(run.results);
-                }
+        let mobile_applicable = is_dir || MobileEngine::is_candidate_path(&path);
+        if mobile_applicable {
+            let mob_res = if is_dir {
+                mobile_engine.scan_directory(&path).await
+            } else {
+                mobile_engine.scan_file(&path).await
+            };
+            match mob_res {
+                Ok(report) => match mobile_engine.to_sarif(&report) {
+                    Ok(sarif) => {
+                        for run in sarif.runs {
+                            all_findings.extend(run.results);
+                        }
+                    }
+                    Err(err) => engine_failures.push(format!("Mobile SARIF: {err}")),
+                },
+                Err(err) => engine_failures.push(format!("Mobile: {err}")),
             }
         }
 
         // 7. Containers (Dockerfiles)
         let container_engine = ContainerEngine::new();
-        if path.is_file() {
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if ContainerEngine::is_dockerfile(name) {
-                if let Ok(df_findings) = container_engine.scan_dockerfile(&path).await {
+        let container_applicable = is_dir
+            || path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(ContainerEngine::is_dockerfile);
+        if container_applicable {
+            match container_engine.scan_dockerfile(&path).await {
+                Ok(df_findings) => {
                     let report = ContainerAuditReport {
                         dockerfile_findings: df_findings,
                         packages: Vec::new(),
                     };
                     all_findings.extend(container_engine.to_sarif(&report));
                 }
+                Err(err) => engine_failures.push(format!("Container: {err}")),
             }
         }
 
-        // Apply baseline filtering if provided
+        // Apply baseline filtering if provided. A missing or invalid baseline
+        // is a scan failure, not a silent no-op.
         let baseline_path = match self.extract_optional_path(&args, "baseline", "baseline") {
             Ok(p) => p,
             Err(fail) => return fail,
@@ -406,12 +491,14 @@ impl AegixEngineFacade {
 
         let mut suppressed = 0;
         if let Some(base_file) = baseline_path {
-            if let Ok(baseline) = AegixBaseline::load_from_path(&base_file) {
-                suppressed = baseline.filter_results(&mut all_findings);
+            match AegixBaseline::load_from_path(&base_file) {
+                Ok(baseline) => suppressed = baseline.filter_results(&mut all_findings),
+                Err(err) => engine_failures.push(format!("Baseline: {err}")),
             }
         }
 
-        let mut text = Self::format_sarif_results(&all_findings, &path_str, limit);
+        let mut text =
+            Self::format_sarif_results(&all_findings, &path_str, limit, &engine_failures);
         if suppressed > 0 {
             text.push_str(&format!(
                 "\n*🛡️ Baseline suppression: {} known finding(s) filtered out.*",
@@ -445,7 +532,8 @@ impl AegixEngineFacade {
 
         match sast_engine.analyze(&ctx).await {
             Ok(findings) => {
-                let text = Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                let text =
+                    Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                 CallToolResult::success(text)
             }
             Err(e) => CallToolResult::failure(format!("SAST analysis failed: {}", e)),
@@ -467,7 +555,8 @@ impl AegixEngineFacade {
         match secret_engine.scan_path(&path).await {
             Ok(raw_secrets) => {
                 let findings = secret_engine.to_sarif(&raw_secrets);
-                let text = Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                let text =
+                    Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                 CallToolResult::success(text)
             }
             Err(e) => CallToolResult::failure(format!("Secret detection failed: {}", e)),
@@ -491,7 +580,8 @@ impl AegixEngineFacade {
                 let sarif = sca_engine.to_sarif_log(&report);
                 let findings: Vec<SarifResult> =
                     sarif.runs.into_iter().flat_map(|r| r.results).collect();
-                let text = Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                let text =
+                    Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                 CallToolResult::success(text)
             }
             Err(e) => CallToolResult::failure(format!("SCA analysis failed: {}", e)),
@@ -515,7 +605,8 @@ impl AegixEngineFacade {
                 let sarif = iac_engine.to_sarif(&report, &path, None);
                 let findings: Vec<SarifResult> =
                     sarif.runs.into_iter().flat_map(|r| r.results).collect();
-                let text = Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                let text =
+                    Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                 CallToolResult::success(text)
             }
             Err(e) => CallToolResult::failure(format!("IaC analysis failed: {}", e)),
@@ -566,7 +657,7 @@ impl AegixEngineFacade {
                     let findings: Vec<SarifResult> =
                         sarif.runs.into_iter().flat_map(|r| r.results).collect();
                     let text =
-                        Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                        Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                     CallToolResult::success(text)
                 }
                 Err(e) => {
@@ -606,7 +697,7 @@ impl AegixEngineFacade {
                     let findings: Vec<SarifResult> =
                         sarif.runs.into_iter().flat_map(|r| r.results).collect();
                     let text =
-                        Self::format_sarif_results(&findings, &path.to_string_lossy(), limit);
+                        Self::format_sarif_results(&findings, &path.to_string_lossy(), limit, &[]);
                     CallToolResult::success(text)
                 }
                 Err(e) => CallToolResult::failure(format!("Mobile SARIF conversion failed: {}", e)),
@@ -1489,5 +1580,52 @@ impl ToolExecutor for AegixEngineFacade {
         };
 
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod p1_hardening_tests {
+    use super::*;
+    use aegix_core::sarif::SarifLevel;
+
+    #[test]
+    fn partial_scan_never_claims_clean() {
+        let out = AegixEngineFacade::format_sarif_results(
+            &[],
+            "src",
+            10,
+            &["SAST: unreadable source file".to_string()],
+        );
+        assert!(out.contains("Scan Incomplete"));
+        assert!(out.contains("partial"));
+        assert!(!out.contains("No security vulnerabilities detected"));
+    }
+
+    #[test]
+    fn zero_findings_without_failures_is_clean() {
+        let out = AegixEngineFacade::format_sarif_results(&[], "src", 10, &[]);
+        assert!(out.contains("No security vulnerabilities detected"));
+        assert!(!out.contains("Incomplete"));
+    }
+
+    #[test]
+    fn report_sanitizes_untrusted_markdown_and_ansi() {
+        let mut res = SarifResult::new(
+            "CG-TEST\n| injected",
+            SarifLevel::Error,
+            "message `with` | pipes\nand newlines",
+        );
+        res.add_location("src/a.rs\n| injected", 3, Some(1), None, None);
+
+        let out = AegixEngineFacade::format_sarif_results(
+            &[res],
+            "target\u{1b}[31m\n| injected",
+            10,
+            &[],
+        );
+
+        assert!(!out.contains('\u{1b}'), "ANSI escape leaked: {out:?}");
+        assert!(!out.contains("CG-TEST\n| injected"));
+        assert!(out.contains("CG-TEST \\| injected"));
     }
 }

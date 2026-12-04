@@ -31,7 +31,7 @@ fn test_sqli_detection_true_positive() {
 
     // Verify deterministic fingerprint was computed
     let fps = findings[0].partial_fingerprints.as_ref().unwrap();
-    assert!(fps.contains_key("logicalLocationTokenHash/v1"));
+    assert!(fps.contains_key(aegix_core::sarif::FINGERPRINT_KEY));
 }
 
 #[test]

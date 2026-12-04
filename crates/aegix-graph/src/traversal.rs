@@ -8,6 +8,10 @@ use crate::scoring::calculate_path_risk;
 use crate::traits::PathFinder;
 use std::collections::BTreeSet;
 
+/// Hard ceiling on DFS expansions per traversal. Hitting it returns an error
+/// instead of silently returning a partial, possibly mis-ranked path list.
+const MAX_TRAVERSAL_STEPS: usize = 1_000_000;
+
 /// Standard cycle-safe bounded DFS pathfinder.
 #[derive(Debug, Default, Clone)]
 pub struct StandardPathFinder;
@@ -29,18 +33,22 @@ impl StandardPathFinder {
         max_depth: usize,
         max_paths: usize,
         min_risk: f64,
-    ) {
-        if results.len() >= max_paths {
-            return;
+        steps: &mut usize,
+    ) -> Result<(), GraphError> {
+        *steps += 1;
+        if *steps > MAX_TRAVERSAL_STEPS {
+            return Err(GraphError::InvalidConfig(format!(
+                "attack-path enumeration exceeded {MAX_TRAVERSAL_STEPS} steps;                  reduce max_depth or graph size instead of accepting a truncated ranking"
+            )));
         }
 
-        if current_path.len() > max_depth {
-            return;
+        if max_paths == 0 || current_path.len() > max_depth {
+            return Ok(());
         }
 
         let current_node = match graph.get_node(current_id) {
             Some(n) => n,
-            None => return,
+            None => return Ok(()),
         };
 
         let is_terminal = current_node.kind == NodeKind::Impact
@@ -72,15 +80,11 @@ impl StandardPathFinder {
 
             // Do not traverse beyond terminal impact node
             if current_node.kind == NodeKind::Impact {
-                return;
+                return Ok(());
             }
         }
 
         for edge in graph.out_edges(current_id) {
-            if results.len() >= max_paths {
-                return;
-            }
-
             let next_id = &edge.target;
 
             // Cycle prevention check
@@ -99,13 +103,16 @@ impl StandardPathFinder {
                     max_depth,
                     max_paths,
                     min_risk,
-                );
+                    steps,
+                )?;
 
                 current_edges.pop();
                 current_path.pop();
                 visited.remove(next_id);
             }
         }
+
+        Ok(())
     }
 }
 
@@ -142,11 +149,13 @@ impl PathFinder for StandardPathFinder {
             }
         }
 
-        for start_id in start_nodes {
-            if results.len() >= max_paths {
-                break;
-            }
+        if max_paths == 0 {
+            return Ok(Vec::new());
+        }
 
+        let mut steps = 0usize;
+
+        for start_id in start_nodes {
             let mut current_path = vec![start_id.clone()];
             let mut current_edges = Vec::new();
             let mut visited = BTreeSet::new();
@@ -162,15 +171,28 @@ impl PathFinder for StandardPathFinder {
                 max_depth,
                 max_paths,
                 min_risk,
-            );
+                &mut steps,
+            )?;
+
+            // Keep only the best paths seen so far. Future paths can displace
+            // entries, but a path outside this top-K can never re-enter it.
+            if results.len() > max_paths.saturating_mul(2) {
+                results.sort_by(|a, b| {
+                    b.path_risk
+                        .partial_cmp(&a.path_risk)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                results.truncate(max_paths);
+            }
         }
 
-        // Sort paths descending by compounding risk score
+        // Rank the complete candidate set, then keep the requested number.
         results.sort_by(|a, b| {
             b.path_risk
                 .partial_cmp(&a.path_risk)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
+        results.truncate(max_paths);
 
         // Re-index path IDs sequentially
         for (idx, path) in results.iter_mut().enumerate() {

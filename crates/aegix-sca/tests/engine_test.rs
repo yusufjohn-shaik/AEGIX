@@ -49,3 +49,54 @@ version = "1.0.0"
 
     let _ = fs::remove_dir_all(&test_dir);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_sca_rejects_symlink_lockfile_target() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_sca_symlink_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("Cargo.lock");
+    fs::write(&target, "version = 3\n").unwrap();
+    let link = dir.join("link.lock");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let engine = ScaEngine::new();
+    let err = engine
+        .scan(&link)
+        .await
+        .expect_err("symlink must be rejected");
+    assert!(err.to_string().to_lowercase().contains("symlink"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn test_sca_rejects_oversized_lockfile_target() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_sca_oversize_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("Cargo.lock");
+    let file = fs::File::create(&target).unwrap();
+    file.set_len(16 * 1024 * 1024 + 1).unwrap();
+    drop(file);
+
+    let engine = ScaEngine::new();
+    let err = engine
+        .scan(&target)
+        .await
+        .expect_err("oversized lockfile must fail closed");
+    assert!(err.to_string().to_lowercase().contains("size") || err.to_string().contains("exceed"));
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -188,28 +188,6 @@ impl K8sManifest {
             _ => None,
         }
     }
-
-    /// Evaluates if workload belongs to recognized system infrastructure.
-    pub fn is_system_workload(&self) -> bool {
-        let ns = self.metadata.namespace.as_deref().unwrap_or("default");
-        if ns == "kube-system" || ns == "kube-node-lease" {
-            return true;
-        }
-
-        if let Some(name) = self.metadata.name.as_deref() {
-            let lower = name.to_ascii_lowercase();
-            if lower.contains("cilium")
-                || lower.contains("calico")
-                || lower.contains("kube-proxy")
-                || lower.contains("aws-node")
-                || lower.contains("flannel")
-                || lower.contains("csi-")
-            {
-                return true;
-            }
-        }
-        false
-    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

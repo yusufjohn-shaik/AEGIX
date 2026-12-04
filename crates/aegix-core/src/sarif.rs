@@ -5,6 +5,29 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
+/// Current key used for Aegix-computed partial fingerprints.
+pub const FINGERPRINT_KEY: &str = "logicalLocationTokenHash/v2";
+
+/// Feed a length-prefixed UTF-8 field into the fingerprint hasher.
+fn hash_str(hasher: &mut Sha256, value: &str) {
+    hash_u64(hasher, value.len() as u64);
+    hasher.update(value.as_bytes());
+}
+
+fn hash_u64(hasher: &mut Sha256, value: u64) {
+    hasher.update(value.to_le_bytes());
+}
+
+fn hash_opt_u64(hasher: &mut Sha256, value: Option<u64>) {
+    match value {
+        Some(v) => {
+            hasher.update([1]);
+            hash_u64(hasher, v);
+        }
+        None => hasher.update([0]),
+    }
+}
+
 /// Root object of a SARIF v2.1.0 report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,23 +211,17 @@ impl SarifResult {
         self.properties = Some(serde_json::Value::Object(props));
     }
 
-    /// Compute a deterministic partial fingerprint (BLAKE3/SHA-256) based on rule and logical location.
+    /// Compute a deterministic partial fingerprint (SHA-256) from the rule and
+    /// logical location of this result.
+    ///
+    /// The hash is always derived from the result's own fields. Values already
+    /// present in `partialFingerprints` are never trusted or echoed back: SARIF
+    /// input is attacker-controlled and could otherwise pin a fingerprint to a
+    /// baseline entry and hide findings.
     pub fn compute_deterministic_fingerprint(&mut self) {
-        let mut hasher = Sha256::new();
-        hasher.update(self.rule_id.as_bytes());
-
-        if let Some(loc) = self.locations.first() {
-            if let Some(ref phys) = loc.physical_location {
-                hasher.update(phys.artifact_location.uri.as_bytes());
-                if let Some(ref reg) = phys.region {
-                    hasher.update(reg.start_line.to_string().as_bytes());
-                }
-            }
-        }
-
-        let hash_hex = format!("{:x}", hasher.finalize());
+        let hash_hex = self.compute_fingerprint();
         let mut map = self.partial_fingerprints.take().unwrap_or_default();
-        map.insert("logicalLocationTokenHash/v1".to_string(), hash_hex);
+        map.insert(FINGERPRINT_KEY.to_string(), hash_hex);
         self.partial_fingerprints = Some(map);
     }
 
@@ -226,22 +243,46 @@ impl SarifResult {
     }
 
     /// Compute or retrieve the deterministic fingerprint for this finding.
+    ///
+    /// The fingerprint is recomputed from local fields every time. Stored
+    /// `partialFingerprints` values are deliberately ignored so that imported
+    /// SARIF cannot forge a match against a baseline.
     pub fn fingerprint(&self) -> String {
-        if let Some(fps) = &self.partial_fingerprints {
-            if let Some(hash) = fps.get("logicalLocationTokenHash/v1") {
-                return hash.clone();
-            }
-        }
+        self.compute_fingerprint()
+    }
+
+    /// Canonical, delimiter-safe fingerprint over rule ID and primary location.
+    ///
+    /// Every variable-length field is length-prefixed and optional numeric
+    /// fields carry an explicit presence tag. This prevents ambiguous
+    /// concatenations such as `("a1", 2)` and `("a", 12)` hashing identically.
+    fn compute_fingerprint(&self) -> String {
         let mut hasher = Sha256::new();
-        hasher.update(self.rule_id.as_bytes());
-        if let Some(loc) = self.locations.first() {
-            if let Some(ref phys) = loc.physical_location {
-                hasher.update(phys.artifact_location.uri.as_bytes());
-                if let Some(ref reg) = phys.region {
-                    hasher.update(reg.start_line.to_string().as_bytes());
+        hasher.update(b"aegix-fingerprint-v2\0");
+        hash_str(&mut hasher, &self.rule_id);
+
+        match self
+            .locations
+            .first()
+            .and_then(|loc| loc.physical_location.as_ref())
+        {
+            Some(phys) => {
+                hasher.update([1]);
+                hash_str(&mut hasher, &phys.artifact_location.uri);
+                match phys.region.as_ref() {
+                    Some(reg) => {
+                        hasher.update([1]);
+                        hash_u64(&mut hasher, reg.start_line as u64);
+                        hash_opt_u64(&mut hasher, reg.start_column.map(|v| v as u64));
+                        hash_opt_u64(&mut hasher, reg.end_line.map(|v| v as u64));
+                        hash_opt_u64(&mut hasher, reg.end_column.map(|v| v as u64));
+                    }
+                    None => hasher.update([0]),
                 }
             }
+            None => hasher.update([0]),
         }
+
         format!("{:x}", hasher.finalize())
     }
 
@@ -433,4 +474,97 @@ pub struct Replacement {
     pub deleted_region: Region,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inserted_content: Option<Message>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(rule: &str, uri: &str, line: usize, column: Option<usize>) -> SarifResult {
+        let mut res = SarifResult::new(rule, SarifLevel::Error, "finding");
+        res.add_location(uri, line, column, None, None);
+        res
+    }
+
+    #[test]
+    fn fingerprint_ignores_attacker_supplied_partial_fingerprint() {
+        let mut res = result("CG-SQLI-001", "src/db.rs", 42, Some(3));
+        let honest = res.fingerprint();
+
+        let mut forged = std::collections::HashMap::new();
+        forged.insert(
+            "logicalLocationTokenHash/v1".to_string(),
+            "attacker-controlled".to_string(),
+        );
+        forged.insert(
+            "logicalLocationTokenHash/v2".to_string(),
+            "forged".to_string(),
+        );
+        res.partial_fingerprints = Some(forged);
+
+        assert_eq!(res.fingerprint(), honest);
+    }
+
+    #[test]
+    fn fingerprint_disambiguates_ambiguous_concatenations() {
+        // The legacy scheme concatenated rule + uri + line, so these paired
+        // examples could collide. The v2 encoding must keep them distinct.
+        let a = result("CG-SQLI-001", "src/a.rs1", 2, None);
+        let b = result("CG-SQLI-001", "src/a.rs", 12, None);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+
+        let c = result("RULE", "AB", 1, None);
+        let d = result("RULEA", "B", 1, None);
+        assert_ne!(c.fingerprint(), d.fingerprint());
+    }
+
+    #[test]
+    fn fingerprint_includes_columns_and_end_positions() {
+        let base = result("CG-SQLI-001", "src/db.rs", 42, Some(1));
+        let mut moved = base.clone();
+        if let Some(region) = moved.locations[0]
+            .physical_location
+            .as_mut()
+            .and_then(|p| p.region.as_mut())
+        {
+            region.start_column = Some(2);
+        }
+        let mut extended = base.clone();
+        if let Some(region) = extended.locations[0]
+            .physical_location
+            .as_mut()
+            .and_then(|p| p.region.as_mut())
+        {
+            region.end_line = Some(42);
+            region.end_column = Some(9);
+        }
+
+        assert_ne!(base.fingerprint(), moved.fingerprint());
+        assert_ne!(base.fingerprint(), extended.fingerprint());
+    }
+
+    #[test]
+    fn deterministic_fingerprint_is_stable_and_versioned() {
+        let mut res = result("CG-SQLI-001", "src/db.rs", 42, Some(3));
+        res.compute_deterministic_fingerprint();
+        let stored = res
+            .partial_fingerprints
+            .as_ref()
+            .and_then(|map| map.get(FINGERPRINT_KEY))
+            .cloned()
+            .expect("v2 fingerprint stored");
+        assert_eq!(stored, res.fingerprint());
+        assert_eq!(stored.len(), 64);
+    }
+
+    #[test]
+    fn fingerprint_without_location_is_stable() {
+        let a = SarifResult::new("CG-XSS-001", SarifLevel::Warning, "html sink");
+        let b = SarifResult::new("CG-XSS-001", SarifLevel::Warning, "different message");
+        assert_eq!(a.fingerprint(), b.fingerprint());
+        assert_ne!(
+            a.fingerprint(),
+            result("CG-XSS-001", "a.html", 1, None).fingerprint()
+        );
+    }
 }

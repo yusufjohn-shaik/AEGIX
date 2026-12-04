@@ -8,7 +8,7 @@
 //! NSA/CISA Hardening Guidance, and CIS Cloud Foundations.
 //!
 //! Emits standardized OASIS SARIF v2.1.0 telemetry with baseline snapshot suppression,
-//! deterministic location fingerprints (`logicalLocationTokenHash/v1`), and typed confidence.
+//! deterministic location fingerprints (`logicalLocationTokenHash/v2`), and typed confidence.
 
 pub mod engine;
 pub mod error;

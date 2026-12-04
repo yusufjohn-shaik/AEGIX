@@ -19,11 +19,14 @@ use crate::error::ContainerError;
 use crate::models::{ContainerAuditReport, DockerfileFinding};
 use crate::oci::OciInspector;
 use crate::traits::ContainerScanner;
-use aegix_core::SarifResult;
+use aegix_core::{open_regular_nofollow, read_to_string_bounded, SarifResult};
 use async_trait::async_trait;
-use std::fs::File;
+use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
+
+/// Maximum Dockerfile size accepted for linting (10 MiB).
+const MAX_DOCKERFILE_BYTES: u64 = 10 * 1024 * 1024;
 
 /// Primary Container & OCI Security Engine.
 #[derive(Clone, Debug, Default)]
@@ -61,15 +64,29 @@ impl ContainerScanner for ContainerEngine {
         target: &Path,
     ) -> Result<Vec<DockerfileFinding>, ContainerError> {
         let mut findings = Vec::new();
+        let metadata = fs::symlink_metadata(target)?;
 
-        if !target.exists() {
+        if metadata.file_type().is_symlink() {
+            return Err(ContainerError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", target.display()),
+            )));
+        }
+
+        if metadata.file_type().is_file() {
+            let content = read_to_string_bounded(target, MAX_DOCKERFILE_BYTES)?;
+            findings.extend(self.linter.lint(&content)?);
             return Ok(findings);
         }
 
-        if target.is_file() {
-            let content = std::fs::read_to_string(target)?;
-            findings.extend(self.linter.lint(&content)?);
-            return Ok(findings);
+        if !metadata.file_type().is_dir() {
+            return Err(ContainerError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "container scan target '{}' is not a regular file or directory",
+                    target.display()
+                ),
+            )));
         }
 
         let walker = WalkDir::new(target)
@@ -85,15 +102,23 @@ impl ContainerScanner for ContainerEngine {
                     || name == "vendor")
             });
 
-        for entry in walker.filter_map(|e| e.ok()) {
+        for entry in walker {
+            let entry = entry.map_err(|err| {
+                ContainerError::Io(std::io::Error::other(format!(
+                    "failed to traverse '{}': {}",
+                    target.display(),
+                    err
+                )))
+            })?;
+
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_file() {
-                let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-                if Self::is_dockerfile(&file_name) {
-                    if let Ok(content) = std::fs::read_to_string(path) {
-                        findings.extend(self.linter.lint(&content)?);
-                    }
-                }
+            let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+            if Self::is_dockerfile(&file_name) {
+                let content = read_to_string_bounded(path, MAX_DOCKERFILE_BYTES)?;
+                findings.extend(self.linter.lint(&content)?);
             }
         }
 
@@ -104,7 +129,7 @@ impl ContainerScanner for ContainerEngine {
         &self,
         target: &Path,
     ) -> Result<ContainerAuditReport, ContainerError> {
-        let file = File::open(target)?;
+        let file = open_regular_nofollow(target)?;
         let packages = self.inspector.inspect_tar_stream(file)?;
 
         Ok(ContainerAuditReport {

@@ -10,10 +10,12 @@ use aegix_core::sarif::{SarifLog, SarifResult};
 use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use walkdir::WalkDir;
+
+/// Maximum artifact size hashed for SLSA subject verification (4 GiB).
+const MAX_ARTIFACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 pub struct PipelineEngine {
     baseline: Option<AegixBaseline>,
@@ -81,13 +83,28 @@ impl PipelineEngine {
         AegixBaseline::from_sarif(&sarif)
     }
 
+    /// Canonical fingerprint matching the location fields written to SARIF.
+    pub fn canonical_fingerprint(finding: &crate::models::PipelineFinding) -> String {
+        let mut result = SarifResult::new(&finding.rule_id, finding.severity, "");
+        result.add_location(
+            finding.file_path.clone(),
+            finding.line,
+            Some(finding.column),
+            Some(finding.line),
+            Some(finding.column + 10),
+        );
+        result.fingerprint()
+    }
+
     /// Filters findings in a pipeline report against an Aegix baseline snapshot.
     pub fn filter_baseline(report: &PipelineReport, baseline: &AegixBaseline) -> PipelineReport {
         let mut filtered = report.clone();
         let initial_count = filtered.findings.len();
-        filtered
-            .findings
-            .retain(|f| !baseline.fingerprints.contains(&f.fingerprint));
+        filtered.findings.retain(|f| {
+            !baseline
+                .fingerprints
+                .contains(&Self::canonical_fingerprint(f))
+        });
         filtered.suppressed_findings_count = initial_count.saturating_sub(filtered.findings.len());
         filtered
     }
@@ -108,7 +125,10 @@ impl PipelineEngine {
             let is_suppressed = self
                 .baseline
                 .as_ref()
-                .map(|b| b.fingerprints.contains(&finding.fingerprint))
+                .map(|b| {
+                    b.fingerprints
+                        .contains(&Self::canonical_fingerprint(&finding))
+                })
                 .unwrap_or(false);
 
             if is_suppressed {
@@ -154,17 +174,10 @@ impl PipelineEngine {
                 Some(finding.column + 10),
             );
 
-            let mut hasher = Sha256::new();
-            hasher.update(finding.rule_id.as_bytes());
-            hasher.update(finding.file_path.as_bytes());
-            hasher.update(finding.location_path.as_bytes());
-            hasher.update(finding.description.as_bytes());
-            let loc_hash = format!("{:x}", hasher.finalize());
-
             let mut fp_map = HashMap::new();
-            fp_map.insert("logicalLocationTokenHash/v1".to_string(), loc_hash);
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());
             sarif_result.partial_fingerprints = Some(fp_map);
+            sarif_result.compute_deterministic_fingerprint();
 
             sarif_log.runs[0].results.push(sarif_result);
         }
@@ -172,9 +185,21 @@ impl PipelineEngine {
         Ok(sarif_log)
     }
 
-    /// Computes SHA-256 cryptographic digest of a file.
+    /// Computes SHA-256 cryptographic digest of a regular file.
     pub fn compute_file_sha256(path: &Path) -> Result<String, std::io::Error> {
-        let mut file = File::open(path)?;
+        let mut file = aegix_core::open_regular_nofollow(path)?;
+        let metadata = file.metadata()?;
+        if metadata.len() > MAX_ARTIFACT_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "artifact '{}' is {} bytes, exceeding the {} byte limit",
+                    path.display(),
+                    metadata.len(),
+                    MAX_ARTIFACT_BYTES
+                ),
+            ));
+        }
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; 8192];
 
@@ -188,6 +213,23 @@ impl PipelineEngine {
 
         Ok(format!("{:x}", hasher.finalize()))
     }
+}
+
+/// Path-based detection for files that must parse as CI/CD definitions.
+fn is_pipeline_candidate(path: &Path) -> bool {
+    let path_str = path.to_string_lossy().replace('\\', "/");
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    path_str.contains("/.github/workflows/")
+        || path_str.starts_with(".github/workflows/")
+        || file_name == ".gitlab-ci.yml"
+        || file_name == ".gitlab-ci.yaml"
+        || file_name.ends_with(".gitlab-ci.yml")
+        || file_name.ends_with(".gitlab-ci.yaml")
 }
 
 #[async_trait]
@@ -265,7 +307,7 @@ impl PipelineScanner for PipelineEngine {
                 if let Some(parent) = path.parent() {
                     for subj in &slsa.subject {
                         let candidate = parent.join(&subj.name);
-                        if candidate.is_file() {
+                        if aegix_core::is_regular_file_no_follow(&candidate) {
                             if let Ok(d) = Self::compute_file_sha256(&candidate) {
                                 found_digest = Some(d);
                                 break;
@@ -302,11 +344,18 @@ impl PipelineScanner for PipelineEngine {
         let mut total_jobs = 0;
         let mut total_steps = 0;
 
-        for entry in WalkDir::new(dir_path).into_iter().filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if !path.is_file() {
+        for entry in WalkDir::new(dir_path) {
+            let entry = entry.map_err(|err| {
+                PipelineError::Io(std::io::Error::other(format!(
+                    "failed to traverse '{}': {}",
+                    dir_path.display(),
+                    err
+                )))
+            })?;
+            if !entry.file_type().is_file() {
                 continue;
             }
+            let path = entry.path();
 
             let ext = path
                 .extension()
@@ -315,36 +364,39 @@ impl PipelineScanner for PipelineEngine {
                 .to_ascii_lowercase();
 
             if ext == "yaml" || ext == "yml" || ext == "json" {
-                if let Ok(doc) =
-                    PipelineParser::parse_file_with_keys(path, Some(&self.trusted_keys))
-                {
-                    docs_scanned += 1;
-                    if let Some(workflow) = &doc.workflow {
-                        total_jobs += workflow.jobs.len();
-                        for job in workflow.jobs.values() {
-                            total_steps += job.steps.len();
-                        }
-                        if let Ok(f) = self.workflow_auditor.audit_workflow(
-                            workflow,
-                            &doc.file_path,
-                            &doc.raw_content,
-                        ) {
+                // Pipeline candidates must not be silently skipped when they
+                // are malformed. Non-pipeline YAML/JSON is out of scope.
+                let is_candidate = is_pipeline_candidate(path);
+                match PipelineParser::parse_file_with_keys(path, Some(&self.trusted_keys)) {
+                    Ok(doc) => {
+                        docs_scanned += 1;
+                        if let Some(workflow) = &doc.workflow {
+                            total_jobs += workflow.jobs.len();
+                            for job in workflow.jobs.values() {
+                                total_steps += job.steps.len();
+                            }
+                            let f = self.workflow_auditor.audit_workflow(
+                                workflow,
+                                &doc.file_path,
+                                &doc.raw_content,
+                            )?;
                             all_findings.extend(f);
                         }
-                    }
 
-                    if let Some(slsa) = &doc.slsa {
-                        if let Ok(f) = self.slsa_auditor.audit_slsa(
-                            slsa,
-                            &doc.file_path,
-                            &doc.raw_content,
-                            None,
-                            &self.trusted_builders,
-                            self.expected_source_repo.as_deref(),
-                        ) {
+                        if let Some(slsa) = &doc.slsa {
+                            let f = self.slsa_auditor.audit_slsa(
+                                slsa,
+                                &doc.file_path,
+                                &doc.raw_content,
+                                None,
+                                &self.trusted_builders,
+                                self.expected_source_repo.as_deref(),
+                            )?;
                             all_findings.extend(f);
                         }
                     }
+                    Err(err) if is_candidate => return Err(err),
+                    Err(_) => {}
                 }
             }
         }
@@ -364,7 +416,9 @@ impl PipelineScanner for PipelineEngine {
         path_hint: &Path,
     ) -> Result<PipelineReport, PipelineError> {
         let mut content = String::new();
-        reader.read_to_string(&mut content)?;
+        reader
+            .take(crate::parser::MAX_PIPELINE_FILE_SIZE as u64 + 1)
+            .read_to_string(&mut content)?;
 
         if content.len() > crate::parser::MAX_PIPELINE_FILE_SIZE {
             return Err(PipelineError::FileSizeLimitExceeded {

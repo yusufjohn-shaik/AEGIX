@@ -7,7 +7,6 @@ use crate::traits::{AndroidAuditor, IosAuditor, MobileScanner};
 use aegix_core::baseline::AegixBaseline;
 use aegix_core::sarif::{SarifLog, SarifResult};
 use async_trait::async_trait;
-use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -52,6 +51,22 @@ impl MobileEngine {
         self
     }
 
+    /// Returns true when a path names a mobile artifact this engine understands.
+    pub fn is_candidate_path(path: &Path) -> bool {
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+
+        file_name.ends_with(".apk")
+            || file_name.ends_with(".ipa")
+            || file_name == "androidmanifest.xml"
+            || file_name.ends_with("network_security_config.xml")
+            || file_name == "info.plist"
+            || file_name.ends_with(".entitlements")
+    }
+
     /// Generates an Aegix baseline snapshot from a mobile security report.
     pub fn generate_baseline(&self, report: &MobileReport, _target_path: &Path) -> AegixBaseline {
         let sarif = self.to_sarif(report).unwrap_or_else(|_| {
@@ -60,13 +75,28 @@ impl MobileEngine {
         AegixBaseline::from_sarif(&sarif)
     }
 
+    /// Canonical fingerprint matching the location fields written to SARIF.
+    pub fn canonical_fingerprint(finding: &crate::models::MobileFinding) -> String {
+        let mut result = SarifResult::new(&finding.rule_id, finding.severity, "");
+        result.add_location(
+            finding.file_path.clone(),
+            finding.line,
+            Some(finding.column),
+            Some(finding.line),
+            Some(finding.column + 10),
+        );
+        result.fingerprint()
+    }
+
     /// Filters findings in a mobile security report against an Aegix baseline snapshot.
     pub fn filter_baseline(report: &MobileReport, baseline: &AegixBaseline) -> MobileReport {
         let mut filtered = report.clone();
         let initial_count = filtered.findings.len();
-        filtered
-            .findings
-            .retain(|f| !baseline.fingerprints.contains(&f.fingerprint));
+        filtered.findings.retain(|f| {
+            !baseline
+                .fingerprints
+                .contains(&Self::canonical_fingerprint(f))
+        });
         filtered.suppressed_findings_count = initial_count.saturating_sub(filtered.findings.len());
         filtered
     }
@@ -86,7 +116,10 @@ impl MobileEngine {
             let is_suppressed = self
                 .baseline
                 .as_ref()
-                .map(|b| b.fingerprints.contains(&finding.fingerprint))
+                .map(|b| {
+                    b.fingerprints
+                        .contains(&Self::canonical_fingerprint(&finding))
+                })
                 .unwrap_or(false);
 
             if is_suppressed {
@@ -131,20 +164,10 @@ impl MobileEngine {
                 Some(finding.column + 10),
             );
 
-            let mut hasher = Sha256::new();
-            hasher.update(finding.rule_id.as_bytes());
-            hasher.update(b":");
-            hasher.update(finding.file_path.as_bytes());
-            hasher.update(b":");
-            hasher.update(finding.location_path.as_bytes());
-            hasher.update(b":");
-            hasher.update(finding.description.as_bytes());
-            let loc_hash = format!("{:x}", hasher.finalize());
-
             let mut fp_map = HashMap::new();
-            fp_map.insert("logicalLocationTokenHash/v1".to_string(), loc_hash);
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());
             sarif_result.partial_fingerprints = Some(fp_map);
+            sarif_result.compute_deterministic_fingerprint();
 
             sarif_log.runs[0].results.push(sarif_result);
         }
@@ -214,36 +237,24 @@ impl MobileScanner for MobileEngine {
     async fn scan_directory(&self, dir_path: &Path) -> Result<MobileReport, MobileError> {
         let mut all_docs = Vec::new();
 
-        for entry in WalkDir::new(dir_path)
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-        {
+        for entry in WalkDir::new(dir_path) {
+            let entry = entry.map_err(|err| {
+                MobileError::Io(std::io::Error::other(format!(
+                    "failed to traverse '{}': {}",
+                    dir_path.display(),
+                    err
+                )))
+            })?;
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let p = entry.path();
-            let file_name = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-
-            let is_candidate = file_name.ends_with(".apk")
-                || file_name.ends_with(".ipa")
-                || file_name == "androidmanifest.xml"
-                || file_name.ends_with("network_security_config.xml")
-                || file_name == "info.plist"
-                || file_name.ends_with(".entitlements");
-
-            if is_candidate {
-                match MobileParser::parse_file(p) {
-                    Ok(docs) => all_docs.extend(docs),
-                    Err(e) => {
-                        tracing::warn!(
-                            "Failed to parse mobile artifact at '{}': {}",
-                            p.display(),
-                            e
-                        );
-                    }
-                }
+            if Self::is_candidate_path(p) {
+                // A candidate that cannot be parsed is a scan failure, not a
+                // clean result. Silently warning here would hide a broken
+                // manifest behind an apparently successful scan.
+                let docs = MobileParser::parse_file(p)?;
+                all_docs.extend(docs);
             }
         }
 

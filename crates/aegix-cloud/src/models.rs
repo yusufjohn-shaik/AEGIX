@@ -140,13 +140,87 @@ impl Statement {
         }
     }
 
-    /// Checks whether the statement contains conditions constraining access.
+    /// Checks whether the statement contains conditions that actually narrow
+    /// access. A non-empty `Condition` block is not proof of restriction:
+    /// `{"StringLike": {"aws:PrincipalArn": "*"}}` matches every principal and
+    /// must not suppress a wildcard-grant finding. Unknown operators fail
+    /// closed (reported), and every condition key must be a real constraint.
     pub fn has_restricting_conditions(&self) -> bool {
-        if let Some(ref cond) = self.condition {
-            !cond.is_empty()
-        } else {
-            false
+        let Some(cond) = self.condition.as_ref() else {
+            return false;
+        };
+        if cond.is_empty() {
+            return false;
         }
+
+        for (operator, operands) in cond {
+            if !is_known_condition_operator(operator) {
+                return false;
+            }
+            let Some(map) = operands.as_object() else {
+                return false;
+            };
+            if map.is_empty() {
+                return false;
+            }
+            for value in map.values() {
+                if !condition_value_is_restricting(value) {
+                    return false;
+                }
+            }
+        }
+
+        true
+    }
+}
+
+/// IAM condition operators with understood semantics. Unknown operators are
+/// treated as non-restricting so they cannot hide a finding.
+fn is_known_condition_operator(operator: &str) -> bool {
+    matches!(
+        operator,
+        "StringEquals"
+            | "StringNotEquals"
+            | "StringEqualsIgnoreCase"
+            | "StringNotEqualsIgnoreCase"
+            | "StringLike"
+            | "StringNotLike"
+            | "NumericEquals"
+            | "NumericNotEquals"
+            | "NumericLessThan"
+            | "NumericLessThanEquals"
+            | "NumericGreaterThan"
+            | "NumericGreaterThanEquals"
+            | "DateEquals"
+            | "DateNotEquals"
+            | "DateLessThan"
+            | "DateLessThanEquals"
+            | "DateGreaterThan"
+            | "DateGreaterThanEquals"
+            | "Bool"
+            | "BinaryEquals"
+            | "IpAddress"
+            | "NotIpAddress"
+            | "ArnEquals"
+            | "ArnLike"
+            | "ArnNotEquals"
+            | "ArnNotLike"
+            | "Null"
+    )
+}
+
+/// Returns true only when a condition value genuinely narrows the match.
+fn condition_value_is_restricting(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => {
+            let trimmed = text.trim();
+            !trimmed.is_empty() && !trimmed.chars().all(|c| c == '*' || c.is_whitespace())
+        }
+        serde_json::Value::Array(values) => {
+            !values.is_empty() && values.iter().all(condition_value_is_restricting)
+        }
+        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => true,
+        _ => false,
     }
 }
 
@@ -252,4 +326,65 @@ pub struct CloudAuditReport {
     pub total_resources_evaluated: usize,
     pub total_policies_evaluated: usize,
     pub findings: Vec<CloudFinding>,
+}
+
+#[cfg(test)]
+mod p1_condition_tests {
+    use super::*;
+
+    fn statement(condition: serde_json::Value) -> Statement {
+        serde_json::from_value(serde_json::json!({
+            "Effect": "Allow",
+            "Action": "s3:*",
+            "Resource": "*",
+            "Condition": condition
+        }))
+        .expect("valid statement")
+    }
+
+    #[test]
+    fn wildcard_condition_value_does_not_restrict() {
+        let stmt = statement(serde_json::json!({
+            "StringLike": { "aws:PrincipalArn": "*" }
+        }));
+        assert!(!stmt.has_restricting_conditions());
+    }
+
+    #[test]
+    fn wildcard_inside_array_does_not_restrict() {
+        let stmt = statement(serde_json::json!({
+            "StringLike": { "aws:PrincipalArn": ["*", "arn:aws:iam::123456789012:root"] }
+        }));
+        assert!(!stmt.has_restricting_conditions());
+    }
+
+    #[test]
+    fn concrete_condition_value_restricts() {
+        let stmt = statement(serde_json::json!({
+            "StringEquals": { "aws:PrincipalAccount": "123456789012" }
+        }));
+        assert!(stmt.has_restricting_conditions());
+    }
+
+    #[test]
+    fn unknown_condition_operator_fails_closed() {
+        let stmt = statement(serde_json::json!({
+            "ForAllValues:StringEquals": { "aws:PrincipalAccount": "123456789012" }
+        }));
+        assert!(!stmt.has_restricting_conditions());
+    }
+
+    #[test]
+    fn empty_condition_maps_do_not_restrict() {
+        let empty_object = statement(serde_json::json!({}));
+        assert!(!empty_object.has_restricting_conditions());
+
+        let empty_map = statement(serde_json::json!({ "StringEquals": {} }));
+        assert!(!empty_map.has_restricting_conditions());
+
+        let empty_array = statement(serde_json::json!({
+            "StringEquals": { "aws:PrincipalAccount": [] }
+        }));
+        assert!(!empty_array.has_restricting_conditions());
+    }
 }

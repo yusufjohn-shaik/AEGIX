@@ -385,12 +385,18 @@ impl DefaultWorkflowAuditor {
     }
 
     pub fn mask_secret(secret: &str) -> String {
-        if secret.len() <= 6 {
+        let chars: Vec<char> = secret.chars().collect();
+        if chars.len() <= 6 {
             "******".to_string()
-        } else if secret.starts_with("ghp_") || secret.starts_with("gho_") {
-            format!("{}***{}", &secret[..4], &secret[secret.len() - 3..])
         } else {
-            format!("{}***{}", &secret[..3], &secret[secret.len() - 3..])
+            let prefix_len = if secret.starts_with("ghp_") || secret.starts_with("gho_") {
+                4
+            } else {
+                3
+            };
+            let prefix: String = chars[..prefix_len].iter().collect();
+            let suffix: String = chars[chars.len() - 3..].iter().collect();
+            format!("{}***{}", prefix, suffix)
         }
     }
 

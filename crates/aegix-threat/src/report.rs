@@ -6,6 +6,7 @@ use crate::catalog::StaticThreatCatalog;
 use crate::error::ThreatError;
 use crate::models::{StrideCategory, ThreatReport};
 use crate::traits::AttackMapper;
+use aegix_core::sanitize_terminal;
 
 /// Formatter for terminal output and serialization.
 pub struct ThreatReportFormatter;
@@ -24,7 +25,10 @@ impl ThreatReportFormatter {
         out.push_str(
             "================================================================================\n",
         );
-        out.push_str(&format!(" Domain:            {}\n", report.domain.as_str()));
+        out.push_str(&format!(
+            " Domain:            {}\n",
+            sanitize_terminal(report.domain.as_str(), 253)
+        ));
         out.push_str(&format!(
             " Generated At:      {}\n",
             report.generated_at.to_rfc3339()
@@ -101,15 +105,20 @@ impl ThreatReportFormatter {
                     .map(|m| m.value.as_str())
                     .unwrap_or("1");
 
-                let name_truncated = if name.len() > 32 {
-                    format!("{}...", &name[..29])
+                let name = sanitize_terminal(&name, 200);
+                let name_truncated = if name.chars().count() > 32 {
+                    format!("{}...", name.chars().take(29).collect::<String>())
                 } else {
                     name
                 };
 
                 out.push_str(&format!(
                     " {:<7} {:<34} {:<20} {:<6} {:<6}\n",
-                    entry.technique_id, name_truncated, entry.tactic, count_str, score_str
+                    sanitize_terminal(&entry.technique_id, 7),
+                    name_truncated,
+                    sanitize_terminal(&entry.tactic, 20),
+                    sanitize_terminal(count_str, 6),
+                    score_str
                 ));
             }
         }

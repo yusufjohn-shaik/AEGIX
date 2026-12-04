@@ -58,7 +58,7 @@ async fn test_end_to_end_sast_scan_flow() {
     assert!(serialized_json.contains("Aegix SAST"));
     assert!(serialized_json.contains("CG-SQLI-001"));
     assert!(serialized_json.contains("CG-CMDI-001"));
-    assert!(serialized_json.contains("logicalLocationTokenHash/v1"));
+    assert!(serialized_json.contains(aegix_core::sarif::FINGERPRINT_KEY));
 
     // 4. Cleanup
     let _ = fs::remove_dir_all(&test_dir);

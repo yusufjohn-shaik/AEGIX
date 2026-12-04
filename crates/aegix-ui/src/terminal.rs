@@ -38,6 +38,11 @@ impl DefaultTerminalDashboard {
         }
     }
 
+    /// Sanitize untrusted text and bound it to a fixed character width.
+    fn fit(value: &str, max_chars: usize) -> String {
+        aegix_core::sanitize_terminal(value, max_chars)
+    }
+
     fn render_gauge(&self, score: u32, grade: PostureGrade) -> String {
         let filled_blocks = (score as usize / 5).min(20);
         let empty_blocks = 20 - filled_blocks;
@@ -72,13 +77,12 @@ impl DashboardRenderer for DefaultTerminalDashboard {
             "┌──────────────────────────────────────────────────────────────────────────────┐\n",
             "36",
         ));
-        out.push_str(&format!(
-            "│ {} │\n",
-            self.bold(&format!("{:<76}", report.title))
-        ));
+        let title = Self::fit(&report.title, 76);
+        out.push_str(&format!("│ {} │\n", self.bold(&format!("{:<76}", title))));
+        let target = Self::fit(&report.target, 68);
         out.push_str(&format!(
             "│ Target: {:<68} │\n",
-            self.colorize(&format!("{:<68}", report.target), "90")
+            self.colorize(&format!("{:<68}", target), "90")
         ));
         out.push_str(&self.colorize(
             "├──────────────────────────────────────────────────────────────────────────────┤\n",
@@ -139,7 +143,9 @@ impl DashboardRenderer for DefaultTerminalDashboard {
             };
             out.push_str(&format!(
                 "│  {} {:<28} {:<38} │\n",
-                status_tag, comp.framework, comp.requirement
+                status_tag,
+                Self::fit(&comp.framework, 28),
+                Self::fit(&comp.requirement, 38)
             ));
         }
         out.push_str(&self.colorize(
@@ -165,13 +171,9 @@ impl DashboardRenderer for DefaultTerminalDashboard {
                 out.push_str(&format!(
                     "│  {} {:<16} {:<24} {:<22} │\n",
                     sev_badge,
-                    f.rule_id,
-                    if f.title.len() > 24 {
-                        &f.title[..24]
-                    } else {
-                        &f.title
-                    },
-                    if loc.len() > 22 { &loc[..22] } else { &loc }
+                    Self::fit(&f.rule_id, 16),
+                    Self::fit(&f.title, 24),
+                    Self::fit(&loc, 22)
                 ));
             }
         }

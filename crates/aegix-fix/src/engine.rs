@@ -10,6 +10,7 @@ use crate::taint::DefaultTaintAnalyzer;
 use crate::test_gen::DefaultTestGenerator;
 use crate::traits::{AstParser, PatchSynthesizer, RemediationEngine, TaintAnalyzer, TestGenerator};
 use aegix_core::sarif::SarifLog;
+use aegix_core::{read_to_string_bounded, DEFAULT_MAX_FILE_BYTES};
 use aegix_sast::context::ScanContext;
 use aegix_sast::walker::collect_source_files;
 use async_trait::async_trait;
@@ -62,8 +63,13 @@ impl RemediationEngine for FixEngine {
         target: &Path,
         options: &FixScanOptions,
     ) -> Result<RemediationPlan, FixError> {
-        if !target.exists() {
-            return Err(FixError::TargetNotFound(target.to_path_buf()));
+        let target_meta = std::fs::symlink_metadata(target)
+            .map_err(|_| FixError::TargetNotFound(target.to_path_buf()))?;
+        if target_meta.file_type().is_symlink() {
+            return Err(FixError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", target.display()),
+            )));
         }
 
         let mut all_patches = Vec::new();
@@ -74,12 +80,27 @@ impl RemediationEngine for FixEngine {
         let mut unfixable_findings = 0usize;
         let mut detected_lang = SourceLanguage::Python;
 
-        // If target is a single file
-        let files = if target.is_file() {
+        // If target is a single file, validate it explicitly: extension,
+        // language override, and size must all be checkable up front.
+        let files = if target_meta.file_type().is_file() {
+            if options.language_override.is_none() {
+                let ext = target.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if SourceLanguage::from_extension(ext).is_none() {
+                    return Err(FixError::UnsupportedLanguage(ext.to_string()));
+                }
+            }
             vec![target.to_path_buf()]
-        } else {
+        } else if target_meta.file_type().is_dir() {
             let scan_ctx = ScanContext::new(target.to_path_buf());
             collect_source_files(&scan_ctx)
+        } else {
+            return Err(FixError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "fix target '{}' is not a regular file or directory",
+                    target.display()
+                ),
+            )));
         };
 
         for file_path in files {
@@ -94,18 +115,22 @@ impl RemediationEngine for FixEngine {
 
             detected_lang = lang;
 
-            let content = match fs::read_to_string(&file_path) {
-                Ok(c) => c,
-                Err(_) => continue,
+            let read_limit = if options.max_file_size > 0 {
+                options.max_file_size
+            } else {
+                DEFAULT_MAX_FILE_BYTES
             };
-
-            if options.max_file_size > 0 && content.len() as u64 > options.max_file_size {
-                warnings.push(format!(
-                    "File {} exceeds max size limit, skipping",
-                    file_path.display()
-                ));
-                continue;
-            }
+            let content = match read_to_string_bounded(&file_path, read_limit) {
+                Ok(content) => content,
+                Err(err) => {
+                    warnings.push(format!(
+                        "File {} could not be read safely: {}",
+                        file_path.display(),
+                        err
+                    ));
+                    continue;
+                }
+            };
 
             let parsed: ParsedSourceFile = match self.parser.parse(&file_path, &content, lang) {
                 Ok(p) => p,
@@ -246,7 +271,7 @@ impl RemediationEngine for FixEngine {
         }
 
         for (file_path, mut patches) in patches_by_file {
-            let content = match fs::read_to_string(&file_path) {
+            let content = match read_to_string_bounded(&file_path, DEFAULT_MAX_FILE_BYTES) {
                 Ok(c) => c,
                 Err(e) => {
                     failed_patches.push(format!("Read failure for {}: {}", file_path.display(), e));

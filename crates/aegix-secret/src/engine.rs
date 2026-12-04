@@ -20,10 +20,9 @@ use crate::masker::mask_secret;
 use crate::models::{SecretFinding, SecretRule};
 use crate::rules::default_rules;
 use crate::traits::SecretScanner;
-use aegix_core::{Confidence, SarifResult, SuppressionMap};
+use aegix_core::{read_bytes_bounded, Confidence, SarifResult, SuppressionMap};
 use async_trait::async_trait;
-use std::fs::File;
-use std::io::Read;
+use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -55,15 +54,21 @@ impl SecretEngine {
         &self.rules
     }
 
-    /// Checks if a file appears to be binary by inspecting initial bytes for null characters.
-    fn is_binary_file(path: &Path) -> bool {
-        if let Ok(mut f) = File::open(path) {
-            let mut buffer = [0u8; BINARY_CHECK_BYTES];
-            if let Ok(bytes_read) = f.read(&mut buffer) {
-                return buffer[..bytes_read].contains(&0u8);
-            }
+    /// Checks raw bytes for null characters, the standard binary-file heuristic.
+    fn looks_binary(bytes: &[u8]) -> bool {
+        bytes.iter().take(BINARY_CHECK_BYTES).any(|byte| *byte == 0)
+    }
+
+    /// Read and scan one regular file through the bounded, no-follow reader.
+    fn scan_file_on_disk(&self, path: &Path) -> Result<Vec<SecretFinding>, SecretError> {
+        let bytes = read_bytes_bounded(path, MAX_FILE_SIZE_BYTES)?;
+        if Self::looks_binary(&bytes) {
+            return Ok(Vec::new());
         }
-        false
+        // Lossy decoding keeps secrets in non-UTF-8 text visible instead of
+        // silently skipping the file.
+        let content = String::from_utf8_lossy(&bytes);
+        Ok(self.scan_file_content(path, &content))
     }
 
     /// Scans a single text file's contents for secret patterns and high entropy tokens.
@@ -124,23 +129,30 @@ impl SecretEngine {
 #[async_trait]
 impl SecretScanner for SecretEngine {
     async fn scan_path(&self, target: &Path) -> Result<Vec<SecretFinding>, SecretError> {
+        let metadata = fs::symlink_metadata(target)?;
+
+        if metadata.file_type().is_symlink() {
+            return Err(SecretError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("refusing to follow symlink target '{}'", target.display()),
+            )));
+        }
+
+        if metadata.file_type().is_file() {
+            return self.scan_file_on_disk(target);
+        }
+
+        if !metadata.file_type().is_dir() {
+            return Err(SecretError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!(
+                    "secret scan target '{}' is not a regular file or directory",
+                    target.display()
+                ),
+            )));
+        }
+
         let mut findings = Vec::new();
-
-        if !target.exists() {
-            return Ok(findings);
-        }
-
-        if target.is_file() {
-            if let Ok(metadata) = target.metadata() {
-                if metadata.len() <= MAX_FILE_SIZE_BYTES && !Self::is_binary_file(target) {
-                    if let Ok(content) = std::fs::read_to_string(target) {
-                        findings.extend(self.scan_file_content(target, &content));
-                    }
-                }
-            }
-            return Ok(findings);
-        }
-
         let walker = WalkDir::new(target)
             .follow_links(false)
             .into_iter()
@@ -155,23 +167,20 @@ impl SecretScanner for SecretEngine {
                     || file_name == "vendor")
             });
 
-        for entry in walker.filter_map(|e| e.ok()) {
-            let path = entry.path();
-            if path.is_file() {
-                if let Ok(metadata) = entry.metadata() {
-                    if metadata.len() > MAX_FILE_SIZE_BYTES {
-                        continue;
-                    }
-                }
+        for entry in walker {
+            let entry = entry.map_err(|err| {
+                SecretError::Io(std::io::Error::other(format!(
+                    "failed to traverse '{}': {}",
+                    target.display(),
+                    err
+                )))
+            })?;
 
-                if Self::is_binary_file(path) {
-                    continue;
-                }
-
-                if let Ok(content) = std::fs::read_to_string(path) {
-                    findings.extend(self.scan_file_content(path, &content));
-                }
+            // Directory-entry type is derived without following symlinks.
+            if !entry.file_type().is_file() {
+                continue;
             }
+            findings.extend(self.scan_file_on_disk(entry.path())?);
         }
 
         Ok(findings)

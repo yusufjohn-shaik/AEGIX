@@ -3,7 +3,7 @@
 use crate::error::ApiError;
 use crate::fuzzer::DefaultApiFuzzer;
 use crate::linter::DefaultApiLinter;
-use crate::models::{ApiAuditReport, ApiConfig, ApiSpec};
+use crate::models::{ApiAuditReport, ApiConfig, ApiFinding, ApiSpec};
 use crate::parser::parse_spec_file;
 use crate::schemathesis::SchemathesisRunner;
 use crate::traits::{ApiFuzzer, ApiLinter, ApiScanner};
@@ -34,6 +34,19 @@ impl ApiEngine {
             linter: Arc::new(DefaultApiLinter::new()),
             fuzzer: Arc::new(DefaultApiFuzzer::new()),
         }
+    }
+
+    /// Canonical fingerprint matching the location fields written to SARIF.
+    pub fn canonical_fingerprint(spec_path: &str, finding: &ApiFinding) -> String {
+        let mut result = SarifResult::new(&finding.rule_id, finding.severity, "");
+        result.add_location(
+            spec_path,
+            finding.line_hint.unwrap_or(1),
+            Some(1),
+            None,
+            None,
+        );
+        result.fingerprint()
     }
 
     /// Convert an ApiAuditReport into OASIS SARIF v2.1.0 telemetry.
@@ -189,26 +202,17 @@ impl ApiScanner for ApiEngine {
             findings.extend(st_findings);
         }
 
-        // Filter against baseline snapshot if configured
+        // Filter against baseline snapshot if configured. A baseline that was
+        // requested but cannot be loaded is a scan failure, never a silent
+        // "no suppression" pass.
         if let Some(ref baseline_path) = config.baseline_path {
-            if baseline_path.exists() {
-                if let Ok(baseline) = AegixBaseline::load_from_path(baseline_path) {
-                    info!(
-                        "Filtering API findings against baseline snapshot ({} known items)...",
-                        baseline.fingerprints.len()
-                    );
-                    findings.retain(|f| {
-                        // Compute fingerprint for finding
-                        let mut hasher = sha2::Sha256::default();
-                        use sha2::Digest;
-                        hasher.update(f.rule_id.as_bytes());
-                        hasher.update(spec_path_str.as_bytes());
-                        hasher.update(f.line_hint.unwrap_or(1).to_string().as_bytes());
-                        let hash_hex = format!("{:x}", hasher.finalize());
-                        !baseline.contains(&hash_hex)
-                    });
-                }
-            }
+            let baseline = AegixBaseline::load_from_path(baseline_path)?;
+            info!(
+                "Filtering API findings against baseline snapshot ({} known items)...",
+                baseline.fingerprints.len()
+            );
+            findings
+                .retain(|f| !baseline.contains(&Self::canonical_fingerprint(&spec_path_str, f)));
         }
 
         // Deduplicate findings by rule_id + path + method

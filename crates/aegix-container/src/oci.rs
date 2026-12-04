@@ -21,6 +21,11 @@ use std::io::Read;
 
 const BLOCK_SIZE: usize = 512;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024; // 16 MB max
+/// Total decompressed tar payload bytes accepted from one archive. Bounds
+/// gzip bombs and absurd tar size fields while allowing real image layers.
+const MAX_TOTAL_TAR_DATA_BYTES: u64 = 4 * 1024 * 1024 * 1024; // 4 GiB
+/// Largest single tar entry we will skip over or retain metadata from.
+const MAX_TAR_ENTRY_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GiB
 
 /// Daemonless OCI / Docker layer inspector.
 #[derive(Clone, Debug, Default)]
@@ -170,6 +175,7 @@ impl OciInspector {
     ) -> Result<Vec<ContainerPackage>, ContainerError> {
         let mut packages = Vec::new();
         let mut header = [0u8; BLOCK_SIZE];
+        let mut total_data_bytes: u64 = 0;
 
         loop {
             let bytes_read = match reader.read_exact(&mut header) {
@@ -194,9 +200,43 @@ impl OciInspector {
             // Enforce Zip-Slip check immediately
             Self::validate_path(&full_path)?;
 
-            let size = Self::parse_octal(&header[124..136]);
+            let size = Self::parse_octal(&header[124..136]) as u64;
             let typeflag = header[156];
-            let data_blocks_len = size.div_ceil(BLOCK_SIZE) * BLOCK_SIZE;
+
+            if size > MAX_TAR_ENTRY_BYTES {
+                return Err(ContainerError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "tar entry '{}' declares {} bytes, exceeding the per-entry limit",
+                        full_path, size
+                    ),
+                )));
+            }
+
+            let data_blocks_len = size
+                .div_ceil(BLOCK_SIZE as u64)
+                .checked_mul(BLOCK_SIZE as u64)
+                .ok_or_else(|| {
+                    ContainerError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "tar entry size overflow",
+                    ))
+                })?;
+
+            total_data_bytes = total_data_bytes
+                .checked_add(data_blocks_len)
+                .ok_or_else(|| {
+                    ContainerError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "tar archive data size overflow",
+                    ))
+                })?;
+            if total_data_bytes > MAX_TOTAL_TAR_DATA_BYTES {
+                return Err(ContainerError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "tar archive exceeds the total decompressed data limit",
+                )));
+            }
 
             let norm_path = full_path.trim_start_matches("./");
 
@@ -207,12 +247,12 @@ impl OciInspector {
 
             if (is_apk || is_dpkg)
                 && (typeflag == b'0' || typeflag == 0)
-                && size <= MAX_MANIFEST_BYTES
+                && size <= MAX_MANIFEST_BYTES as u64
             {
-                let mut data_buf = vec![0u8; size];
+                let mut data_buf = vec![0u8; size as usize];
                 reader.read_exact(&mut data_buf)?;
 
-                let padding = data_blocks_len - size;
+                let padding = (data_blocks_len - size) as usize;
                 if padding > 0 {
                     let mut pad_buf = vec![0u8; padding];
                     reader.read_exact(&mut pad_buf)?;
@@ -227,12 +267,12 @@ impl OciInspector {
                 }
             } else {
                 // Discard data blocks without storing in memory
-                let mut discarded = 0;
+                let mut discarded: u64 = 0;
                 let mut discard_buf = [0u8; 4096];
                 while discarded < data_blocks_len {
-                    let to_read = (data_blocks_len - discarded).min(4096);
+                    let to_read = (data_blocks_len - discarded).min(4096) as usize;
                     reader.read_exact(&mut discard_buf[..to_read])?;
-                    discarded += to_read;
+                    discarded += to_read as u64;
                 }
             }
         }

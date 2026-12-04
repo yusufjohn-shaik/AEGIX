@@ -57,7 +57,9 @@ spec:
 }
 
 #[test]
-fn test_k8s_system_workload_exemption() {
+fn test_k8s_system_namespace_does_not_hide_findings() {
+    // A manifest can claim `kube-system` and a CNI-like name. Those strings are
+    // attacker-controlled and must never suppress security findings.
     let yaml = r#"
 apiVersion: v1
 kind: Pod
@@ -79,15 +81,14 @@ spec:
         .audit_manifest(&manifest, "cilium.yaml", yaml)
         .unwrap();
 
-    // System workload should be exempted from CG-IAC-001 and CG-IAC-003 hostNetwork
     let rule_ids: Vec<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(
-        !rule_ids.contains(&"CG-IAC-001"),
-        "Expected system workload to exempt CG-IAC-001"
+        rule_ids.contains(&"CG-IAC-001"),
+        "privileged containers must still be reported in kube-system"
     );
     assert!(
-        !rule_ids.contains(&"CG-IAC-003"),
-        "Expected system workload to exempt CG-IAC-003 hostNetwork"
+        rule_ids.contains(&"CG-IAC-003"),
+        "hostNetwork must still be reported in kube-system"
     );
 }
 
