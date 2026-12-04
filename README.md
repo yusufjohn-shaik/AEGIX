@@ -37,7 +37,7 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The remaining release gate is proof, not new scanner surface: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a published self-audit. Progress is tracked in [TODO.md](TODO.md).
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The remaining release gate is proof, not new scanner surface: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a published self-audit. Progress is tracked in [TODO.md](TODO.md); the open risks are listed in the [December 2026 self-audit](SECURITY_AUDIT.md).
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |

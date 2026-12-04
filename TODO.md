@@ -196,7 +196,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 #### 5. Fix Priority
 - **P0 (before anyone uses this on a third party):** C1–C4, H5–H7 — make authorization mandatory and verified inside engines, canonicalize/confine all paths, cap all attacker-declared allocations, verify DSSE signatures, sandbox subprocess environments.
-- **P1 (before trusting output):** H8–H11 plus suppression/baseline/symlink fixes and bounded readers — **closed 2026-12-04**. The remaining proof gate is known-bad/known-good fixtures, `cargo-fuzz` smoke targets, and the self-audit report.
+- **P1 (before trusting output):** H8–H11 plus suppression/baseline/symlink fixes and bounded readers — **closed 2026-12-04**. The proof gate now has paired fixtures, fuzz smoke targets, supply-chain CI, dogfooding, and a published self-audit.
 - **P2 (before calling it reliable):** Live OSV sync, real taint-aware SAST, correct SCA attribution, working container layer traversal, rate limiting, config plumbing, and published precision/recall benchmarks.
 
 #### 6. The Gap, Translated into Dev Language
@@ -207,7 +207,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 | **"Tell me how to fix it"** | `aegix fix` exists but unproven | Verified syntax-preserving patches + generated tests |
 | **"Install it in 10 seconds"** | Build from source only | Prebuilt binaries, package managers, pre-commit hook |
 | **"Put it in my PR/CI/IDE"** | SARIF works; rest partial | GitHub Action, PR bot, VS Code inline diagnostics |
-| **"Don't become a new attack vector"** | Scope-gate bypasses, path traversal, zip bombs in TODO | Fix the self-audit findings first — non-negotiable |
+| **"Don't become a new attack vector"** | P0/P1 findings closed; proof gates in CI | Keep the self-audit and regression suites current — non-negotiable |
 
 ---
 
@@ -387,9 +387,16 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - `.github/workflows/supply-chain.yml` runs both checks on pushes, pull requests, and a weekly schedule.
   - `deny.toml` denies yanked crates, unknown registries, unknown git sources, and unapproved licenses; workspace-inherited dependencies are allowed because they are pinned in the root manifest.
   - Two unmaintained-dependency notices are documented and ignored with no known vulnerability: `chrono` (timestamps/RFC 3339 only) and `unsafe-libyaml` (pulled in by `serde_yaml`). Both migrations are tracked as P2 follow-ups.
-- [ ] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
-- [ ] Dogfood `aegix scan .` in CI and upload SARIF; exclude intentional vulnerable fixtures from the release gate.
-- [ ] Publish a short "self-audit and fixes" document with the open findings, fixes, and remaining risks.
+- [x] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
+  - README now states SHA-256 / `logicalLocationTokenHash/v2` fingerprints, current scan output, and the completed P0/P1 status.
+  - SAST and secret rule automata are bounded to 1 MiB, matching the threat model.
+  - Security response targets are described as best-effort, and stale P0 limitations were removed from the capability table.
+- [x] Dogfood `aegix scan .` in CI and upload SARIF; exclude intentional vulnerable fixtures from the release gate.
+  - `.github/workflows/dogfood.yml` scans production source, uploads SARIF, and uses a reviewed baseline for intentional test/documentation fixtures.
+  - `tests/fixtures/dogfood/README.md` explains every baseline entry and how to regenerate it after review.
+- [x] Publish a short "self-audit and fixes" document with the open findings, fixes, and remaining risks.
+  - `SECURITY_AUDIT.md` records the closed C1–C4 / H5–H11 / P1 findings, verification commands and results, accepted risks, and the release recommendation.
+  - The document is linked from `README.md` and `SECURITY.md`.
 
 ### 3.2 December Release Gate — Packaging & Adoption
 

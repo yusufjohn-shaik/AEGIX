@@ -1,0 +1,42 @@
+name: Dogfood Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  dogfood:
+    name: Scan Aegix with Aegix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build CLI
+        run: cargo build --release -p aegix-cli
+
+      - name: Run Self-Scan
+        run: |
+          ./target/release/aegix scan . \
+            --exclude tests \
+            --exclude target \
+            --exclude fuzz \
+            --no-container \
+            --baseline tests/fixtures/dogfood/aegix-self.baseline.json \
+            --format sarif > aegix-self.sarif
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: aegix-self.sarif
+          category: aegix-self

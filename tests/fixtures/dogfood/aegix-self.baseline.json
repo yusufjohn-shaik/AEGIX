@@ -1,0 +1,318 @@
+{
+  "version": "2.0.0",
+  "tool": "Aegix v0.9.0",
+  "generatedAt": "2026-12-04T15:48:00.208774204+00:00",
+  "totalFindings": 44,
+  "fingerprints": [
+    "05b8e1e998d1d85a28670a79cca0debd025dd8d4428a9ad4a9d5ccb12a3a36c8",
+    "0c60efb3ed67f64d9ddda9676fb0d1b74eef08cc30298e7532ed412694e61fea",
+    "0caae8021f35b5f3a81b491e3c59418c0190cfd49e1dad006bfc5527943569d0",
+    "152f040076eb1d137f92028faa83a15a9d5f7d5832df7b72800a46e8cf66bde4",
+    "1a6606e532b6b57458298e9cd53c1eba6e9f6006f718e860f598c6640a639f60",
+    "1f4c93474d649fcaad2bc41081f307f084989335c56844b0284af38d9b610e68",
+    "25abc53850c5f85f3159cf6eaba312ee4cb8895714ba41da50432cbf744ea49d",
+    "2acf847f0667a4e4e8c6444d014238ea31734a415495d894199cdd4afa019ccd",
+    "2bd527babd385c93fbd9664fe216c74e749e13ee8e15a7c1dd857a307f07e520",
+    "41a619f3ed83f72510de251edbf2ea7c2c004bb2ff13ebf57d2b4085142ac134",
+    "453c228e5ada7e4cb6042bab1dc5c1dee9aa5ed2c6fcdd9a6e8e2caa983b8fa1",
+    "4a97bd0489b308c260e890e36dd63efb6b354d774e3ef9b85b8688655492d80f",
+    "4b5b779a85525994814db742e6f59ebf60202bb246786a7f22377858a7ab486e",
+    "4ba30a965b8afcc0e6400b7aa0950261eb14bd968f832c7a93c8a29d5cbd7315",
+    "520167b3ce02aea186dc8fa30b9ca7e2504940892122ea18100610f457611711",
+    "66532c390418693d8c652e2ef99c5b3e79a7c86aebd3525beaea1ddfe1766c84",
+    "68dbd8e843b0208613b31a4151f254ee5fd3ed830bf18d1fe9dfc0c46c580335",
+    "736cd15fcf1158814bd906c04de406f32c40a0827b2e3f75728d62a758270d5f",
+    "7381f532734549598f88468f082bb99e2e34112f198b20b8309e1ab52c29b31f",
+    "7387150465f0a8128aa36c56f3b5c0692019816bb8b204a8bc91e3027d1114bd",
+    "76ed4c1a29f8434d24e8b71f20e2b718b0345d1515aa16ad185f2e6a575b598e",
+    "8053304742215e71ac96341d98be31c9c9472e878175ea288228d11d7d32296b",
+    "80c2a4956c84a25c6d0a0213ee40be89d0d842d382e914003bc5c93fd8b5f11d",
+    "899437296978b09ff83ac662529b5ccabb150419ceb6e6e2f91aa28799fe9219",
+    "913dd1bc5edf471af88f3a5645a955a0868676d628035a8e5bc36bd75e16a3a1",
+    "92bf9d90bf42209fd18f7f4047e8a71c57f760af3224eb8c20042b983e764cf4",
+    "93b6e75c8e5d9388b52857a18f4938c5d62f0d49c30904efb0615ddd0695ec74",
+    "9697e8b7e2ed14eea2b5c0bc8a8d5b496034bc60ecbb82b6573b2a74d68abf0a",
+    "a22aa52586fd88a4673ffac3abe393555dda908d098c5e4ac98d9c9b07dde62a",
+    "ab1fb9cbe0f33148d1a63ed6fc6f4aac1b6e395d348d6e375fd6397dd4c1b590",
+    "b31e7e64683337ddf07e938acaf4ad231b6b04622a694986b053ed092ffbad32",
+    "b8042ad4ee8e36a02ac899f4282998b578af401c627f2db60f0a5fe986beb3c6",
+    "baec4628f57d38dc36861e01b05e4342ccc0c29bf3d4a348dbc549503c638fa0",
+    "c090ebd48a9b06f89fdd8ef0342aac9b168e4ee86c1f1f36120c9aaee946ce16",
+    "c3b5f32ae8175c3bf6abeceaea46956474339dc18bd0c3130e738abd87a380b0",
+    "cd6291bce77db9892aa9a5f41344d491fe0b46c329b3a44b9d1ed3122f806be7",
+    "cfbce087c0c57f97a674009b425f99f1e00b140cd81e39406990a286744859e7",
+    "d13f962bfe065b3210ef70a33137d59302449cd6bbc774af78fc978652d93162",
+    "dcd7576208dda4a625111158800c6fd37e899ecc7534b054304a17c26a0be4f3",
+    "eadcdbfc95a3b5328e62ea07cb3867cb4511db0430f0fe9036f541ec060aef2d",
+    "ed8581ce293ee5efa2449fd0e843a8ac114ac5e13ba19778fc247b16824da717",
+    "ee1a63b98dc23ed024a0a3a520150c2a9483040f838618fee3d08f0b480d3773",
+    "f8c2e9370c030c03b3c9e40f4313d7a9c18ac49984da4152abfb6aaaa9adb965",
+    "ff12cdedfb2eb2d717e9bd2eafa704f72b4fc37b3f0505480efb1f5fe43f5b9f"
+  ],
+  "findings": [
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "4ba30a965b8afcc0e6400b7aa0950261eb14bd968f832c7a93c8a29d5cbd7315",
+      "location": "./crates/aegix-api/src/fuzzer.rs:346",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "93b6e75c8e5d9388b52857a18f4938c5d62f0d49c30904efb0615ddd0695ec74",
+      "location": "./crates/aegix-api/src/fuzzer.rs:346",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "c090ebd48a9b06f89fdd8ef0342aac9b168e4ee86c1f1f36120c9aaee946ce16",
+      "location": "./crates/aegix-api/src/fuzzer.rs:346",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "eadcdbfc95a3b5328e62ea07cb3867cb4511db0430f0fe9036f541ec060aef2d",
+      "location": "./crates/aegix-api/src/fuzzer.rs:346",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "66532c390418693d8c652e2ef99c5b3e79a7c86aebd3525beaea1ddfe1766c84",
+      "location": "./crates/aegix-core/src/suppression.rs:327",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "f8c2e9370c030c03b3c9e40f4313d7a9c18ac49984da4152abfb6aaaa9adb965",
+      "location": "./crates/aegix-core/src/suppression.rs:339",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "0caae8021f35b5f3a81b491e3c59418c0190cfd49e1dad006bfc5527943569d0",
+      "location": "./crates/aegix-dist/src/manifest.rs:260",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "41a619f3ed83f72510de251edbf2ea7c2c004bb2ff13ebf57d2b4085142ac134",
+      "location": "./crates/aegix-dist/src/manifest.rs:260",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "cfbce087c0c57f97a674009b425f99f1e00b140cd81e39406990a286744859e7",
+      "location": "./crates/aegix-fix/src/lib.rs:89",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "25abc53850c5f85f3159cf6eaba312ee4cb8895714ba41da50432cbf744ea49d",
+      "location": "./crates/aegix-fix/src/lib.rs:131",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "520167b3ce02aea186dc8fa30b9ca7e2504940892122ea18100610f457611711",
+      "location": "./crates/aegix-fix/src/lib.rs:172",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "baec4628f57d38dc36861e01b05e4342ccc0c29bf3d4a348dbc549503c638fa0",
+      "location": "./crates/aegix-fix/src/lib.rs:239",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "8053304742215e71ac96341d98be31c9c9472e878175ea288228d11d7d32296b",
+      "location": "./crates/aegix-fix/src/lib.rs:286",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "d13f962bfe065b3210ef70a33137d59302449cd6bbc774af78fc978652d93162",
+      "location": "./crates/aegix-fix/src/lib.rs:493",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "76ed4c1a29f8434d24e8b71f20e2b718b0345d1515aa16ad185f2e6a575b598e",
+      "location": "./crates/aegix-fix/src/lib.rs:505",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "1a6606e532b6b57458298e9cd53c1eba6e9f6006f718e860f598c6640a639f60",
+      "location": "./crates/aegix-fix/src/lib.rs:528",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "dcd7576208dda4a625111158800c6fd37e899ecc7534b054304a17c26a0be4f3",
+      "location": "./crates/aegix-fix/src/lib.rs:551",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "a22aa52586fd88a4673ffac3abe393555dda908d098c5e4ac98d9c9b07dde62a",
+      "location": "./crates/aegix-fix/src/lib.rs:689",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "4b5b779a85525994814db742e6f59ebf60202bb246786a7f22377858a7ab486e",
+      "location": "./crates/aegix-fix/src/lib.rs:710",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "ed8581ce293ee5efa2449fd0e843a8ac114ac5e13ba19778fc247b16824da717",
+      "location": "./crates/aegix-fix/src/lib.rs:136",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "ee1a63b98dc23ed024a0a3a520150c2a9483040f838618fee3d08f0b480d3773",
+      "location": "./crates/aegix-fix/src/lib.rs:347",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "b8042ad4ee8e36a02ac899f4282998b578af401c627f2db60f0a5fe986beb3c6",
+      "location": "./crates/aegix-fix/src/lib.rs:389",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "ab1fb9cbe0f33148d1a63ed6fc6f4aac1b6e395d348d6e375fd6397dd4c1b590",
+      "location": "./crates/aegix-fix/src/lib.rs:410",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "7387150465f0a8128aa36c56f3b5c0692019816bb8b204a8bc91e3027d1114bd",
+      "location": "./crates/aegix-fix/src/lib.rs:578",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "2bd527babd385c93fbd9664fe216c74e749e13ee8e15a7c1dd857a307f07e520",
+      "location": "./crates/aegix-fix/src/lib.rs:625",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-CMDI-001",
+      "fingerprint": "ff12cdedfb2eb2d717e9bd2eafa704f72b4fc37b3f0505480efb1f5fe43f5b9f",
+      "location": "./crates/aegix-fix/src/lib.rs:729",
+      "message": "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "cd6291bce77db9892aa9a5f41344d491fe0b46c329b3a44b9d1ed3122f806be7",
+      "location": "./crates/aegix-fix/src/test_gen/go.rs:46",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "b31e7e64683337ddf07e938acaf4ad231b6b04622a694986b053ed092ffbad32",
+      "location": "./crates/aegix-fix/src/test_gen/go.rs:46",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "05b8e1e998d1d85a28670a79cca0debd025dd8d4428a9ad4a9d5ccb12a3a36c8",
+      "location": "./crates/aegix-fix/src/test_gen/javascript.rs:44",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "1f4c93474d649fcaad2bc41081f307f084989335c56844b0284af38d9b610e68",
+      "location": "./crates/aegix-fix/src/test_gen/javascript.rs:44",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "453c228e5ada7e4cb6042bab1dc5c1dee9aa5ed2c6fcdd9a6e8e2caa983b8fa1",
+      "location": "./crates/aegix-fix/src/test_gen/javascript.rs:44",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "152f040076eb1d137f92028faa83a15a9d5f7d5832df7b72800a46e8cf66bde4",
+      "location": "./crates/aegix-fix/src/test_gen/python.rs:356",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "9697e8b7e2ed14eea2b5c0bc8a8d5b496034bc60ecbb82b6573b2a74d68abf0a",
+      "location": "./crates/aegix-fix/src/test_gen/python.rs:356",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "92bf9d90bf42209fd18f7f4047e8a71c57f760af3224eb8c20042b983e764cf4",
+      "location": "./crates/aegix-fix/src/test_gen/python.rs:356",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "68dbd8e843b0208613b31a4151f254ee5fd3ed830bf18d1fe9dfc0c46c580335",
+      "location": "./crates/aegix-fix/src/test_gen/python.rs:356",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "7381f532734549598f88468f082bb99e2e34112f198b20b8309e1ab52c29b31f",
+      "location": "./crates/aegix-fix/src/test_gen/rust.rs:50",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "913dd1bc5edf471af88f3a5645a955a0868676d628035a8e5bc36bd75e16a3a1",
+      "location": "./crates/aegix-fix/src/test_gen/rust.rs:50",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "c3b5f32ae8175c3bf6abeceaea46956474339dc18bd0c3130e738abd87a380b0",
+      "location": "./crates/aegix-mcp/src/executor/facade.rs:796",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-SQLI-001",
+      "fingerprint": "4a97bd0489b308c260e890e36dd63efb6b354d774e3ef9b85b8688655492d80f",
+      "location": "./crates/aegix-mcp/src/executor/facade.rs:802",
+      "message": "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "0c60efb3ed67f64d9ddda9676fb0d1b74eef08cc30298e7532ed412694e61fea",
+      "location": "./crates/aegix-mcp/src/executor/facade.rs:846",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-PATH-001",
+      "fingerprint": "80c2a4956c84a25c6d0a0213ee40be89d0d842d382e914003bc5c93fd8b5f11d",
+      "location": "./crates/aegix-mcp/src/executor/facade.rs:846",
+      "message": "Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths."
+    },
+    {
+      "ruleId": "CG-CRYP-001",
+      "fingerprint": "736cd15fcf1158814bd906c04de406f32c40a0827b2e3f75728d62a758270d5f",
+      "location": "./crates/aegix-sast/src/rules/builtin.rs:68",
+      "message": "Broken or cryptographically weak hashing algorithm (MD5/SHA1) detected. Upgrade to SHA-256, SHA-3, or BLAKE3."
+    },
+    {
+      "ruleId": "CG-CRYP-001",
+      "fingerprint": "2acf847f0667a4e4e8c6444d014238ea31734a415495d894199cdd4afa019ccd",
+      "location": "./crates/aegix-sast/src/rules/builtin.rs:68",
+      "message": "Broken or cryptographically weak hashing algorithm (MD5/SHA1) detected. Upgrade to SHA-256, SHA-3, or BLAKE3."
+    },
+    {
+      "ruleId": "CG-SEC-GENERIC-001",
+      "fingerprint": "899437296978b09ff83ac662529b5ccabb150419ceb6e6e2f91aa28799fe9219",
+      "location": "./crates/aegix-fix/src/lib.rs:283",
+      "message": "Exposed Generic credential detected (sk_l******************ef) with Shannon entropy 4.42"
+    }
+  ]
+}

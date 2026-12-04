@@ -1,0 +1,159 @@
+# Aegix Self-Audit — December 2026
+
+**Status:** pre-1.0 self-assessment  
+**Date:** 2026-12-04  
+**Scope:** the Rust workspace in this repository, including the `aegix` CLI, the
+MCP server, all scanning engines, parsers, report generators, and CI workflows.
+
+This document records what was reviewed, what was fixed, what remains open, and
+what the project does **not** claim. It is a maintainer self-audit, not an
+independent penetration test or a certification.
+
+---
+
+## 1. Method
+
+The audit combined five kinds of evidence:
+
+1. **Manual review** of every trust boundary: untrusted source trees, lockfiles,
+   Dockerfiles, OCI tar archives, OpenAPI documents, SARIF input, CI workflow
+   files, mobile archives, and remote HTTP responses.
+2. **Adversarial regression tests** for each finding, including paired
+   known-bad / known-good fixtures under `tests/fixtures/rule-matrix/`.
+3. **Parser fuzz smoke targets** for Cargo.lock, npm lockfiles, Dockerfiles, and
+   OCI tar streams (`fuzz/`).
+4. **Supply-chain checks** with `cargo-audit` and `cargo-deny`, plus a license
+   and source policy in `deny.toml`.
+5. **Dogfooding**: Aegix scans its own production source in CI and uploads SARIF
+   to GitHub Code Scanning.
+
+The audit focused on the scanner as an attack surface, not only on the quality
+of its detections. A scanner that runs with repository access in CI must fail
+closed when input is malformed, oversized, or hostile.
+
+---
+
+## 2. Findings closed
+
+### 2.1 Critical findings
+
+| ID | Finding | Resolution |
+| :--- | :--- | :--- |
+| C1 | Network engines could run without a verified scope | Scope HMAC is mandatory in recon and DAST; loopback testing requires the explicit `--allow-localhost-unverified` escape hatch. |
+| C2 | OpenAPI `$ref` resolution could escape the spec directory or read unbounded data | References are canonicalized and confined to the spec root; all reads are bounded. |
+| C3 | DNS rebinding and incomplete bogon filtering | Pre-flight resolution, atomic IP pinning, fail-closed redirect validation, RFC 1918 / CGNAT / link-local / ULA / cloud-metadata rejection. |
+| C4 | MCP tools could read or write outside the workspace | Every path is canonicalized and confined to the workspace root; writes are opt-in and read-only is the default. |
+
+### 2.2 High findings
+
+| ID | Finding | Resolution |
+| :--- | :--- | :--- |
+| H5 | SLSA / DSSE provenance was parsed but not cryptographically verified | DSSE envelopes are verified against a configured trusted keyring; unverified provenance fails closed. |
+| H6 | Archive headers could drive unbounded allocations | ZIP, AXML, and OCI chunk headers have hard allocation ceilings and bounded streaming readers. |
+| H7 | Subprocesses inherited credentials and TLS flags were mapped incorrectly | Child environments are scrubbed; TLS-related flags are mapped explicitly. |
+| H8 | HTML reports could execute injected markup | All report fields are contextually escaped, including finding text and file paths. |
+| H9 | AST remediation could emit unsafe or syntactically invalid patches | Patches fail closed; unsupported constructs are left unchanged instead of guessed. |
+| H10 | Attack-path edges could be asserted without evidence | Graph edges require shared locations, endpoints, or explicit asset references; unverified edges are pruned. |
+| H11 | Redirect hops could escape DNS pinning and port scope | Every hop is re-resolved and re-validated; `authorized_ports` is covered by the scope HMAC. |
+
+### 2.3 Systemic P1 hardening
+
+The P1 pass closed the remaining trust issues found after the critical and high
+findings:
+
+- suppression and baseline fingerprint collisions;
+- symlink escapes in scan targets and file readers;
+- unbounded readers in SARIF, baseline, and configuration input;
+- UTF-8 boundary panics in text processing;
+- transport, archive, and network size and time bounds;
+- Kubernetes, IAM, and HCL metadata evasion;
+- supervisor shutdown and process-group safety;
+- scoring and graph truncation behavior;
+- terminal and Markdown control-character sanitization;
+- MCP false-assurance paths that reported success without doing the work.
+
+Every fix has a regression test. The paired rule matrix asserts exact rule IDs
+for known-bad inputs and zero findings for known-good inputs.
+
+---
+
+## 3. Verification results
+
+Run from the repository root on 2026-12-04:
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Formatting | `cargo fmt --all --check` | pass |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
+| Tests | `cargo test --workspace` | 430 passed, 0 failed |
+| Advisories / licenses / bans / sources | `cargo deny check` | pass |
+| RustSec audit | `cargo audit` | no vulnerabilities; two documented unmaintained notices |
+| Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
+| Dogfood | `aegix scan . --exclude tests --exclude target --exclude fuzz --no-container --baseline tests/fixtures/dogfood/aegix-self.baseline.json` | 0 new findings, 44 reviewed baseline entries suppressed |
+
+The fuzz targets compile locally and a CI workflow runs each for 60 seconds.
+They have not yet run long enough to make a coverage claim.
+
+---
+
+## 4. Open risks and accepted limitations
+
+These are known. They are not hidden behind a badge or a marketing claim.
+
+### 4.1 Supply chain
+
+- `chrono` is unmaintained (`RUSTSEC-2026-0543`). Aegix uses it only for UTC
+  timestamps and RFC 3339 parsing. Migration to `time` is tracked for v1.1.
+- `unsafe-libyaml` is unmaintained (`RUSTSEC-2024-0449`) and is pulled in by
+  `serde_yaml`. No known vulnerability affects Aegix's usage. Replacing the YAML
+  stack is tracked for v1.1.
+- The SCA engine ships an embedded advisory catalog. It does not yet sync live
+  OSV or GHSA data, so a dependency scan can be stale between releases.
+
+### 4.2 Detection quality
+
+- SAST rules are line-scoped regular expressions, not interprocedural taint
+  analysis. They can miss flows that cross functions or files, and they can
+  flag vulnerable-looking test data. The dogfood baseline documents the latter.
+- Secret detection uses pattern matching plus Shannon entropy. It does not
+  verify whether a credential is live.
+- Container scanning covers Dockerfiles and local OCI tar archives. It does not
+  yet traverse every registry-backed layer manifest.
+- DAST covers headers, exposure checks, reflection, and redirect handling. It is
+  not a full authenticated application fuzzer.
+
+### 4.3 Assurance
+
+- No independent third-party audit has been completed. The December budget is
+  $0–$100, so an external audit is a January-or-later item.
+- No SOC 2, ISO 27001, or similar certification is claimed.
+- Release artifacts are not yet signed, and there is no reproducible-build
+  attestation yet. Both are release-gate items.
+- The fuzz smoke job is a short regression check, not continuous fuzzing.
+
+### 4.4 Operational
+
+- Aegix is maintained by one person. Security response targets in `SECURITY.md`
+  are best-effort goals, not contractual SLAs.
+- The MCP server is stdio-only. A TCP transport is not implemented.
+- Windows is not a tested release target yet.
+
+---
+
+## 5. Release recommendation
+
+The P0 and P1 code-level findings are closed, the test and supply-chain gates
+pass, and the dogfood scan reports no new findings.
+
+**Recommendation:** proceed toward `v1.0.0` while keeping the release-gate rule
+in `DECEMBER_PLAN.md`: if a new P0 is discovered before the tag, delay the
+release. Do not describe this self-audit as an independent audit, and do not
+claim SOC 2 or ISO certification.
+
+The next assurance steps are:
+
+1. Run the fuzz smoke job in CI and record the results.
+2. Publish signed release artifacts and SHA-256 checksums.
+3. Commission an independent penetration test in January 2027.
+4. Replace the unmaintained `chrono` and YAML dependencies in v1.1.
+5. Add live OSV/GHSA synchronization with a resilient offline cache.

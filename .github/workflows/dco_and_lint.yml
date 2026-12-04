@@ -72,8 +72,15 @@ jobs:
       - name: Build Aegix Release Binary
         run: cargo build --release -p aegix-cli
 
-      - name: Dogfooding Self-Scan (Aegix SAST on Workspace)
-        run: ./target/release/aegix scan . --format terminal
+      - name: Dogfooding Self-Scan (Aegix on Workspace)
+        run: |
+          ./target/release/aegix scan . \
+            --exclude tests \
+            --exclude target \
+            --exclude fuzz \
+            --no-container \
+            --baseline tests/fixtures/dogfood/aegix-self.baseline.json \
+            --format terminal
 
       - name: Verify SARIF Telemetry Generation
         run: ./target/release/aegix scan tests/fixtures/vulnerable-app --format sarif > sarif-report.json

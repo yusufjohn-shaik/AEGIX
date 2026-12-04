@@ -13,6 +13,9 @@ We provide security patches, updates, and vulnerability disclosures for the foll
 | `v0.9.x` (Current Main) | ✅ | Active - 24h triage target, 30-day fix target |
 | `< v0.9.0` (Development) | ❌ | Superseded by `v0.9.x` |
 
+The current maintainer self-assessment, including accepted risks and open
+limitations, is published in [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+
 ---
 
 ## 2. Reporting a Vulnerability
