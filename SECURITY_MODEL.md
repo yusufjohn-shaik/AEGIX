@@ -57,7 +57,7 @@ A security scanner running with elevated repository access in CI must not become
 ### 2. Regular Expression DoS (ReDoS) Immunity
 - All pattern matching uses the Rust `regex` crate, which compiles regular expressions into non-backtracking Deterministic Finite Automata (DFA).
 - Evaluation runs in linear time $O(n)$ relative to input length, mathematically preventing algorithmic complexity exhaustion attacks.
-- Compiled automata enforce strict 1 MB size limits (`size_limit(1024 * 1024)`).
+- SAST, secret, and DAST rule matchers compile with a 1 MB automaton size limit (`size_limit(1024 * 1024)`), so a malformed rule cannot allocate an unbounded DFA.
 
 ### 3. DNS Rebinding TOCTOU & SSRF Protection
 - **Pre-Flight Host Validation:** Targets and redirect hops are resolved and validated against the Scope Gate before any network connection is opened.

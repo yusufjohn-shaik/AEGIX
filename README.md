@@ -37,13 +37,13 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server.
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`) and High-severity findings `H5`–`H11` are closed, covering DSSE/SLSA signature verification, archive allocation bounds, subprocess isolation, HTML report escaping, AST fix synthesis, DNS pinning, and evidence-grounded attack-path correlation. Remaining Phase 0 work is the medium/systemic P1 items tracked in [TODO.md](TODO.md) ahead of general production release.
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The remaining release gate is proof, not new scanner surface: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a published self-audit. Progress is tracked in [TODO.md](TODO.md).
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
 | **Legal & Safe Harbor** | Module 01 | **IMPLEMENTED ✅** | Apache 2.0, Statutory Safe Harbor, DCO Gate, OpenSSF Scorecard workflow |
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
-| **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 fingerprints, baselines & inline suppressions |
+| **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
 | **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
 | **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
 | **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
@@ -69,10 +69,10 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 
 Aegix is a vulnerability intelligence and autonomous remediation platform written in pure, safe Rust:
 
-1. **Zero Runtime Dependencies:** No Python, JVM, or Node.js runtime required. Compiles to a single static, sandboxed binary.
+1. **Zero Runtime Dependencies:** No Python, JVM, or Node.js runtime required. Compiles to a single self-contained binary.
 2. **Linear-Time DFA Matching:** Uses non-backtracking regular expression automata (`regex` crate) with explicit DFA size limits to avoid ReDoS worst-case behavior.
 3. **Fail-Closed Scope Gate:** Network and dynamic scanning engines strictly require pre-flight cryptographic Proof-of-Authorization (`.security-scope.yaml`) and enforce atomic IP pinning on every redirect hop to defeat DNS rebinding TOCTOU attacks.
-4. **Universal SARIF v2.1.0 Data Bus:** Emits standard OASIS SARIF telemetry with deterministic BLAKE3 partial fingerprints (`logicalLocationTokenHash/v1`) to prevent duplicate alerts across commits and CI runs.
+4. **Universal SARIF v2.1.0 Data Bus:** Emits standard OASIS SARIF telemetry with deterministic SHA-256 partial fingerprints (`logicalLocationTokenHash/v2`) to prevent duplicate alerts across commits and CI runs. Fingerprints are always recomputed from local fields, so an imported SARIF file cannot forge a baseline match.
 5. **AI Agent Native:** Built to expose tools to modern AI coding assistants via the Model Context Protocol (MCP).
 
 ---
@@ -133,27 +133,36 @@ Aegix includes a test fixture application so you can test vulnerability discover
 
 **Terminal Output:**
 ```text
-🛡️  Aegix SAST Engine v0.9.0
+🛡️  Aegix Scanner v0.9.0
 Target: tests/fixtures/vulnerable-app
 Workspace: .
 --------------------------------------------------------------------------------
-Found 5 vulnerability alert(s):
+Found 6 security alert(s):
 
 🔴 ERROR [CG-SQLI-001] tests/fixtures/vulnerable-app/app.py:9:14
-   └── Potential SQL injection via raw string interpolation or concatenation.
-   └── Fingerprint: 7685d4d6b246a416
+   └── Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements.
+   └── Confidence: High
+   └── Fingerprint: a1b979305fb2d924
 🟡 WARN  [CG-CRYP-001] tests/fixtures/vulnerable-app/app.py:17:12
-   └── Broken or cryptographically weak hashing algorithm (MD5/SHA1) detected.
-   └── Fingerprint: 0aea6a26a7d94cf4
+   └── Broken or cryptographically weak hashing algorithm (MD5/SHA1) detected. Upgrade to SHA-256, SHA-3, or BLAKE3.
+   └── Confidence: Medium
+   └── Fingerprint: a0edd349a0c2c693
 🔴 ERROR [CG-SECR-001] tests/fixtures/vulnerable-app/config.py:5:22
-   └── Hardcoded cryptographic secret or API token detected in source code.
-   └── Fingerprint: df1e1849a29a4d76
+   └── Hardcoded cryptographic secret or API token detected in source code. Store secrets in environment variables or a secret vault.
+   └── Confidence: High
+   └── Fingerprint: 2a78d5ec91795e5c
 🔴 ERROR [CG-CMDI-001] tests/fixtures/vulnerable-app/handler.js:9:5
-   └── Potential OS command injection via unescaped string in command invocation.
-   └── Fingerprint: e582c30c13821add
+   └── Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs.
+   └── Confidence: High
+   └── Fingerprint: 693031b444463c91
 🟡 WARN  [CG-PATH-001] tests/fixtures/vulnerable-app/handler.js:21:34
-   └── Potential directory traversal via unvalidated relative path sequence.
-   └── Fingerprint: 874987e8a2b5586e
+   └── Potential directory traversal via unvalidated relative path sequence. Sanitize and canonicalize file paths.
+   └── Confidence: Medium
+   └── Fingerprint: d7792d492f7d76a3
+🔴 ERROR [CG-SEC-AWS-001] tests/fixtures/vulnerable-app/config.py:5:22
+   └── Exposed AWS credential detected (AKIA**************LE) with Shannon entropy 3.68
+   └── Confidence: High
+   └── Fingerprint: 5012f62543b574f6
 --------------------------------------------------------------------------------
 ```
 

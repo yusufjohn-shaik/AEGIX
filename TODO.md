@@ -334,22 +334,22 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   | Secret detection | `aegix scan --secrets-only` | Shannon entropy + provider patterns (AWS, GitHub, Stripe, OpenAI, Slack, PEM); masking | No safe liveness verification yet |
   | SCA & SBOM | `aegix audit` | Cargo/npm lockfile parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching | Embedded advisory catalog only; no live OSV/GHSA sync |
   | Container | `aegix scan --container-only` | Dockerfile linter (8 rules); OCI/tar package discovery | Real OCI layer traversal incomplete |
-  | Network recon | `aegix recon` | HMAC scope gate, TCP scan, banner grab, Nmap adapter | Bogon filter incomplete (P0) |
-  | DAST | `aegix dast` | Security headers, sensitive endpoints, reflection, redirect validation, Nuclei adapter | Scope optional in some paths (P0) |
-  | API | `aegix api` | OpenAPI 3.0/3.1 & Swagger 2.0 lint, contract fuzzing, Schemathesis adapter | `$ref` containment (P0) |
+  | Network recon | `aegix recon` | HMAC scope gate, TCP scan, banner grab, Nmap adapter | TCP connect scan only; Nmap adapter requires the external binary |
+  | DAST | `aegix dast` | Security headers, sensitive endpoints, reflection, redirect validation, Nuclei adapter | No authenticated scan policy yet; Nuclei adapter requires the external binary |
+  | API | `aegix api` | OpenAPI 3.0/3.1 & Swagger 2.0 lint, contract fuzzing, Schemathesis adapter | Schemathesis adapter requires the external binary; no live spec fetching |
   | Cloud | `aegix cloud` | AWS/GCP/Azure config & IAM posture, CSPM/CIEM rules | Static config analysis; no live cloud API polling |
   | IaC | `aegix iac` | Kubernetes/Helm/Terraform static checks | HCL parser edge cases |
-  | Pipeline | `aegix pipeline` | GitHub Actions/GitLab CI audit, SLSA/DSSE parsing, artifact digest checks | DSSE signatures not verified yet (P0) |
-  | Mobile | `aegix mobile` | APK/IPA, AndroidManifest, Info.plist, entitlements, AXML/binary plist, MASVS/OWASP rules | Archive allocation caps (P0) |
+  | Pipeline | `aegix pipeline` | GitHub Actions/GitLab CI audit, SLSA/DSSE parsing, artifact digest checks | DSSE signatures are verified only against a configured trusted keyring |
+  | Mobile | `aegix mobile` | APK/IPA, AndroidManifest, Info.plist, entitlements, AXML/binary plist, MASVS/OWASP rules | Static analysis only; no dynamic instrumentation |
   | Threat modeling | `aegix threat` | SARIF → MITRE ATT&CK mapping, STRIDE, Navigator layer export | Quality depends on finding quality |
   | Attack graph | `aegix trace` | In-memory DAG, path risk, Mermaid/JSON/SARIF CodeFlow | Paths only as complete as ingested telemetry evidence |
   | Risk prioritization | `aegix risk` | CVSS × EPSS × reachability; Cargo metadata; call graph; offline EPSS; `--fail-on` | Short-name call resolution |
-  | Auto-fix | `aegix fix` | Tokenizer/AST patches, taint analysis, unified diff, test generation | Patch correctness (P0) |
-  | Reporting | `aegix report` | Posture score, compliance scorecards, HTML/JSON/terminal dashboard | HTML escaping (P0) |
+  | Auto-fix | `aegix fix` | Tokenizer/AST patches, taint analysis, unified diff, test generation | Patches fail closed; no published patch-correctness benchmark yet |
+  | Reporting | `aegix report` | Posture score, compliance scorecards, HTML/JSON/terminal dashboard | No PDF export; HTML is escaped but not template-customizable |
   | Distribution | `aegix dist`, `aegix update` | Deterministic archives, manifests, SHA-256/512, Homebrew/Debian/RPM/OCI metadata, atomic self-update with rollback | No signed release pipeline yet |
-  | MCP server | `aegix mcp` | 14 tools, JSON-RPC 2.0 stdio, prompts/resources | Workspace confinement (P0) |
+  | MCP server | `aegix mcp` | 14 tools, JSON-RPC 2.0 stdio, prompts/resources | stdio only; no TCP transport yet |
 
-- [ ] Add a "What Aegix does **not** do" section: no LLM/agent required; no AI reasoning; no live cloud API polling; no live OSV/GHSA sync; no real OCI layer traversal yet; no DSSE signature verification yet; no malware/AV; no runtime protection; no business-logic flaws; no distributed tracing; no auto-apply without human review.
+- [ ] Add a "What Aegix does **not** do" section: no LLM/agent required; no AI reasoning; no live cloud API polling; no live OSV/GHSA sync; no registry-based OCI layer traversal yet (local tar archives only); DSSE signatures are verified only when a trusted keyring is configured; no malware/AV; no runtime protection; no business-logic flaws; no distributed tracing; no auto-apply without human review.
 - [ ] Add an "Agent-optional architecture" diagram showing: CLI / CI / IDE / MCP agent → deterministic engines → SARIF/JSON/HTML.
 - [ ] Add a "Local-first data handling" statement: code does not leave the machine by default; network scans require explicit signed scope; telemetry is opt-in.
 - [ ] Rewrite the README around the capability matrix and honest limitations; remove stale demo output and stale module-status claims.

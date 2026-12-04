@@ -10,8 +10,8 @@ We provide security patches, updates, and vulnerability disclosures for the foll
 
 | Version | Supported | Security Patch Window |
 | :--- | :---: | :--- |
-| `v1.x` (Current Main) | ✅ | Active - 24h triage, 30-day fix cycle |
-| `< v1.0.0` (Development) | ✅ | Active during development roadmap |
+| `v0.9.x` (Current Main) | ✅ | Active - 24h triage target, 30-day fix target |
+| `< v0.9.0` (Development) | ❌ | Superseded by `v0.9.x` |
 
 ---
 
@@ -35,14 +35,14 @@ If GitHub Private Reporting is unavailable, send an email to the project maintai
 
 ## 3. Vulnerability Response Timeline (SLAs)
 
-We adhere to the following coordinated disclosure service level agreements:
+Aegix is currently maintained by one person. The following are best-effort targets, not contractual SLAs:
 
 | Milestone | Target Response Time | Action |
 | :--- | :---: | :--- |
 | **Acknowledgment** | **Within 24–48 hours** | The project maintainer will confirm receipt of your report. |
 | **Triage & Reproduction** | **Within 7 business days** | The maintainer will validate the flaw, assign a CVSS score, and classify severity. |
 | **Fix Development** | **Within 14 business days** | A patch addressing the issue will be developed in a private security branch. |
-| **Release & Disclosure** | **Within 30 calendar days** | A security advisory (CVE) will be issued and patch released simultaneously. |
+| **Release & Disclosure** | **Within 30 calendar days** | A security advisory and patch will be published together; a CVE will be requested where the project is eligible. |
 
 ---
 

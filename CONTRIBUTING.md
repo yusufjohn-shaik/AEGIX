@@ -69,7 +69,7 @@ Aegix is structured as a modular Cargo workspace under `crates/`:
 
 | Crate | CLI / Domain | Primary Responsibility |
 | :--- | :--- | :--- |
-| `crates/aegix-core` | Core Bus | Unified finding types, OASIS SARIF v2.1.0, OCSF v1.3.0, BLAKE3 fingerprints, baselines & suppressions |
+| `crates/aegix-core` | Core Bus | Unified finding types, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & suppressions |
 | `crates/aegix-cli` | `aegix` | Clap CLI binary, config wiring (Figment), command dispatch |
 | `crates/aegix-proc` | Internal | Bounded subprocess supervisor and environment isolation |
 | `crates/aegix-sast` | `aegix scan` | Linear-time DFA regex SAST scanner and workspace walker |

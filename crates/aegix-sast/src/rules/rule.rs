@@ -15,7 +15,13 @@
 //! Rule definitions and severity thresholds for static analysis scanning.
 
 use aegix_core::{Confidence, SarifLevel};
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
+
+/// Upper bound for a compiled rule automaton.
+///
+/// Rule patterns are small, so 1 MiB is generous while keeping a corrupt or
+/// malicious rule definition from allocating an unbounded DFA at startup.
+const RULE_DFA_SIZE_LIMIT: usize = 1024 * 1024;
 
 /// Definition of a single static analysis security rule.
 #[derive(Clone, Debug)]
@@ -49,7 +55,9 @@ impl SastRule {
         help_uri: impl Into<String>,
         cwe: impl Into<String>,
     ) -> Result<Self, regex::Error> {
-        let pattern = Regex::new(pattern_str)?;
+        let pattern = RegexBuilder::new(pattern_str)
+            .size_limit(RULE_DFA_SIZE_LIMIT)
+            .build()?;
         Ok(Self {
             id: id.into(),
             name: name.into(),
