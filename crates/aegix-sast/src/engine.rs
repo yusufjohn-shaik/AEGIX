@@ -47,52 +47,49 @@ impl NativeRuleEngine {
         &self.rules
     }
 
-    /// Calculate line number and column number from byte offset in text.
-    fn calculate_position(text: &str, byte_offset: usize) -> (usize, usize) {
-        let prefix = &text[..byte_offset];
-        let line = prefix.lines().count().max(1);
-        let col = match prefix.rfind('\n') {
-            Some(pos) => byte_offset - pos,
-            None => byte_offset + 1,
-        };
-        (line, col)
-    }
-
     /// Scan string content of a file against all registered rules.
+    ///
+    /// Matching is line-scoped. Running a rule over the whole file lets a
+    /// `SELECT` on one line and a `+` on another line combine into a false
+    /// positive, so each line is evaluated independently. Built-in rules are
+    /// single-line patterns; a future multi-line rule needs its own scanner.
     pub fn scan_file_content(&self, file_path: &str, content: &str) -> Vec<SarifResult> {
         let mut results = Vec::new();
         let suppressions = SuppressionMap::parse(content);
 
         for rule in &self.rules {
-            for mat in rule.pattern.find_iter(content) {
-                let (start_line, start_col) = Self::calculate_position(content, mat.start());
-                let (end_line, end_col) = Self::calculate_position(content, mat.end());
+            for (line_index, line) in content.lines().enumerate() {
+                let start_line = line_index + 1;
+                for mat in rule.pattern.find_iter(line) {
+                    let start_col = mat.start() + 1;
+                    let end_col = mat.end() + 1;
 
-                // Skip if suppressed via inline comment directive
-                if suppressions.is_suppressed(start_line, &rule.id) {
-                    continue;
+                    // Skip if suppressed via inline comment directive
+                    if suppressions.is_suppressed(start_line, &rule.id) {
+                        continue;
+                    }
+
+                    let mut result = SarifResult::new(&rule.id, rule.severity, &rule.message)
+                        .with_confidence(rule.confidence);
+                    result.add_location(
+                        file_path,
+                        start_line,
+                        Some(start_col),
+                        Some(start_line),
+                        Some(end_col),
+                    );
+
+                    let mut props = serde_json::Map::new();
+                    props.insert("cwe".to_string(), serde_json::json!(rule.cwe));
+                    props.insert("ruleName".to_string(), serde_json::json!(rule.name));
+                    props.insert("helpUri".to_string(), serde_json::json!(rule.help_uri));
+                    result.properties = Some(serde_json::Value::Object(props));
+
+                    // Compute deterministic fingerprint based on rule_id and logical location
+                    result.compute_deterministic_fingerprint();
+
+                    results.push(result);
                 }
-
-                let mut result = SarifResult::new(&rule.id, rule.severity, &rule.message)
-                    .with_confidence(rule.confidence);
-                result.add_location(
-                    file_path,
-                    start_line,
-                    Some(start_col),
-                    Some(end_line),
-                    Some(end_col),
-                );
-
-                let mut props = serde_json::Map::new();
-                props.insert("cwe".to_string(), serde_json::json!(rule.cwe));
-                props.insert("ruleName".to_string(), serde_json::json!(rule.name));
-                props.insert("helpUri".to_string(), serde_json::json!(rule.help_uri));
-                result.properties = Some(serde_json::Value::Object(props));
-
-                // Compute deterministic fingerprint based on rule_id and logical location
-                result.compute_deterministic_fingerprint();
-
-                results.push(result);
             }
         }
 

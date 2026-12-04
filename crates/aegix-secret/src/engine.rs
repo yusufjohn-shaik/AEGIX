@@ -33,12 +33,14 @@ const BINARY_CHECK_BYTES: usize = 1024;
 #[derive(Clone, Debug)]
 pub struct SecretEngine {
     rules: Vec<SecretRule>,
+    excluded_paths: Vec<String>,
 }
 
 impl Default for SecretEngine {
     fn default() -> Self {
         Self {
             rules: default_rules(),
+            excluded_paths: Vec::new(),
         }
     }
 }
@@ -46,7 +48,18 @@ impl Default for SecretEngine {
 impl SecretEngine {
     /// Creates a new secret engine with custom rules.
     pub fn new(rules: Vec<SecretRule>) -> Self {
-        Self { rules }
+        Self {
+            rules,
+            excluded_paths: Vec::new(),
+        }
+    }
+
+    /// Skip paths whose file name or path component matches one of these
+    /// patterns. Built-in exclusions such as `.git`, `target`, and
+    /// `node_modules` always apply.
+    pub fn with_excluded_paths(mut self, excluded_paths: Vec<String>) -> Self {
+        self.excluded_paths = excluded_paths;
+        self
     }
 
     /// Access the registered rules.
@@ -153,18 +166,25 @@ impl SecretScanner for SecretEngine {
         }
 
         let mut findings = Vec::new();
+        let excluded_paths = &self.excluded_paths;
         let walker = WalkDir::new(target)
             .follow_links(false)
             .into_iter()
             .filter_entry(|entry| {
                 let file_name = entry.file_name().to_string_lossy();
-                !(file_name == ".git"
-                    || file_name == "node_modules"
-                    || file_name == "target"
-                    || file_name == ".svn"
-                    || file_name == ".hg"
-                    || file_name == ".cargo"
-                    || file_name == "vendor")
+                if matches!(
+                    file_name.as_ref(),
+                    ".git" | "node_modules" | "target" | ".svn" | ".hg" | ".cargo" | "vendor"
+                ) {
+                    return false;
+                }
+
+                let path = entry.path().to_string_lossy();
+                !excluded_paths.iter().any(|pattern| {
+                    file_name == pattern.as_str()
+                        || path.contains(&format!("/{pattern}/"))
+                        || path.ends_with(&format!("/{pattern}"))
+                })
             });
 
         for entry in walker {

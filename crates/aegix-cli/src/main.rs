@@ -147,6 +147,10 @@ pub struct ScanArgs {
     /// Disable container and Dockerfile scanning during code scan
     #[arg(long)]
     pub no_container: bool,
+
+    /// Exclude a file or directory path component from the scan (repeatable)
+    #[arg(long, value_name = "PATTERN", action = clap::ArgAction::Append)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -871,13 +875,14 @@ async fn main() -> anyhow::Result<()> {
 
             if run_sast {
                 let mut ctx = ScanContext::new(&args.path);
+                ctx.excluded_paths.extend(args.exclude.iter().cloned());
                 if let Some(ref sev) = args.min_severity {
                     ctx = ctx.with_min_severity(Some(sev.clone()));
                 }
                 sast_findings = sast_engine.analyze(&ctx).await?;
             }
 
-            let secret_engine = SecretEngine::default();
+            let secret_engine = SecretEngine::default().with_excluded_paths(args.exclude.clone());
             let mut secret_findings = Vec::new();
             if run_secrets {
                 let raw_secrets = secret_engine.scan_path(&args.path).await?;

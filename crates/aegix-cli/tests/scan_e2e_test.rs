@@ -63,3 +63,72 @@ async fn test_end_to_end_sast_scan_flow() {
     // 4. Cleanup
     let _ = fs::remove_dir_all(&test_dir);
 }
+
+#[test]
+fn test_scan_cli_excludes_paths_from_both_engines() {
+    let test_dir = std::env::temp_dir().join(format!(
+        "aegix_cli_exclude_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let excluded_dir = test_dir.join("fixtures");
+    let included_dir = test_dir.join("src");
+    fs::create_dir_all(&excluded_dir).unwrap();
+    fs::create_dir_all(&included_dir).unwrap();
+
+    fs::write(
+        excluded_dir.join("secret.env"),
+        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n",
+    )
+    .unwrap();
+    fs::write(
+        excluded_dir.join("query.py"),
+        "def find(cursor, name):\n    cursor.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n",
+    )
+    .unwrap();
+    fs::write(
+        included_dir.join("query.py"),
+        "def find(cursor, name):\n    cursor.execute(\"SELECT * FROM users WHERE name = '\" + name + \"'\")\n",
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .args([
+            "scan",
+            test_dir.to_str().unwrap(),
+            "--exclude",
+            "fixtures",
+            "--format",
+            "json",
+        ])
+        .output()
+        .expect("aegix binary should run");
+
+    assert!(
+        output.status.success(),
+        "scan failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sarif: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("scan output should be valid SARIF JSON");
+    let result_rules: Vec<&str> = sarif["runs"][0]["results"]
+        .as_array()
+        .expect("SARIF results array")
+        .iter()
+        .filter_map(|result| result["ruleId"].as_str())
+        .collect();
+
+    assert!(
+        result_rules.contains(&"CG-SQLI-001"),
+        "included finding missing from SARIF results: {result_rules:?}"
+    );
+    assert!(
+        !result_rules.contains(&"CG-SEC-AWS-001"),
+        "excluded secret finding leaked into SARIF results: {result_rules:?}"
+    );
+
+    let _ = fs::remove_dir_all(&test_dir);
+}

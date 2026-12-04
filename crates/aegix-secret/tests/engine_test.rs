@@ -128,3 +128,40 @@ async fn test_secret_engine_rejects_oversized_target() {
     assert!(err.to_string().to_lowercase().contains("size") || err.to_string().contains("exceed"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn test_secret_engine_excludes_configured_paths() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_secret_exclude_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let excluded_dir = dir.join("fixtures");
+    let included_dir = dir.join("src");
+    fs::create_dir_all(&excluded_dir).unwrap();
+    fs::create_dir_all(&included_dir).unwrap();
+    fs::write(
+        excluded_dir.join("bad.env"),
+        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n",
+    )
+    .unwrap();
+    fs::write(
+        included_dir.join("good.env"),
+        "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLF\n",
+    )
+    .unwrap();
+
+    let engine = SecretEngine::default().with_excluded_paths(vec!["fixtures".to_string()]);
+    let findings = engine.scan_path(&dir).await.expect("scan succeeds");
+
+    assert_eq!(findings.len(), 1, "excluded path still produced findings");
+    assert!(
+        findings[0].file_path.starts_with(&included_dir),
+        "unexpected finding path: {}",
+        findings[0].file_path.display()
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
