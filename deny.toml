@@ -1,0 +1,31 @@
+# Supply-chain policy for Aegix.
+# Run locally with `cargo deny check`; CI runs the same command.
+
+[advisories]
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is used only for UTC timestamps and RFC 3339 parsing, with no known vulnerability. Migration to the maintained `time` crate is tracked in TODO.md for v1.1." },
+]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+# Workspace-inherited dependencies are pinned once in the root Cargo.toml, so
+# `workspace = true` is not an unpinned wildcard.
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

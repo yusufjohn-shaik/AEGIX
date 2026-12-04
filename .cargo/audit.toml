@@ -1,0 +1,8 @@
+# RustSec policy for Aegix.
+# Both advisories are unmaintained-dependency notices with no known
+# vulnerability in the way Aegix uses them. Migration is tracked in TODO.md.
+# - chrono: UTC timestamps and RFC 3339 parsing only.
+# - unsafe-libyaml: pulled in by serde_yaml for YAML parsing; replace when the
+#   YAML stack moves to a maintained parser.
+[advisories]
+ignore = ["RUSTSEC-2026-0543", "RUSTSEC-2024-0449"]

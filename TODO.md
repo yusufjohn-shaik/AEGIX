@@ -178,6 +178,8 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [x] **Scoring Manipulation & Graph Truncation:** *(Closed 2026-12-04)*
   - **Status:** Closed. SARIF `cvss`, `epss`, `path_risk`, and `reachability` properties are ignored for scoring and suppression; scores come from external bundles, embedded advisories, CWE priors, or severity defaults. Call-graph resolution prefers unambiguous same-file callees and falls back conservatively. Graph traversal keeps a top-K candidate set and ranks the complete set; exceeding `MAX_TRAVERSAL_STEPS` returns an error instead of silently truncating. Regression tests cover untrusted SARIF score properties and traversal ranking.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
+  - Replace `chrono` with the maintained `time` crate before v1.1.
+  - Replace `serde_yaml`/`unsafe-libyaml` with a maintained YAML parser before v1.1.
   - SCA has only 6 hardcoded advisories and no PyPI parser; SCA findings are attributed to the first lockfile at line 1.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
   - `aegix mcp --port` ignores `--port` and only runs stdio.
@@ -381,7 +383,10 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - `fuzz/` contains four `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`).
   - `.github/workflows/fuzz-smoke.yml` runs each target for 60 seconds on pushes, pull requests, and manual dispatch.
   - The fuzz crate is checked on stable locally; the CI job installs nightly and `cargo-fuzz` before running the smoke pass.
-- [ ] Run `cargo audit` and `cargo deny` in CI; add license audit.
+- [x] Run `cargo audit` and `cargo deny` in CI; add license audit.
+  - `.github/workflows/supply-chain.yml` runs both checks on pushes, pull requests, and a weekly schedule.
+  - `deny.toml` denies yanked crates, unknown registries, unknown git sources, and unapproved licenses; workspace-inherited dependencies are allowed because they are pinned in the root manifest.
+  - Two unmaintained-dependency notices are documented and ignored with no known vulnerability: `chrono` (timestamps/RFC 3339 only) and `unsafe-libyaml` (pulled in by `serde_yaml`). Both migrations are tracked as P2 follow-ups.
 - [ ] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
 - [ ] Dogfood `aegix scan .` in CI and upload SARIF; exclude intentional vulnerable fixtures from the release gate.
 - [ ] Publish a short "self-audit and fixes" document with the open findings, fixes, and remaining risks.
