@@ -1,0 +1,10 @@
+{
+  "https": true,
+  "headers": {
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff",
+    "server": "nginx/1.25.3"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "https": true,
+  "headers": {
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff"
+  }
+}

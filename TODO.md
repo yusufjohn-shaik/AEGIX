@@ -370,8 +370,13 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - [x] Correct fix synthesizers; disable unsafe auto-fixes until proven. *(Closed 2026-12-03)*
   - [x] Ground graph edges in real call/data-flow evidence; map `CG-*` IDs correctly. *(Closed 2026-12-03)*
   - [x] Fail-closed DNS pinning; validate every port; include `authorized_ports` in HMAC signatures. *(Closed 2026-12-03 in `f2c6668`)*
-- [ ] Fix suppression/baseline collisions, symlink escapes, unbounded readers, and UTF-8 boundary panics from Phase 2.0.
-- [ ] Add paired known-bad/known-good regression fixtures for every security rule and every P0 fix.
+- [x] Fix suppression/baseline collisions, symlink escapes, unbounded readers, and UTF-8 boundary panics from Phase 2.0. *(Closed 2026-12-04 in `8a43a05`)*
+- [x] Add paired known-bad/known-good regression fixtures for every security rule and every P0 fix.
+  - SAST: 5/5 built-in rules in `tests/fixtures/rule-matrix/sast`; known-bad files assert an exact rule set, known-good files assert zero findings.
+  - Secret: 8/8 built-in rules in `tests/fixtures/rule-matrix/secrets`; each provider fixture triggers exactly its rule, placeholders produce zero findings.
+  - Container: 8/8 Dockerfile rules in `tests/fixtures/rule-matrix/container`.
+  - DAST headers: 7/7 header rules in `tests/fixtures/rule-matrix/dast/headers`; exposure and reflection checks keep their paired mock-server positive/negative tests.
+  - P0/P1 fixes keep their dedicated regression suites (scope gates, `$ref` containment, bogon filtering, MCP confinement, DSSE, archive caps, subprocess environment, HTML escaping, baseline/symlink/transport/sanitizer hardening).
 - [ ] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
 - [ ] Run `cargo audit` and `cargo deny` in CI; add license audit.
 - [ ] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.

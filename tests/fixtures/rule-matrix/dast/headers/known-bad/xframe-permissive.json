@@ -1,0 +1,9 @@
+{
+  "https": true,
+  "headers": {
+    "strict-transport-security": "max-age=31536000; includeSubDomains",
+    "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+    "x-frame-options": "ALLOW-FROM https://example.com",
+    "x-content-type-options": "nosniff"
+  }
+}

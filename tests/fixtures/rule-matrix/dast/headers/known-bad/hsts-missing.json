@@ -1,0 +1,8 @@
+{
+  "https": true,
+  "headers": {
+    "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
+    "x-frame-options": "DENY",
+    "x-content-type-options": "nosniff"
+  }
+}
