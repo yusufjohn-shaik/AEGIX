@@ -79,13 +79,13 @@ for known-bad inputs and zero findings for known-good inputs.
 
 ## 3. Verification results
 
-Run from the repository root on 2026-12-04:
+Run from the repository root on 2026-12-05:
 
 | Check | Command | Result |
 | :--- | :--- | :--- |
 | Formatting | `cargo fmt --all --check` | pass |
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
-| Tests | `cargo test --workspace` | 430 passed, 0 failed |
+| Tests | `cargo test --workspace` | 431 passed, 0 failed |
 | Advisories / licenses / bans / sources | `cargo deny check` | pass |
 | RustSec audit | `cargo audit` | no vulnerabilities; two documented unmaintained notices |
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |

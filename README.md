@@ -113,6 +113,28 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
 
 ---
 
+## 📦 Installation
+
+### One-line install (Linux and macOS)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.sh | sh
+```
+
+The installer downloads the release archive for your platform, verifies its
+SHA-256 checksum, and verifies the keyless Cosign signature when `cosign` is
+installed. Set `AEGIX_VERSION` to pin a release or `AEGIX_INSTALL_DIR` to change
+the destination.
+
+### Container image
+
+```bash
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/yusufjohn-shaik/aegix:latest scan .
+```
+
+The image is distroless, runs as `nonroot`, and contains only the static
+`aegix` binary. Building from source is covered in the quickstart below.
+
 ## 🚀 Quickstart
 
 ### 1. Build from Source (Pure Rust)
@@ -283,8 +305,11 @@ Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques 
 Aegix is developed in the open and welcomes contributions of all sizes — from bug fixes, new detection rules, and paired test fixtures to P0 security hardening ([TODO.md](TODO.md)) and core engine enhancements.
 
 - 💡 **Get Started:** Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workspace crate map, local test commands, and rule/fixture guidelines.
+- 📝 **Changelog:** Release notes and upgrade notes live in [CHANGELOG.md](CHANGELOG.md).
 - 🛡️ **Commit & Quality Gate:** Every commit requires a **Developer Certificate of Origin** sign-off (`git commit -s`), clean `clippy` / `rustfmt`, and automated test coverage.
 - 📜 **Standards:** All contributors agree to abide by our [Code of Conduct](CODE_OF_CONDUCT.md).
+- 🏛️ **Governance:** Decision-making and the open-core boundary are described in [GOVERNANCE.md](GOVERNANCE.md) and [MAINTAINERS.md](MAINTAINERS.md).
+- 💚 **Sponsorship:** If Aegix saves you time, consider [sponsoring the project](SPONSORSHIP.md). Sponsors never receive different scan results.
 
 ---
 

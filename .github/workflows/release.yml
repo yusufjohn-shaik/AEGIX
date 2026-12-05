@@ -1,0 +1,130 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            cross: false
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
+            cross: true
+          - os: macos-13
+            target: x86_64-apple-darwin
+            cross: false
+          - os: macos-14
+            target: aarch64-apple-darwin
+            cross: false
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl Tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install cross
+        if: matrix.cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build Host Packager
+        run: cargo build --release --locked -p aegix-cli
+
+      - name: Build Target Binary
+        run: |
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            cross build --release --locked -p aegix-cli --target "${{ matrix.target }}"
+          else
+            cargo build --release --locked -p aegix-cli --target "${{ matrix.target }}"
+          fi
+
+      - name: Package Release Archive
+        run: |
+          mkdir -p dist
+          ./target/release/aegix dist build \
+            --binary "target/${{ matrix.target }}/release/aegix" \
+            --triple "${{ matrix.target }}" \
+            --output "dist/aegix-${{ matrix.target }}.tar.gz"
+
+      - name: Upload Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegix-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Publish Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download Archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Build Manifest Tool
+        run: cargo build --release --locked -p aegix-cli
+
+      - name: Generate Release Manifest
+        env:
+          GIT_COMMIT: ${{ github.sha }}
+        run: |
+          ./target/release/aegix dist manifest dist \
+            --version "${GITHUB_REF_NAME#v}" \
+            --output dist/release-manifest.json
+          ./target/release/aegix dist verify \
+            --manifest dist/release-manifest.json \
+            dist
+
+      - name: Generate Checksums
+        run: |
+          cd dist
+          sha256sum *.tar.gz release-manifest.json > SHA256SUMS.txt
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign Checksums and Manifest
+        run: |
+          cosign sign-blob --yes \
+            --bundle dist/SHA256SUMS.txt.sigstore.json \
+            dist/SHA256SUMS.txt
+          cosign sign-blob --yes \
+            --bundle dist/release-manifest.json.sigstore.json \
+            dist/release-manifest.json
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true

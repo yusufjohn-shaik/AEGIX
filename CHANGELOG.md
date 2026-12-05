@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to Aegix are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Paired known-bad / known-good fixtures for every built-in SAST, secret,
+  Dockerfile, and DAST header rule.
+- `cargo-fuzz` smoke targets for Cargo.lock, npm lockfiles, Dockerfiles, and OCI
+  tar streams.
+- `cargo-audit` and `cargo-deny` CI gates with a documented license and source
+  policy.
+- Dogfood self-scan with SARIF upload and a reviewed baseline for intentional
+  test fixtures.
+- Published December 2026 self-audit with closed findings and accepted risks.
+- Repeatable `--exclude` paths for `aegix scan`, applied to SAST and secret
+  discovery.
+- Tag-driven release workflow with Linux and macOS archives, a release manifest,
+  SHA-256 checksums, and keyless Cosign signatures.
+- Distroless, non-root container image published to GHCR.
+- Checksum-verifying `install.sh` for Linux and macOS.
+- `security.txt`, funding metadata, and this changelog.
+
+### Changed
+
+- SAST rules now match line by line, so unrelated tokens on separate lines
+  cannot combine into a false positive.
+- SQL injection and command injection patterns require a real sink and catch
+  f-string and template-string interpolation.
+- README, threat model, and security policy now match the implementation:
+  SHA-256 / `logicalLocationTokenHash/v2` fingerprints, bounded rule automata,
+  current scan output, and best-effort response targets.
+- Release manifests record the actual version and `GIT_COMMIT` instead of a
+  hardcoded value.
+
+### Fixed
+
+- `aegix dist manifest --help` and `aegix dist package --help` no longer panic
+  on duplicate `-v` short options.
+- The release profile now uses thin LTO, one codegen unit, symbol stripping, and
+  abort-on-panic for smaller binaries.
+
+## [0.9.0] - 2026-12-04
+
+### Added
+
+- Local-first SAST, secret, SCA, container, IaC, cloud, pipeline, mobile, API,
+  threat-modeling, attack-graph, risk, remediation, reporting, and distribution
+  engines.
+- OASIS SARIF v2.1.0 and OCSF v1.3.0 output, baselines, and inline
+  suppressions.
+- MCP stdio server with workspace-confined paths and read-only defaults.
+- Mandatory HMAC scope gates for network and dynamic scanning.
+- Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
+
+[Unreleased]: https://github.com/yusufjohn-shaik/AEGIX/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v0.9.0

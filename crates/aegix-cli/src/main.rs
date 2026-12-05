@@ -771,7 +771,7 @@ pub enum DistSubcommand {
         dir: PathBuf,
 
         /// Release version string (defaults to current version)
-        #[arg(short, long)]
+        #[arg(long)]
         version: Option<String>,
 
         /// Output path for release-manifest.json
@@ -797,7 +797,7 @@ pub enum DistSubcommand {
         format: String,
 
         /// Version override
-        #[arg(short, long)]
+        #[arg(long)]
         version: Option<String>,
 
         /// SHA256 digest override
@@ -2509,7 +2509,9 @@ async fn main() -> anyhow::Result<()> {
                         }
                     }
 
-                    let manifest = engine.create_manifest(&ver, "head", "0.9.0", assets);
+                    let git_commit =
+                        std::env::var("GIT_COMMIT").unwrap_or_else(|_| "unknown".into());
+                    let manifest = engine.create_manifest(&ver, &git_commit, &ver, assets);
                     engine
                         .write_manifest(&manifest, &out_path)
                         .map_err(|e| anyhow::anyhow!("Failed to write manifest: {}", e))?;

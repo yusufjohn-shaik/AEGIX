@@ -83,3 +83,44 @@ fn test_cli_mcp_subcommand() {
     let args = Cli::parse_from(["aegix", "mcp"]);
     assert_eq!(args.command, Some(Commands::Mcp { stdio: true }));
 }
+
+#[test]
+fn test_all_help_paths_exit_successfully() {
+    let top_level = [
+        "scan", "audit", "scope", "recon", "dast", "api", "cloud", "iac", "pipeline", "mobile",
+        "threat", "trace", "risk", "fix", "report", "mcp", "dist", "update",
+    ];
+    for command in top_level {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+            .args([command, "--help"])
+            .output()
+            .expect("aegix binary should run");
+        assert!(
+            output.status.success(),
+            "`aegix {command} --help` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let nested = [
+        ["dist", "build"],
+        ["dist", "manifest"],
+        ["dist", "verify"],
+        ["dist", "package"],
+        ["scope", "sign"],
+        ["scope", "verify"],
+    ];
+    for args in nested {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+            .args(args)
+            .arg("--help")
+            .output()
+            .expect("aegix binary should run");
+        assert!(
+            output.status.success(),
+            "`aegix {} --help` failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

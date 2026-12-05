@@ -1,0 +1,6 @@
+Contact: mailto:yusufjohn252007@gmail.com
+Contact: https://github.com/yusufjohn-shaik/AEGIX/security/advisories/new
+Expires: 2027-12-31T23:59:59Z
+Preferred-Languages: en
+Canonical: https://github.com/yusufjohn-shaik/AEGIX/security/policy
+Policy: https://github.com/yusufjohn-shaik/AEGIX/blob/main/SECURITY.md
