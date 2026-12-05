@@ -1,0 +1,44 @@
+name: Reproducible Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x86_64-musl:
+    name: Linux x86_64 musl
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl Tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Build A
+        env:
+          CARGO_TARGET_DIR: target/repro-a
+        run: cargo build --release --locked -p aegix-cli --target x86_64-unknown-linux-musl
+
+      - name: Build B
+        env:
+          CARGO_TARGET_DIR: target/repro-b
+        run: cargo build --release --locked -p aegix-cli --target x86_64-unknown-linux-musl
+
+      - name: Compare Builds
+        run: |
+          first="target/repro-a/x86_64-unknown-linux-musl/release/aegix"
+          second="target/repro-b/x86_64-unknown-linux-musl/release/aegix"
+          sha256sum "$first" "$second"
+          cmp "$first" "$second"
+          echo "Reproducible build verified."

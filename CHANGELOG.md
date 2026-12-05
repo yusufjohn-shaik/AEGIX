@@ -30,6 +30,8 @@ All notable changes to Aegix are documented here. The format follows
   symlinks.
 - A reproducible local benchmark (`scripts/benchmark.sh`) with wall-time,
   peak-RSS, and fixture detection checks, plus the results in `BENCHMARK.md`.
+- Reproducible build instructions and a CI check that compares two clean Linux
+  musl builds byte for byte.
 - `security.txt`, funding metadata, and this changelog.
 
 ### Changed

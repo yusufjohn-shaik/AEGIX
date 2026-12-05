@@ -10,6 +10,7 @@
 [![AI Agent Protocol](https://img.shields.io/badge/AI%20Protocol-Model%20Context%20Protocol%20(MCP)-8A2BE2.svg?style=flat-square)](https://modelcontextprotocol.io)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square)](CONTRIBUTING.md)
 [![DCO](https://img.shields.io/badge/DCO-Signed--off--by-green.svg?style=flat-square)](CONTRIBUTING.md)
+[![Sponsor](https://img.shields.io/badge/Sponsor-Aegix-ea4aaa.svg?style=flat-square)](https://github.com/sponsors/yusufjohn-shaik)
 
 <p align="center">
   <b>100% Pure Native Rust • Zero Runtime Dependencies • Linear-Time DFA Scanning • OASIS SARIF v2.1.0 Engine</b>
@@ -172,6 +173,9 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS.txt
 ```
+
+Build reproducibility is checked in CI; the commands are in
+[REPRODUCIBLE_BUILDS.md](REPRODUCIBLE_BUILDS.md).
 
 ### Performance
 
@@ -343,6 +347,19 @@ Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques 
 </p>
 
 ---
+
+## 💚 Sponsor Aegix
+
+Aegix is maintained in the open by one person. Sponsorship funds maintenance
+time, security response, release engineering, and the proof work a scanner
+needs: fixtures, fuzzing, benchmarks, and independent review.
+
+Sponsors do not get different scan results, hidden findings, or influence over
+security verdicts. The Apache-2.0 CLI stays the same for everyone.
+
+- [Sponsorship tiers and use of funds](SPONSORSHIP.md)
+- [Current sponsors](SPONSORS.md)
+- [Sponsor via GitHub Sponsors](https://github.com/sponsors/yusufjohn-shaik)
 
 ## 🤝 Community & Contributing
 

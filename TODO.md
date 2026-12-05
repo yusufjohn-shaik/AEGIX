@@ -401,10 +401,10 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 ### 3.2 December Release Gate — Packaging & Adoption
 
 - [x] `aegix init` generates config, CI workflow, `.gitignore` entry, and baseline; refuses overwrites without `--force` and refuses symlink writes.
-- [ ] One-line install for Linux and macOS (Homebrew tap and/or signed install script with checksum verification).
+- [ ] One-line install for Linux and macOS (Homebrew tap and/or signed install script with checksum verification). *Installer implemented; release publish pending.*
 - [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself. *Workflow implemented; publish pending.*
 - [ ] Distroless, non-root Docker image published to GHCR.
-- [ ] `cargo install` path verified.
+- [x] `cargo install` path verified with `cargo install --path crates/aegix-cli --locked`.
 - [ ] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x86_64 (Windows can be stretch).
 - [ ] Shell completions and man page.
 - [ ] `aegix --version`, `--help`, and every subcommand help text reviewed for accuracy.
@@ -413,15 +413,15 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 ### 3.3 December Release Gate — Trust & Supply Chain
 
-- [ ] `security.txt`, coordinated disclosure policy, and a CVE/security-advisory process.
+- [x] `security.txt`, coordinated disclosure policy, and a CVE/security-advisory process.
 - [ ] Signed releases (Cosign or minisign) and SLSA provenance for Aegix artifacts. *Workflow implemented; publish pending.*
-- [ ] Reproducible build instructions and a CI reproducibility check.
+- [x] Reproducible build instructions (`REPRODUCIBLE_BUILDS.md`) and a CI reproducibility check. *CI run pending push.*
 - [ ] OpenSSF Scorecard workflow and OpenSSF Best Practices badge application.
 - [ ] Start an independent penetration test; publish the summary when complete (completion can be January).
-- [ ] Add a `TRADEMARK.md` policy for forks and a clear Apache 2.0 / commercial boundary.
-- [ ] Add `GOVERNANCE.md`, `MAINTAINERS.md`, and a release cadence.
+- [x] Add a `TRADEMARK.md` policy for forks and a clear Apache 2.0 / commercial boundary.
+- [x] Add `GOVERNANCE.md`, `MAINTAINERS.md`, and a release cadence.
 - [x] Add issue/PR templates, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and DCO enforcement.
-- [ ] Add `FUNDING.yml` and sponsor acknowledgments.
+- [x] Add `FUNDING.yml` and sponsor acknowledgments.
 
 ### 3.4 December Release Gate — Sponsorship
 
@@ -432,7 +432,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - Gold — $500/month: logo, quarterly call, early access to release candidates.
   - Platinum — $2,000/month: logo, dedicated onboarding, roadmap input, security advisory preview.
 - [ ] Launch Open Collective (or a transparent equivalent) for public budget tracking.
-- [ ] Write `docs/SPONSORSHIP.md`: why fund Aegix, use of funds, goals, benefits, and the "no pay-to-play" policy.
+- [x] Write `SPONSORSHIP.md`: why fund Aegix, use of funds, goals, benefits, and the "no pay-to-play" policy.
 - [ ] Create a one-page corporate sponsor deck and a 10-slide version.
 - [ ] Funding goal: **$2,000–$5,000/month** initially; target 20 individual sponsors + 2 corporate sponsors.
 - [ ] Budget split: 40% maintenance, 25% security audits, 15% docs/community, 10% infrastructure, 10% bounties.
@@ -440,7 +440,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] Publish a monthly public update: shipped, fixed, blocked, spent, next.
 - [ ] Apply to relevant grants: OpenSSF, Sovereign Tech Fund, NLnet/NGI Zero, GitHub Accelerator, and regional FOSS funds where eligible.
 - [ ] Reach out to 20 corporate sponsors: AI coding tool vendors, cloud providers, security consultancies, and companies already using Aegix.
-- [ ] Add a `SPONSORS.md`, README sponsor badge, and a "Sponsor Aegix" section in the docs.
+- [x] Add a `SPONSORS.md`, README sponsor badge, and a "Sponsor Aegix" section in the docs.
 
 ### 3.5 December Release Gate — Community
 
