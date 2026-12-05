@@ -36,7 +36,7 @@ use url::Url;
     name = "aegix",
     version = env!("CARGO_PKG_VERSION"),
     about = "Autonomous Vulnerability Intelligence & Remediation Platform",
-    long_about = "Aegix is a high-performance open-source vulnerability intelligence platform\nbuilt in pure Rust. It discovers flaws across modern stacks, correlates attack path graphs (DAG),\nand autonomously synthesizes AST-verified code fixes."
+    long_about = "Aegix is a high-performance open-source vulnerability intelligence platform\nbuilt in pure Rust. It discovers flaws across modern stacks, correlates attack path graphs (DAG),\nand synthesizes reviewable AST-verified code fixes."
 )]
 pub struct Cli {
     /// Custom configuration file path (defaults to aegix.yaml)
@@ -63,7 +63,7 @@ pub enum Commands {
     /// Perform deep vulnerability discovery across the codebase
     Scan(ScanArgs),
 
-    /// Audit cloud, network, and supply-chain assets
+    /// Audit dependency lockfiles for supply-chain vulnerabilities
     Audit(AuditArgs),
 
     /// Sign or verify a .security-scope.yaml Proof-of-Authorization file
@@ -99,7 +99,7 @@ pub enum Commands {
     /// Prioritize vulnerabilities via Tri-Factor score (CVSS x EPSS x Reachability) and Rust reachability
     Risk(RiskArgs),
 
-    /// Synthesize and apply syntax-preserving AST code fixes
+    /// Synthesize reviewable syntax-preserving AST code fixes (dry-run by default)
     Fix(FixArgs),
 
     /// Generate executive security reports and interactive terminal dashboards
@@ -894,7 +894,7 @@ pub struct FixArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Automatically apply fixes without manual confirmation
+    /// Apply synthesized patches to disk (review the dry-run diff first)
     #[arg(long)]
     pub auto: bool,
 
