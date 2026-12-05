@@ -28,6 +28,8 @@ All notable changes to Aegix are documented here. The format follows
   Actions workflow, and a `.gitignore` entry for generated SARIF. It refuses to
   overwrite existing files without `--force` and refuses to write through
   symlinks.
+- A reproducible local benchmark (`scripts/benchmark.sh`) with wall-time,
+  peak-RSS, and fixture detection checks, plus the results in `BENCHMARK.md`.
 - `security.txt`, funding metadata, and this changelog.
 
 ### Changed

@@ -461,7 +461,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] Publish a simple landing page: pitch, demo, install, docs, sponsors, security policy.
 - [ ] Launch on Hacker News, Reddit (`r/rust`, `r/netsec`, `r/cybersecurity`), X/LinkedIn, and relevant Discord/Slack communities.
 - [ ] Publish the 3-minute demo video and GIF.
-- [ ] Publish a short reproducible benchmark (not the full competitive benchmark): scan speed, memory, and detection on the fixture corpus.
+- [x] Publish a short reproducible benchmark (not the full competitive benchmark): scan speed, memory, and detection on the fixture corpus. See `BENCHMARK.md`.
 - [ ] Publish a "What Aegix is / is not" page to prevent overclaiming.
 - [ ] Stretch: MCP registry listing, Homebrew core, VS Code extension alpha, GitHub App beta.
 
