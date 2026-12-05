@@ -1,6 +1,6 @@
 # Aegix v1.0.0
 
-**Target release date:** 2026-12-31
+**Release date:** 2026-12-05
 
 This file is the release body. Update it for each tagged release.
 
