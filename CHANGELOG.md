@@ -19,9 +19,9 @@ All notable changes to Aegix are documented here. The format follows
 - A December 2026 self-audit with closed findings and accepted risks.
 - Repeatable `--exclude` paths for `aegix scan`, applied to SAST and secret
   discovery.
-- Tag-driven release workflow with Linux and macOS archives, a release manifest,
-  SHA-256 checksums, keyless Cosign signatures, a CycloneDX SBOM, and SLSA build
-  provenance.
+- Tag-driven release workflow with Linux and macOS archives containing the
+  binary, license, README, and changelog; a release manifest; SHA-256 checksums;
+  keyless Cosign signatures; a CycloneDX SBOM; and SLSA build provenance.
 - Distroless, non-root container image definition for GHCR.
 - Checksum-verifying `install.sh` for Linux and macOS.
 - `aegix init` bootstraps a repository with a config, empty baseline, GitHub

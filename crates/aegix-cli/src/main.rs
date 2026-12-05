@@ -986,6 +986,10 @@ pub enum DistSubcommand {
         /// Output .tar.gz archive destination path
         #[arg(short, long)]
         output: Option<PathBuf>,
+
+        /// Additional file to include at the archive root (repeatable)
+        #[arg(long, value_name = "FILE", action = clap::ArgAction::Append)]
+        include: Vec<PathBuf>,
     },
 
     /// Generate release-manifest.json from directory containing release assets
@@ -2660,6 +2664,7 @@ async fn main() -> anyhow::Result<()> {
                     binary,
                     triple,
                     output,
+                    include,
                 } => {
                     let target_triple = if let Some(ref t) = triple {
                         TargetTriple::from_triple_str(t)
@@ -2679,9 +2684,48 @@ async fn main() -> anyhow::Result<()> {
                         ))
                     });
 
+                    let binary_name = binary
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .ok_or_else(|| anyhow::anyhow!("Invalid binary file name"))?;
+                    let mut additional_files: Vec<(String, Vec<u8>)> = Vec::new();
+                    for path in &include {
+                        let name =
+                            path.file_name()
+                                .and_then(|name| name.to_str())
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!(
+                                        "Invalid include file name '{}'",
+                                        path.display()
+                                    )
+                                })?;
+                        if name == binary_name {
+                            anyhow::bail!(
+                                "Include file '{}' collides with the binary name",
+                                path.display()
+                            );
+                        }
+                        if additional_files.iter().any(|(entry, _)| entry == name) {
+                            anyhow::bail!("Duplicate include file name '{}'", name);
+                        }
+                        let content = aegix_core::read_bytes_bounded(path, 4 * 1024 * 1024)
+                            .map_err(|e| {
+                                anyhow::anyhow!(
+                                    "Failed to read include file '{}': {}",
+                                    path.display(),
+                                    e
+                                )
+                            })?;
+                        additional_files.push((name.to_string(), content));
+                    }
+                    let additional_refs: Vec<(&str, &[u8])> = additional_files
+                        .iter()
+                        .map(|(name, content)| (name.as_str(), content.as_slice()))
+                        .collect();
+
                     println!("📦 Packaging release archive: {}", out_path.display());
                     let asset = packager
-                        .package_tar_gz(&binary, &[], &out_path)
+                        .package_tar_gz(&binary, &additional_refs, &out_path)
                         .map_err(|e| anyhow::anyhow!("Packaging failed: {}", e))?;
 
                     println!("✅ Created archive: {}", asset.file_name);

@@ -8,6 +8,7 @@ use aegix_dist::{
 };
 use std::fs::File;
 use std::io::Write;
+use std::process::Command;
 
 #[test]
 fn test_cli_dist_packaging_and_manifest_workflow() {
@@ -48,6 +49,60 @@ fn test_cli_dist_packaging_and_manifest_workflow() {
         .expect("verify assets");
     assert_eq!(verified.len(), 1);
     assert_eq!(verified[0], asset.file_name);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[test]
+fn test_cli_dist_build_includes_documentation_and_license() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("aegix_cli_dist_include_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).expect("create test dir");
+
+    let bin_path = temp_dir.join("aegix");
+    std::fs::write(&bin_path, b"mock aegix binary").expect("write binary");
+    let license_path = temp_dir.join("LICENSE");
+    std::fs::write(&license_path, b"Apache License 2.0").expect("write license");
+    let archive_path = temp_dir.join("aegix-test.tar.gz");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .arg("dist")
+        .arg("build")
+        .arg("--binary")
+        .arg(&bin_path)
+        .arg("--triple")
+        .arg("x86_64-unknown-linux-musl")
+        .arg("--output")
+        .arg(&archive_path)
+        .arg("--include")
+        .arg(&license_path)
+        .output()
+        .expect("run dist build");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let listing = Command::new("tar")
+        .args(["-tzf"])
+        .arg(&archive_path)
+        .output()
+        .expect("list archive");
+    assert!(listing.status.success());
+    let listing = String::from_utf8_lossy(&listing.stdout);
+    assert!(listing.lines().any(|line| line == "aegix"));
+    assert!(listing.lines().any(|line| line == "LICENSE"));
+
+    let license = Command::new("tar")
+        .args(["-xOzf"])
+        .arg(&archive_path)
+        .arg("LICENSE")
+        .output()
+        .expect("extract license");
+    assert!(license.status.success());
+    assert_eq!(license.stdout, b"Apache License 2.0");
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

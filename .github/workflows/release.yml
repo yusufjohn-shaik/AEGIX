@@ -66,7 +66,10 @@ jobs:
           ./target/release/aegix dist build \
             --binary "target/${{ matrix.target }}/release/aegix" \
             --triple "${{ matrix.target }}" \
-            --output "dist/aegix-${{ matrix.target }}.tar.gz"
+            --output "dist/aegix-${{ matrix.target }}.tar.gz" \
+            --include LICENSE \
+            --include README.md \
+            --include CHANGELOG.md
 
       - name: Upload Archive
         uses: actions/upload-artifact@v4

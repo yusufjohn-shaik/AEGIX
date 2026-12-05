@@ -24,8 +24,9 @@ This is a self-audited release, not a certified product. Read
 - **Agent integration:** an MCP stdio server with workspace-confined paths and
   read-only defaults.
 - **Release engineering:** archives for Linux x86_64/aarch64 musl and macOS
-  x86_64/aarch64, a release manifest, SHA-256 checksums, keyless Cosign
-  signatures, a CycloneDX SBOM, and SLSA build provenance.
+  x86_64/aarch64 (with the license, README, and changelog inside), a release
+  manifest, SHA-256 checksums, keyless Cosign signatures, a CycloneDX SBOM, and
+  SLSA build provenance.
 - **Proof gates:** 28 paired rule cases, parser fuzz smoke targets, `cargo-audit`
   and `cargo-deny` policies, a dogfood scan with a reviewed baseline, and a
   byte-for-byte reproducibility check.
