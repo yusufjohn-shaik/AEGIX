@@ -40,3 +40,31 @@ version = "1.0.210"
 
     let _ = fs::remove_dir_all(&test_dir);
 }
+
+#[tokio::test]
+async fn test_lockfile_discovery_includes_hidden_scan_root() {
+    let test_dir =
+        std::env::temp_dir().join(format!(".aegix-audit-hidden-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&test_dir);
+    fs::create_dir_all(&test_dir).unwrap();
+
+    fs::write(
+        test_dir.join("Cargo.lock"),
+        r#"
+version = 3
+
+[[package]]
+name = "serde"
+version = "1.0.210"
+"#,
+    )
+    .unwrap();
+
+    let engine = ScaEngine::new();
+    let report = engine.scan(&test_dir).await.unwrap();
+
+    assert_eq!(report.lockfiles_scanned.len(), 1);
+    assert_eq!(report.total_packages, 1);
+
+    let _ = fs::remove_dir_all(&test_dir);
+}

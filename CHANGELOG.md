@@ -20,7 +20,8 @@ All notable changes to Aegix are documented here. The format follows
 - Repeatable `--exclude` paths for `aegix scan`, applied to SAST and secret
   discovery.
 - Tag-driven release workflow with Linux and macOS archives, a release manifest,
-  SHA-256 checksums, and keyless Cosign signatures.
+  SHA-256 checksums, keyless Cosign signatures, a CycloneDX SBOM, and SLSA build
+  provenance.
 - Distroless, non-root container image published to GHCR.
 - Checksum-verifying `install.sh` for Linux and macOS.
 - `aegix init` bootstraps a repository with a config, empty baseline, GitHub
@@ -47,6 +48,8 @@ All notable changes to Aegix are documented here. The format follows
   on duplicate `-v` short options.
 - The release profile now uses thin LTO, one codegen unit, symbol stripping, and
   abort-on-panic for smaller binaries.
+- `aegix audit .` now discovers lockfiles when the scan root is `.` or a hidden
+  directory instead of silently reporting zero dependencies.
 
 ## [0.9.0] - 2026-12-04
 

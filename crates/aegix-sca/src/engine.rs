@@ -162,6 +162,12 @@ impl ScaAnalyzer for ScaEngine {
                 .follow_links(false)
                 .into_iter()
                 .filter_entry(|e| {
+                    // Never filter out the scan root itself. A root of "."
+                    // (or any hidden directory) would otherwise suppress the
+                    // entire traversal.
+                    if e.path() == target {
+                        return true;
+                    }
                     let file_name = e.file_name().to_string_lossy();
                     !file_name.starts_with('.')
                         && file_name != "target"
