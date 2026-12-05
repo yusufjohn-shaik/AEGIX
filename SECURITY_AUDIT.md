@@ -150,10 +150,12 @@ These are known. They are not hidden behind a badge or a marketing claim.
 The P0 and P1 code-level findings are closed, the test and supply-chain gates
 pass, and the dogfood scan reports no new findings.
 
-**Recommendation:** proceed toward `v1.0.0` while keeping the release-gate rule
-in `DECEMBER_PLAN.md`: if a new P0 is discovered before the tag, delay the
-release. Do not describe this self-audit as an independent audit, and do not
-claim SOC 2 or ISO certification.
+**Recommendation:** the code is ready for the `v1.0.0` tag. Publication is gated
+on the release workflows completing successfully, the artifacts being signed
+and attested, and the published results being recorded here. Keep the
+release-gate rule in `DECEMBER_PLAN.md`: if a new P0 is discovered before the
+tag, delay the release. Do not describe this self-audit as an independent audit,
+and do not claim SOC 2 or ISO certification.
 
 The next assurance steps are:
 

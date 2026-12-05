@@ -31,7 +31,7 @@ strip = "symbols"
 panic = "abort"
 
 [workspace.package]
-version = "0.9.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["Shaik Yusuf John <yusufjohn252007@gmail.com>"]
 license = "Apache-2.0"

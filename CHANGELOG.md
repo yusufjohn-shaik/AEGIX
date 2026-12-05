@@ -4,7 +4,7 @@ All notable changes to Aegix are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0] - 2026-12-31
 
 ### Added
 
@@ -16,13 +16,13 @@ All notable changes to Aegix are documented here. The format follows
   policy.
 - Dogfood self-scan with SARIF upload and a reviewed baseline for intentional
   test fixtures.
-- Published December 2026 self-audit with closed findings and accepted risks.
+- A December 2026 self-audit with closed findings and accepted risks.
 - Repeatable `--exclude` paths for `aegix scan`, applied to SAST and secret
   discovery.
 - Tag-driven release workflow with Linux and macOS archives, a release manifest,
   SHA-256 checksums, keyless Cosign signatures, a CycloneDX SBOM, and SLSA build
   provenance.
-- Distroless, non-root container image published to GHCR.
+- Distroless, non-root container image definition for GHCR.
 - Checksum-verifying `install.sh` for Linux and macOS.
 - `aegix init` bootstraps a repository with a config, empty baseline, GitHub
   Actions workflow, and a `.gitignore` entry for generated SARIF. It refuses to
@@ -72,5 +72,5 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
-[Unreleased]: https://github.com/yusufjohn-shaik/AEGIX/compare/v0.9.0...HEAD
+[1.0.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.0
 [0.9.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v0.9.0
