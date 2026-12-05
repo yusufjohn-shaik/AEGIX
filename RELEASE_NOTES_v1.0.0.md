@@ -53,6 +53,9 @@ docker run --rm -v "$PWD:/work" -w /work \
   ghcr.io/yusufjohn-shaik/aegix:v1.0.0 scan .
 ```
 
+The image runs as UID 65532, so the workspace must be readable by that user.
+On SELinux hosts, add `:z` to the mount (`-v "$PWD:/work:ro,z"`).
+
 From source:
 
 ```bash

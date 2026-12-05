@@ -135,7 +135,9 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/yusufjohn-shaik/aegix:latest sc
 ```
 
 The image is distroless, runs as `nonroot`, and contains only the static
-`aegix` binary. Building from source is covered in the quickstart below.
+`aegix` binary. Because it runs as UID 65532, the mounted workspace must be
+readable by that user; on SELinux hosts add `:z` to the mount, for example
+`-v "$PWD:/work:ro,z"`.
 
 ### Initialize a repository
 
