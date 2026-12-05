@@ -144,6 +144,6 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          body_path: RELEASE_NOTES.md
           files: dist/*
-          generate_release_notes: true
           fail_on_unmatched_files: true
