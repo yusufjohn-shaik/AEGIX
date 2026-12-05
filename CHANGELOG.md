@@ -32,6 +32,7 @@ All notable changes to Aegix are documented here. The format follows
   peak-RSS, and fixture detection checks, plus the results in `BENCHMARK.md`.
 - Reproducible build instructions and a CI check that compares two clean Linux
   musl builds byte for byte.
+- All GitHub Actions are pinned to commit SHAs, with weekly Dependabot updates.
 - A `WHAT_AEGIX_IS.md` page that states the supported scope and the claims the
   project does not make.
 - `security.txt`, funding metadata, and this changelog.

@@ -94,6 +94,7 @@ Run from the repository root on 2026-12-05:
 | Container image | `podman build` then `podman run --rm aegix --version` | builds; runs as `nonroot`; prints the version |
 | Installer syntax | `sh -n install.sh` | pass (release download path not exercised until publish) |
 | Reproducibility | two clean Linux musl builds compared with `sha256sum` and `cmp` | byte-identical |
+| Workflow actions | every `uses:` in `.github/workflows` pinned to a commit SHA; Dependabot updates weekly | pass |
 
 The fuzz targets compile locally and a CI workflow runs each for 60 seconds.
 They have not yet run long enough to make a coverage claim.
@@ -113,6 +114,9 @@ These are known. They are not hidden behind a badge or a marketing claim.
   stack is tracked for v1.1.
 - The SCA engine ships an embedded advisory catalog. It does not yet sync live
   OSV or GHSA data, so a dependency scan can be stale between releases.
+- Third-party GitHub Actions are pinned by commit SHA and updated by Dependabot.
+  The pinned action code is immutable, but a compromised upstream release can
+  still be pulled in when a pin is deliberately bumped; review those diffs.
 
 ### 4.2 Detection quality
 

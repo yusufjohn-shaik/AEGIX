@@ -346,7 +346,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   | Risk prioritization | `aegix risk` | CVSS × EPSS × reachability; Cargo metadata; call graph; offline EPSS; `--fail-on` | Short-name call resolution |
   | Auto-fix | `aegix fix` | Tokenizer/AST patches, taint analysis, unified diff, test generation | Patches fail closed; no published patch-correctness benchmark yet |
   | Reporting | `aegix report` | Posture score, compliance scorecards, HTML/JSON/terminal dashboard | No PDF export; HTML is escaped but not template-customizable |
-  | Distribution | `aegix dist`, `aegix update` | Deterministic archives, manifests, SHA-256/512, Homebrew/Debian/RPM/OCI metadata, atomic self-update with rollback | No signed release pipeline yet |
+  | Distribution | `aegix dist`, `aegix update` | Deterministic archives, manifests, SHA-256/512, Homebrew/Debian/RPM/OCI metadata, atomic self-update with rollback | Signed release pipeline implemented; publish pending |
   | MCP server | `aegix mcp` | 14 tools, JSON-RPC 2.0 stdio, prompts/resources | stdio only; no TCP transport yet |
 
 - [ ] Add a "What Aegix does **not** do" section: no LLM/agent required; no AI reasoning; no live cloud API polling; no live OSV/GHSA sync; no registry-based OCI layer traversal yet (local tar archives only); DSSE signatures are verified only when a trusted keyring is configured; no malware/AV; no runtime protection; no business-logic flaws; no distributed tracing; no auto-apply without human review.
