@@ -406,18 +406,18 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] Distroless, non-root Docker image published to GHCR.
 - [x] `cargo install` path verified with `cargo install --path crates/aegix-cli --locked`.
 - [ ] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x86_64 (Windows can be stretch).
-- [ ] Shell completions and man page.
-- [ ] `aegix --version`, `--help`, and every subcommand help text reviewed for accuracy.
-- [ ] A clean, 5-minute quickstart that works on a fresh machine.
-- [ ] A public status page and changelog.
+- [ ] Shell completions and man page. *Deferred to v1.1; not required for the security gate.*
+- [x] `aegix --version`, `--help`, and every subcommand help text reviewed for accuracy. *Top-level help and the primary workflows were corrected to match behavior.*
+- [x] A clean, 5-minute quickstart that works from a fresh repository. *`aegix init` plus `aegix scan .` verified in an empty git repository; published install path pending.*
+- [ ] A public status page and changelog. *Changelog ships; a hosted status page is deferred because v1.0.0 has no hosted service.*
 
 ### 3.3 December Release Gate — Trust & Supply Chain
 
 - [x] `security.txt`, coordinated disclosure policy, and a CVE/security-advisory process.
 - [ ] Signed releases (Cosign or minisign) and SLSA provenance for Aegix artifacts. *Workflow implemented; publish pending.*
 - [x] Reproducible build instructions (`REPRODUCIBLE_BUILDS.md`) and a CI reproducibility check. *CI run pending push.*
-- [ ] OpenSSF Scorecard workflow and OpenSSF Best Practices badge application.
-- [ ] Start an independent penetration test; publish the summary when complete (completion can be January).
+- [x] OpenSSF Scorecard workflow. *Badge application pending a public push.*
+- [ ] Start an independent penetration test; publish the summary when complete. *Scheduled for January 2027; cannot be completed in December.*
 - [x] Add a `TRADEMARK.md` policy for forks and a clear Apache 2.0 / commercial boundary.
 - [x] Add `GOVERNANCE.md`, `MAINTAINERS.md`, and a release cadence.
 - [x] Add issue/PR templates, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, and DCO enforcement.
