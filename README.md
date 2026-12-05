@@ -183,7 +183,7 @@ Build reproducibility is checked in CI; the commands are in
 ### Performance
 
 A reproducible local benchmark is in [BENCHMARK.md](BENCHMARK.md). On a Ryzen 7
-7840HS, the vulnerable fixture app scans in about 6 ms at about 9 MiB peak RSS,
+7840HS, the vulnerable fixture app scans in about 8 ms at about 9 MiB peak RSS,
 and the dogfood scan of Aegix itself runs in about 45 ms at about 10 MiB.
 
 ## 🚀 Quickstart

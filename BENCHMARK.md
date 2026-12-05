@@ -30,8 +30,8 @@ Measured on 2026-12-05 with Aegix 1.0.0, rustc 1.99.1, in the release profile.
 
 | Case | Mean wall per scan | Peak RSS |
 | :--- | ---: | ---: |
-| SAST + secrets, vulnerable fixture app | 0.006 s | 9.5 MiB |
-| Dogfood scan of Aegix with baseline | 0.045 s | 10.4 MiB |
+| SAST + secrets, vulnerable fixture app | 0.008 s | 9.4 MiB |
+| Dogfood scan of Aegix with baseline | 0.045 s | 10.3 MiB |
 | SCA audit of the root `Cargo.lock` | 0.004 s | 7.8 MiB |
 
 The dogfood case scans Aegix itself while excluding `tests`, `target`, and

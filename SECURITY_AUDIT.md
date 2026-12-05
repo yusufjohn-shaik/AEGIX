@@ -91,7 +91,9 @@ Run from the repository root on 2026-12-05:
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
 | Dogfood | `aegix scan . --exclude tests --exclude target --exclude fuzz --no-container --baseline tests/fixtures/dogfood/aegix-self.baseline.json` | 0 new findings, 44 reviewed baseline entries suppressed |
 | Release archive | `aegix dist build`, `aegix dist manifest`, `aegix dist verify` | archive, manifest, and SHA-256 verification pass |
-| Container image | `podman build` then `podman run --rm aegix --version` | builds; runs as `nonroot`; prints the version |
+| Container image | `podman build`, then `podman run --rm aegix --version` and a mounted-fixture scan | builds; runs as UID 65532; prints the version; scan finds the expected 6 alerts |
+| `cargo install` | `cargo install --path crates/aegix-cli --locked` | installs `aegix 1.0.0` and runs |
+| Fresh-repository quickstart | `aegix init`, then `aegix scan .` in a new git repository | creates all four files; scan completes without configuration |
 | Installer syntax | `sh -n install.sh` | pass (release download path not exercised until publish) |
 | Reproducibility | two clean Linux musl builds compared with `sha256sum` and `cmp` | byte-identical |
 | Workflow actions | every `uses:` in `.github/workflows` pinned to a commit SHA; Dependabot updates weekly | pass |
