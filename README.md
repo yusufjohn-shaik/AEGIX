@@ -135,6 +135,27 @@ docker run --rm -v "$PWD:/work" -w /work ghcr.io/yusufjohn-shaik/aegix:latest sc
 The image is distroless, runs as `nonroot`, and contains only the static
 `aegix` binary. Building from source is covered in the quickstart below.
 
+### Initialize a repository
+
+Run this once in the repository you want to scan:
+
+```bash
+cd your-repo
+aegix init
+aegix scan .
+```
+
+`aegix init` creates `aegix.yaml`, an empty `.aegix-baseline.json`, a GitHub
+Actions workflow, and a `.gitignore` entry for `aegix.sarif`. It refuses to
+overwrite existing generated files unless you pass `--force`, and it will not
+write through symlinks. Commit the generated files.
+
+After reviewing existing findings, record them so CI only fails on new ones:
+
+```bash
+aegix scan . --save-baseline .aegix-baseline.json
+```
+
 ## 🚀 Quickstart
 
 ### 1. Build from Source (Pure Rust)

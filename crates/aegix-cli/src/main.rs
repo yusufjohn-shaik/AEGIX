@@ -4,6 +4,7 @@ use aegix_api::{ApiConfig, ApiEngine, ApiScanner};
 use aegix_cloud::{CloudEngine, CloudScanner};
 use aegix_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use aegix_core::config::AegixConfig;
+use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
 use aegix_core::text::sanitize_terminal;
 use aegix_core::AegixBaseline;
@@ -23,6 +24,7 @@ use aegix_ui::{
     DashboardRenderer, DefaultHtmlReportGenerator, DefaultMetricsAggregator,
     DefaultTerminalDashboard, ReportAggregator, ReportGenerator,
 };
+use anyhow::Context as _;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use tracing::Level;
@@ -55,6 +57,9 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum Commands {
+    /// Initialize Aegix in a repository with a config, baseline, and CI workflow
+    Init(InitArgs),
+
     /// Perform deep vulnerability discovery across the codebase
     Scan(ScanArgs),
 
@@ -108,6 +113,21 @@ pub enum Commands {
 
     /// Check for updates and perform atomic self-update with automatic rollback
     Update(UpdateArgs),
+}
+
+#[derive(Args, Debug, PartialEq, Eq)]
+pub struct InitArgs {
+    /// Repository directory to initialize (defaults to current directory)
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+
+    /// Overwrite generated files that already exist
+    #[arg(long)]
+    pub force: bool,
+
+    /// Skip creating the GitHub Actions workflow
+    #[arg(long)]
+    pub no_ci: bool,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -510,6 +530,207 @@ pub struct ThreatArgs {
     pub layer_name: String,
 }
 
+const INIT_GITIGNORE_BEGIN: &str = "# Aegix generated artifacts (begin)";
+const INIT_GITIGNORE_END: &str = "# Aegix generated artifacts (end)";
+const INIT_GITIGNORE_BODY: &str = "aegix.sarif\n";
+const MAX_INIT_GITIGNORE_BYTES: u64 = 1024 * 1024;
+
+const INIT_WORKFLOW: &str = r#"name: Aegix Security Scan
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Aegix
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Scan
+        run: aegix scan . --format sarif --baseline .aegix-baseline.json > aegix.sarif
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: aegix.sarif
+"#;
+
+/// Reject writes that would traverse a symlink inside the repository.
+fn assert_init_path_is_safe(root: &Path, path: &Path) -> anyhow::Result<()> {
+    let relative = path.strip_prefix(root).map_err(|_| {
+        anyhow::anyhow!(
+            "refusing to write outside the initialization directory '{}'",
+            root.display()
+        )
+    })?;
+
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                anyhow::bail!("refusing to write through symlink '{}'", current.display());
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot inspect '{}'", current.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn write_init_file(path: &Path, content: &str) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create '{}'", parent.display()))?;
+    }
+    std::fs::write(path, content).with_context(|| format!("failed to write '{}'", path.display()))
+}
+
+fn add_init_gitignore(path: &Path, existing: Option<String>) -> anyhow::Result<bool> {
+    let mut content = existing.unwrap_or_default();
+    if content.contains(INIT_GITIGNORE_BEGIN) {
+        return Ok(false);
+    }
+    if !content.is_empty() {
+        if !content.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push('\n');
+    }
+    content.push_str(INIT_GITIGNORE_BEGIN);
+    content.push('\n');
+    content.push_str(INIT_GITIGNORE_BODY);
+    content.push_str(INIT_GITIGNORE_END);
+    content.push('\n');
+    write_init_file(path, &content)?;
+    Ok(true)
+}
+
+fn run_init(args: &InitArgs) -> anyhow::Result<()> {
+    let requested = &args.path;
+    let meta = std::fs::symlink_metadata(requested)
+        .with_context(|| format!("cannot access '{}'", requested.display()))?;
+    if meta.file_type().is_symlink() {
+        anyhow::bail!(
+            "refusing to initialize symlinked directory '{}'",
+            requested.display()
+        );
+    }
+    if !meta.is_dir() {
+        anyhow::bail!("'{}' is not a directory", requested.display());
+    }
+
+    let root = requested
+        .canonicalize()
+        .with_context(|| format!("cannot resolve '{}'", requested.display()))?;
+
+    let config_path = root.join("aegix.yaml");
+    let baseline_path = root.join(".aegix-baseline.json");
+    let workflow_path = root.join(".github").join("workflows").join("aegix.yml");
+    let gitignore_path = root.join(".gitignore");
+
+    let mut generated = vec![config_path.clone(), baseline_path.clone()];
+    if !args.no_ci {
+        generated.push(workflow_path.clone());
+    }
+
+    // Preflight every generated path before writing anything, so a refusal
+    // cannot leave a half-initialized repository.
+    for path in &generated {
+        assert_init_path_is_safe(&root, path)?;
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                anyhow::bail!("refusing to write through symlink '{}'", path.display());
+            }
+            Ok(meta) if !meta.is_file() => {
+                anyhow::bail!("'{}' exists and is not a regular file", path.display());
+            }
+            Ok(_) if !args.force => {
+                anyhow::bail!(
+                    "'{}' already exists; rerun with --force to overwrite",
+                    path.display()
+                );
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(err).with_context(|| format!("cannot inspect '{}'", path.display()));
+            }
+        }
+    }
+
+    assert_init_path_is_safe(&root, &gitignore_path)?;
+    let existing_gitignore = match std::fs::symlink_metadata(&gitignore_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            anyhow::bail!(
+                "refusing to write through symlink '{}'",
+                gitignore_path.display()
+            );
+        }
+        Ok(meta) if !meta.is_file() => {
+            anyhow::bail!(
+                "'{}' exists and is not a regular file",
+                gitignore_path.display()
+            );
+        }
+        Ok(_) => Some(
+            read_to_string_bounded(&gitignore_path, MAX_INIT_GITIGNORE_BYTES)
+                .with_context(|| format!("failed to read '{}'", gitignore_path.display()))?,
+        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            return Err(err)
+                .with_context(|| format!("cannot inspect '{}'", gitignore_path.display()));
+        }
+    };
+
+    let config_yaml = serde_yaml::to_string(&AegixConfig::default())
+        .context("failed to serialize the default Aegix configuration")?;
+
+    write_init_file(&config_path, &config_yaml)?;
+    AegixBaseline::new()
+        .save_to_path(&baseline_path)
+        .with_context(|| format!("failed to write '{}'", baseline_path.display()))?;
+    if !args.no_ci {
+        write_init_file(&workflow_path, INIT_WORKFLOW)?;
+    }
+    let gitignore_updated = add_init_gitignore(&gitignore_path, existing_gitignore)?;
+
+    println!("✅ Initialized Aegix in {}", requested.display());
+    println!("   aegix.yaml");
+    println!("   .aegix-baseline.json");
+    if !args.no_ci {
+        println!("   .github/workflows/aegix.yml");
+    }
+    if gitignore_updated {
+        println!("   .gitignore (added aegix.sarif)");
+    }
+    println!();
+    println!("Next steps:");
+    println!("  1. Review aegix.yaml and commit the generated files.");
+    println!("  2. Run: aegix scan .");
+    println!(
+        "  3. After reviewing existing findings, refresh the baseline:\n     aegix scan . --save-baseline .aegix-baseline.json"
+    );
+    Ok(())
+}
+
 fn parse_ports_spec(spec: &str) -> anyhow::Result<Vec<u16>> {
     let spec = spec.trim();
     if spec.is_empty() || spec.eq_ignore_ascii_case("top100") {
@@ -865,6 +1086,9 @@ async fn main() -> anyhow::Result<()> {
         AegixConfig::load_layered(cli.config.as_deref()).unwrap_or_else(|_| AegixConfig::default());
 
     match cli.command {
+        Some(Commands::Init(args)) => {
+            run_init(&args)?;
+        }
         Some(Commands::Scan(args)) => {
             let run_sast = !args.secrets_only && !args.container_only;
             let run_secrets = !args.no_secrets && !args.container_only;

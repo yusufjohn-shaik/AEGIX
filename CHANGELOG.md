@@ -23,6 +23,10 @@ All notable changes to Aegix are documented here. The format follows
   SHA-256 checksums, and keyless Cosign signatures.
 - Distroless, non-root container image published to GHCR.
 - Checksum-verifying `install.sh` for Linux and macOS.
+- `aegix init` bootstraps a repository with a config, empty baseline, GitHub
+  Actions workflow, and a `.gitignore` entry for generated SARIF. It refuses to
+  overwrite existing files without `--force` and refuses to write through
+  symlinks.
 - `security.txt`, funding metadata, and this changelog.
 
 ### Changed

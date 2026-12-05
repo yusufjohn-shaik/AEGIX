@@ -87,8 +87,8 @@ fn test_cli_mcp_subcommand() {
 #[test]
 fn test_all_help_paths_exit_successfully() {
     let top_level = [
-        "scan", "audit", "scope", "recon", "dast", "api", "cloud", "iac", "pipeline", "mobile",
-        "threat", "trace", "risk", "fix", "report", "mcp", "dist", "update",
+        "init", "scan", "audit", "scope", "recon", "dast", "api", "cloud", "iac", "pipeline",
+        "mobile", "threat", "trace", "risk", "fix", "report", "mcp", "dist", "update",
     ];
     for command in top_level {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))

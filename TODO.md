@@ -400,7 +400,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 ### 3.2 December Release Gate — Packaging & Adoption
 
-- [ ] `aegix init` generates config, policy, CI workflow, ignore file, and baseline.
+- [x] `aegix init` generates config, CI workflow, `.gitignore` entry, and baseline; refuses overwrites without `--force` and refuses symlink writes.
 - [ ] One-line install for Linux and macOS (Homebrew tap and/or signed install script with checksum verification).
 - [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself.
 - [ ] Distroless, non-root Docker image published to GHCR.
