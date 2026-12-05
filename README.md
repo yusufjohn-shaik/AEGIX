@@ -156,6 +156,23 @@ After reviewing existing findings, record them so CI only fails on new ones:
 aegix scan . --save-baseline .aegix-baseline.json
 ```
 
+### Verify a release
+
+Every release ships `SHA256SUMS.txt`, a CycloneDX SBOM, and Cosign signatures.
+With the GitHub CLI and Cosign installed:
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+gh attestation verify aegix-x86_64-unknown-linux-musl.tar.gz \
+  --repo yusufjohn-shaik/AEGIX
+cosign verify-blob \
+  --bundle SHA256SUMS.txt.sigstore.json \
+  --certificate-identity-regexp \
+    'https://github.com/yusufjohn-shaik/AEGIX/.github/workflows/release.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  SHA256SUMS.txt
+```
+
 ## 🚀 Quickstart
 
 ### 1. Build from Source (Pure Rust)

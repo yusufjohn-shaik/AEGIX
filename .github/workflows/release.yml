@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  attestations: write
 
 jobs:
   build:
@@ -105,10 +106,22 @@ jobs:
             --manifest dist/release-manifest.json \
             dist
 
+      - name: Generate SBOM
+        run: |
+          ./target/release/aegix audit Cargo.lock --format cyclonedx \
+            > dist/aegix-sbom.cdx.json
+
       - name: Generate Checksums
         run: |
           cd dist
-          sha256sum *.tar.gz release-manifest.json > SHA256SUMS.txt
+          sha256sum *.tar.gz aegix-sbom.cdx.json release-manifest.json > SHA256SUMS.txt
+
+      - name: Attest Build Provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/aegix-sbom.cdx.json
 
       - name: Install Cosign
         uses: sigstore/cosign-installer@v3

@@ -402,7 +402,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 - [x] `aegix init` generates config, CI workflow, `.gitignore` entry, and baseline; refuses overwrites without `--force` and refuses symlink writes.
 - [ ] One-line install for Linux and macOS (Homebrew tap and/or signed install script with checksum verification).
-- [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself.
+- [ ] GitHub Releases with signed binaries, `SHA256SUMS.txt`, and an SBOM for Aegix itself. *Workflow implemented; publish pending.*
 - [ ] Distroless, non-root Docker image published to GHCR.
 - [ ] `cargo install` path verified.
 - [ ] Cross-platform CI builds: Linux x86_64/aarch64, macOS x86_64/aarch64, Windows x86_64 (Windows can be stretch).
@@ -414,7 +414,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 ### 3.3 December Release Gate — Trust & Supply Chain
 
 - [ ] `security.txt`, coordinated disclosure policy, and a CVE/security-advisory process.
-- [ ] Signed releases (Cosign or minisign) and SLSA provenance for Aegix artifacts.
+- [ ] Signed releases (Cosign or minisign) and SLSA provenance for Aegix artifacts. *Workflow implemented; publish pending.*
 - [ ] Reproducible build instructions and a CI reproducibility check.
 - [ ] OpenSSF Scorecard workflow and OpenSSF Best Practices badge application.
 - [ ] Start an independent penetration test; publish the summary when complete (completion can be January).
