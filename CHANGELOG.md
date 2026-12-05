@@ -41,6 +41,8 @@ All notable changes to Aegix are documented here. The format follows
   current scan output, and best-effort response targets.
 - Release manifests record the actual version and `GIT_COMMIT` instead of a
   hardcoded value.
+- Container base images are pinned by digest, and the runtime image carries OCI
+  metadata labels.
 
 ### Fixed
 
