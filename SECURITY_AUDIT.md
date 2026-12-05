@@ -90,6 +90,10 @@ Run from the repository root on 2026-12-05:
 | RustSec audit | `cargo audit` | no vulnerabilities; two documented unmaintained notices |
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
 | Dogfood | `aegix scan . --exclude tests --exclude target --exclude fuzz --no-container --baseline tests/fixtures/dogfood/aegix-self.baseline.json` | 0 new findings, 44 reviewed baseline entries suppressed |
+| Release archive | `aegix dist build`, `aegix dist manifest`, `aegix dist verify` | archive, manifest, and SHA-256 verification pass |
+| Container image | `podman build` then `podman run --rm aegix --version` | builds; runs as `nonroot`; prints the version |
+| Installer syntax | `sh -n install.sh` | pass (release download path not exercised until publish) |
+| Reproducibility | two clean Linux musl builds compared with `sha256sum` and `cmp` | byte-identical |
 
 The fuzz targets compile locally and a CI workflow runs each for 60 seconds.
 They have not yet run long enough to make a coverage claim.
@@ -127,8 +131,9 @@ These are known. They are not hidden behind a badge or a marketing claim.
 - No independent third-party audit has been completed. The December budget is
   $0–$100, so an external audit is a January-or-later item.
 - No SOC 2, ISO 27001, or similar certification is claimed.
-- Release artifacts are not yet signed, and there is no reproducible-build
-  attestation yet. Both are release-gate items.
+- Release signing, SBOM generation, SLSA provenance, and a byte-for-byte
+  reproducibility check are implemented in the release workflows, but they
+  have not run until the first tagged release.
 - The fuzz smoke job is a short regression check, not continuous fuzzing.
 
 ### 4.4 Operational
@@ -153,7 +158,8 @@ claim SOC 2 or ISO certification.
 The next assurance steps are:
 
 1. Run the fuzz smoke job in CI and record the results.
-2. Publish signed release artifacts and SHA-256 checksums.
+2. Publish the signed archives, checksums, SBOM, provenance attestation, and
+   container image, then record the verification results here.
 3. Commission an independent penetration test in January 2027.
 4. Replace the unmaintained `chrono` and YAML dependencies in v1.1.
 5. Add live OSV/GHSA synchronization with a resilient offline cache.

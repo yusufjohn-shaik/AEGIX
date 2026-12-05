@@ -20,6 +20,7 @@
 [Working Workflows](#-live-working-workflows) •
 [Capability Matrix](#-capability-status-matrix) •
 [Architecture](#-system-architecture) •
+[What Aegix Is / Is Not](WHAT_AEGIX_IS.md) •
 [Threat Model](SECURITY_MODEL.md) •
 [Contributing](CONTRIBUTING.md)
 
