@@ -101,6 +101,31 @@ Run from the repository root on 2026-12-05:
 The fuzz targets compile locally and a CI workflow runs each for 60 seconds.
 They have not yet run long enough to make a coverage claim.
 
+### 3.1 Published v1.0.0 verification
+
+Tag `v1.0.0` points to `478bdbbc8f565115df521cdd5cc23fb57b5c84a7`. The GitHub
+Release was published on 2026-12-06 at
+<https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.0>. These checks were
+run against the downloaded release assets, not a local build:
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Release assets | GitHub Releases API | 9 assets: 4 target archives, CycloneDX SBOM, release manifest, `SHA256SUMS.txt`, and two Sigstore bundles |
+| Checksums | `sha256sum -c SHA256SUMS.txt` | all 6 listed assets OK |
+| Manifest | `aegix dist verify --manifest release-manifest.json .` | 4 archives verified; platform `1.0.0`, commit `478bdbb` |
+| Archive contents | `tar -tzf` and extraction | binary at archive root plus `LICENSE`, `README.md`, `CHANGELOG.md` in every archive |
+| Binary formats | `file` | static-pie Linux x86_64, static Linux aarch64, Mach-O arm64, Mach-O x86_64 |
+| Version | `aegix --version` | `aegix 1.0.0` |
+| Checksum signature | `cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json ...` | verified against `release.yml@refs/tags/v1.0.0` |
+| Manifest signature | `cosign verify-blob --bundle release-manifest.json.sigstore.json ...` | verified against the same workload identity |
+| SLSA provenance | `cosign verify-blob-attestation --type https://slsa.dev/provenance/v1 ...` | verified; statement covers all 5 packaged assets |
+| SBOM | CycloneDX JSON inspection | spec 1.5, 255 components |
+| Installer | `install.sh` with `AEGIX_VERSION=1.0.0` | downloaded, checksum-verified, Cosign-verified, installed `aegix 1.0.0` |
+| Container | `podman run ... --version` and mounted-fixture scan | digest `sha256:8555538f83135a09fc814a6d2c779ed35747330f681a39303329f4078a3c88b6`, revision `478bdbb`, scan finds the expected 6 alerts |
+
+The container image is tagged `v1.0.0` and `latest` at the digest above. The
+release job built it from the same commit as the archives.
+
 ---
 
 ## 4. Open risks and accepted limitations
@@ -138,8 +163,8 @@ These are known. They are not hidden behind a badge or a marketing claim.
   $0–$100, so an external audit is a January-or-later item.
 - No SOC 2, ISO 27001, or similar certification is claimed.
 - Release signing, SBOM generation, SLSA provenance, and a byte-for-byte
-  reproducibility check are implemented in the release workflows, but they
-  have not run until the first tagged release.
+  reproducibility check are implemented in the release workflows and ran for
+  the `v1.0.0` release; the results are recorded in section 3.1.
 - The fuzz smoke job is a short regression check, not continuous fuzzing.
 
 ### 4.4 Operational
@@ -156,12 +181,13 @@ These are known. They are not hidden behind a badge or a marketing claim.
 The P0 and P1 code-level findings are closed, the test and supply-chain gates
 pass, and the dogfood scan reports no new findings.
 
-**Recommendation:** the code is ready for the `v1.0.0` tag. Publication is gated
-on the release workflows completing successfully, the artifacts being signed
-and attested, and the published results being recorded here. Keep the
-release-gate rule in `DECEMBER_PLAN.md`: if a new P0 is discovered before the
-tag, delay the release. Do not describe this self-audit as an independent audit,
-and do not claim SOC 2 or ISO certification.
+**Recommendation:** `v1.0.0` was tagged on 2026-12-06 and published after all
+four platform builds and the publish job succeeded. The downloaded artifacts,
+checksums, Cosign signatures, SBOM, provenance, installer, and container image
+were verified as recorded in section 3.1. Keep the release-gate rule in
+`DECEMBER_PLAN.md`: if a new P0 is discovered, delay the next release. Do not
+describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
+certification.
 
 The next assurance steps are:
 

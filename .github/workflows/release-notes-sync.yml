@@ -1,0 +1,40 @@
+name: Sync Release Notes
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - RELEASE_NOTES.md
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-notes-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Update published release body
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Update the release body
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(sed -n '1s/^# Aegix \(v[0-9][0-9.]*\)$/\1/p' RELEASE_NOTES.md)"
+          if [ -z "$tag" ]; then
+            echo "No '# Aegix vX.Y.Z' heading in RELEASE_NOTES.md; skipping."
+            exit 0
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag is not published yet; skipping."
+            exit 0
+          fi
+          gh release edit "$tag" --notes-file RELEASE_NOTES.md
+          echo "Updated the body of release $tag."

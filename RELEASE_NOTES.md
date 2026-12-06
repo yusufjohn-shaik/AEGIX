@@ -2,8 +2,6 @@
 
 **Release date:** 2026-12-06
 
-This file is the release body. Update it for each tagged release.
-
 Aegix is a local-first security scanner written in Rust. This is the first
 stable release of the open-source CLI and local scanning engines.
 
