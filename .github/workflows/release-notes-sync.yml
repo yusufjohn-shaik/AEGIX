@@ -7,7 +7,7 @@ on:
       - RELEASE_NOTES.md
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-notes-sync
@@ -18,6 +18,8 @@ jobs:
     name: Update published release body
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: write
     steps:
       - name: Check out the repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
