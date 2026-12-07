@@ -4,6 +4,32 @@ All notable changes to Aegix are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Bumped `serde_json` from 1.0.154 to 1.0.157, fixing RUSTSEC-2026-0649
+  (RawValue validation bypass) and RUSTSEC-2026-0650 (stack overflow when
+  parsing untrusted `Value` input).
+
+### Fixed
+
+- SCA SARIF findings now reference the lockfile that contains the vulnerable
+  package instead of always the first lockfile in the scan.
+- Executive terminal dashboard rows now keep a uniform 80-column width when
+  ANSI colors are enabled.
+- An explicitly requested `--config` file that is missing or malformed now
+  fails the command instead of silently running with defaults.
+- `general.log_level` and `general.workspace_dir` are now honored; the MCP
+  server uses the configured workspace when `--workspace` is omitted.
+
+### Changed
+
+- Removed the unimplemented `aegix mcp --port` option; `aegix mcp` runs the MCP
+  JSON-RPC server over stdio.
+- Removed the scan banner's `Workspace:` line because it displayed an unrelated
+  configuration field rather than the scan target.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

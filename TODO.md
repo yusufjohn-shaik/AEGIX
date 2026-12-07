@@ -177,13 +177,14 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - **Status:** Closed. The supervisor uses a safe `CommandExt::process_group(0)` instead of `unsafe pre_exec`, `kill_on_drop(true)`, checked PID conversion, and signals the process group only while the child is still unreaped (`try_wait` gated). Final `kill`/`wait` always reaps the direct child. Tests cover timeout cancellation, bounded output, environment scrubbing, parallel runs, and execution failures.
 - [x] **Scoring Manipulation & Graph Truncation:** *(Closed 2026-12-04)*
   - **Status:** Closed. SARIF `cvss`, `epss`, `path_risk`, and `reachability` properties are ignored for scoring and suppression; scores come from external bundles, embedded advisories, CWE priors, or severity defaults. Call-graph resolution prefers unambiguous same-file callees and falls back conservatively. Graph traversal keeps a top-K candidate set and ranks the complete set; exceeding `MAX_TRAVERSAL_STEPS` returns an error instead of silently truncating. Regression tests cover untrusted SARIF score properties and traversal ranking.
+- [x] **v1.0.1 Correctness Batch:** *(2026-12-07)*
+  - SCA SARIF findings reference the lockfile that produced them; dashboard rows keep a uniform 80-column width with ANSI colors; the unimplemented `aegix mcp --port` was removed; explicit `--config` failures abort instead of silently using defaults; `general.log_level` and `general.workspace_dir` are honored; `serde_json` was bumped to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - Replace `chrono` with the maintained `time` crate before v1.1.
   - Replace `serde_yaml`/`unsafe-libyaml` with a maintained YAML parser before v1.1.
-  - SCA has only 6 hardcoded advisories and no PyPI parser; SCA findings are attributed to the first lockfile at line 1.
+  - SCA has only 6 hardcoded advisories and no PyPI parser; SARIF findings point at the correct lockfile but still use line 1 because lockfile parsers do not record package line hints.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
-  - `aegix mcp --port` ignores `--port` and only runs stdio.
-  - Config errors are swallowed via `.unwrap_or_else(|_| AegixConfig::default())` and most fields (`timeout_seconds`, `max_output_bytes`, `log_level`, `reporting.*`) are unwired.
+  - Config values `timeout_seconds`, `max_output_bytes`, and `reporting.*` are still unwired.
 
 #### 4. Attack Chains a Hacker Would Actually Use
 1. **Repo PR $\to$ Analyst's Browser:** Malicious filename (`<img src=x onerror=...>.py`) + real secret $\to$ unescaped HTML report $\to$ stored XSS; simultaneously a string-literal `// aegix:ignore` hides the finding.
@@ -197,7 +198,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 #### 5. Fix Priority
 - **P0 (before anyone uses this on a third party):** C1–C4, H5–H7 — make authorization mandatory and verified inside engines, canonicalize/confine all paths, cap all attacker-declared allocations, verify DSSE signatures, sandbox subprocess environments.
 - **P1 (before trusting output):** H8–H11 plus suppression/baseline/symlink fixes and bounded readers — **closed 2026-12-04**. The proof gate now has paired fixtures, fuzz smoke targets, supply-chain CI, dogfooding, and a published self-audit.
-- **P2 (before calling it reliable):** Live OSV sync, real taint-aware SAST, correct SCA attribution, working container layer traversal, rate limiting, config plumbing, and published precision/recall benchmarks.
+- **P2 (before calling it reliable):** Live OSV sync, real taint-aware SAST, SCA package line hints, working container layer traversal, rate limiting, config plumbing, and published precision/recall benchmarks.
 
 #### 6. The Gap, Translated into Dev Language
 | What a dev wants | Aegix today | What to build |

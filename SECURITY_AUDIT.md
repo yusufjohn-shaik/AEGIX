@@ -126,6 +126,20 @@ run against the downloaded release assets, not a local build:
 The container image is tagged `v1.0.0` and `latest` at the digest above. The
 release job built it from the same commit as the archives.
 
+### 3.2 v1.0.1 pre-release checks
+
+Run on `main` on 2026-12-07 after the correctness and dependency patch:
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Formatting | `cargo fmt --all --check` | pass |
+| Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
+| Tests | `cargo test --workspace` | 443 passed, 0 failed |
+| RustSec audit | `cargo audit` | no vulnerabilities (`serde_json` 1.0.157) |
+| Advisories / licenses / bans / sources | `cargo deny check` | pass |
+| Dogfood | full self-scan with the reviewed baseline | 0 new findings |
+| Dashboard | rendered `aegix report` output | every row 80 columns with ANSI enabled |
+
 ---
 
 ## 4. Open risks and accepted limitations
@@ -134,6 +148,10 @@ These are known. They are not hidden behind a badge or a marketing claim.
 
 ### 4.1 Supply chain
 
+- The published `v1.0.0` artifacts contain `serde_json` 1.0.154, which is
+  affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both dated 2026-12-06).
+  `main` now pins 1.0.157, which fixes both; the patch will ship in `v1.0.1`.
+  Until then, avoid feeding untrusted JSON to a `v1.0.0` binary.
 - `chrono` is unmaintained (`RUSTSEC-2026-0543`). Aegix uses it only for UTC
   timestamps and RFC 3339 parsing. Migration to `time` is tracked for v1.1.
 - `unsafe-libyaml` is unmaintained (`RUSTSEC-2024-0449`) and is pulled in by
