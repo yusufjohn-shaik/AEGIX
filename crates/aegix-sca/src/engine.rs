@@ -74,12 +74,18 @@ impl ScaEngine {
 
             let mut result = SarifResult::new(&finding.vulnerability.id, level, message);
 
-            // Add location referencing the scanned lockfile
-            let file_str = report
-                .lockfiles_scanned
-                .first()
-                .map(|p| p.to_string_lossy().to_string())
-                .unwrap_or_else(|| "lockfile".to_string());
+            // Point at the lockfile that produced this finding. Older
+            // deserialized reports have no per-finding lockfile, so fall back
+            // to the first scanned lockfile.
+            let file_str = if finding.lockfile.as_os_str().is_empty() {
+                report
+                    .lockfiles_scanned
+                    .first()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "lockfile".to_string())
+            } else {
+                finding.lockfile.to_string_lossy().to_string()
+            };
 
             result.add_location(&file_str, 1, Some(1), Some(1), Some(1));
 
@@ -224,6 +230,7 @@ impl ScaAnalyzer for ScaEngine {
                                 vulnerability: v,
                                 reachability,
                                 tri_factor_score,
+                                lockfile: lockfile.clone(),
                             });
                         }
 

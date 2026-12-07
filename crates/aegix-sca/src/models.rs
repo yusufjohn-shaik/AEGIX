@@ -92,6 +92,9 @@ pub struct ScaFinding {
     pub vulnerability: Vulnerability,
     pub reachability: f64,
     pub tri_factor_score: f64,
+    /// Lockfile that produced this finding.
+    #[serde(default)]
+    pub lockfile: PathBuf,
 }
 
 /// Summary report of an SCA scan across one or more lockfiles.

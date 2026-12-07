@@ -52,6 +52,9 @@ tokio = { version = "1.40", features = ["full"] }
 # Configuration
 figment = { version = "0.10", features = ["yaml", "env"] }
 
+# Terminal display width
+unicode-width = "0.2"
+
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }

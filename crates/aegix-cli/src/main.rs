@@ -952,10 +952,6 @@ pub struct McpArgs {
     #[arg(long, default_value_t = true)]
     pub stdio: bool,
 
-    /// Optional port to serve MCP over Server-Sent Events (SSE)
-    #[arg(long)]
-    pub port: Option<u16>,
-
     /// Workspace root directory that MCP tool paths are confined to (defaults to current directory)
     #[arg(long, value_name = "DIR")]
     pub workspace: Option<PathBuf>,
@@ -1072,12 +1068,38 @@ pub enum OutputFormat {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
+    // Load layered configuration. An explicitly requested file must never fail
+    // silently: the scan would otherwise run with defaults while the user
+    // believes their configuration is active.
+    let config = match AegixConfig::load_layered(cli.config.as_deref()) {
+        Ok(config) => config,
+        Err(err) => {
+            if let Some(path) = cli.config.as_ref() {
+                return Err(anyhow::anyhow!(
+                    "failed to load configuration '{}': {err}",
+                    path.display()
+                ));
+            }
+            eprintln!("warning: ignoring aegix.yaml: {err}");
+            AegixConfig::default()
+        }
+    };
+
     let log_level = if cli.quiet {
         Level::ERROR
     } else if cli.verbose {
         Level::DEBUG
     } else {
-        Level::INFO
+        match config.general.log_level.parse() {
+            Ok(level) => level,
+            Err(_) => {
+                eprintln!(
+                    "warning: invalid log_level '{}' in configuration; using info",
+                    config.general.log_level
+                );
+                Level::INFO
+            }
+        }
     };
 
     let subscriber = FmtSubscriber::builder()
@@ -1087,10 +1109,6 @@ async fn main() -> anyhow::Result<()> {
         .finish();
 
     let _ = tracing::subscriber::set_global_default(subscriber);
-
-    // Load layered configuration
-    let config =
-        AegixConfig::load_layered(cli.config.as_deref()).unwrap_or_else(|_| AegixConfig::default());
 
     match cli.command {
         Some(Commands::Init(args)) => {
@@ -1264,10 +1282,6 @@ async fn main() -> anyhow::Result<()> {
                     println!(
                         "Target: {}",
                         sanitize_terminal(&args.path.display().to_string(), 500)
-                    );
-                    println!(
-                        "Workspace: {}",
-                        sanitize_terminal(&config.general.workspace_dir.display().to_string(), 500)
                     );
                     if args.baseline.is_some() && suppressed_count > 0 {
                         println!(
@@ -2640,16 +2654,18 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         Some(Commands::Mcp(args)) => {
-            if let Some(port) = args.port {
-                tracing::warn!(
-                    "SSE transport on port {} is disabled in air-gapped mode; defaulting to stdio",
-                    port
-                );
-            }
-
             let workspace = match args.workspace {
                 Some(ref path) => path.clone(),
-                None => std::env::current_dir()?,
+                None => {
+                    // `general.workspace_dir` defaults to "."; resolve any
+                    // configured path relative to the invocation directory.
+                    let cwd = std::env::current_dir()?;
+                    if config.general.workspace_dir == Path::new(".") {
+                        cwd
+                    } else {
+                        cwd.join(&config.general.workspace_dir)
+                    }
+                }
             };
             let facade = aegix_mcp::AegixEngineFacade::with_workspace(&workspace)?
                 .with_read_only(!args.allow_write);

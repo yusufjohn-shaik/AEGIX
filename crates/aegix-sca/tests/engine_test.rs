@@ -50,6 +50,75 @@ version = "1.0.0"
     let _ = fs::remove_dir_all(&test_dir);
 }
 
+#[tokio::test]
+async fn test_sca_sarif_attribution_uses_the_matching_lockfile() {
+    let dir = std::env::temp_dir().join(format!(
+        "aegix_sca_attribution_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let first = dir.join("first");
+    let second = dir.join("second");
+    fs::create_dir_all(&first).unwrap();
+    fs::create_dir_all(&second).unwrap();
+
+    let lock_content = r#"
+version = 3
+
+[[package]]
+name = "chrono"
+version = "0.4.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "deadbeef"
+"#;
+    fs::write(first.join("Cargo.lock"), lock_content).unwrap();
+    fs::write(second.join("Cargo.lock"), lock_content).unwrap();
+
+    let engine = ScaEngine::new();
+    let report = engine.scan(&dir).await.unwrap();
+    assert_eq!(report.findings.len(), 2);
+    assert!(report
+        .findings
+        .iter()
+        .all(|finding| !finding.lockfile.as_os_str().is_empty()));
+
+    let sarif = engine.to_sarif_log(&report);
+    let uris: Vec<&str> = sarif.runs[0]
+        .results
+        .iter()
+        .map(|result| {
+            result.locations[0]
+                .physical_location
+                .as_ref()
+                .unwrap()
+                .artifact_location
+                .uri
+                .as_str()
+        })
+        .collect();
+
+    assert_eq!(uris.len(), 2);
+    let normalized: Vec<String> = uris.iter().map(|uri| uri.replace('\\', "/")).collect();
+    assert!(
+        normalized
+            .iter()
+            .any(|uri| uri.ends_with("first/Cargo.lock")),
+        "{normalized:?}"
+    );
+    assert!(
+        normalized
+            .iter()
+            .any(|uri| uri.ends_with("second/Cargo.lock")),
+        "{normalized:?}"
+    );
+    assert_ne!(uris[0], uris[1]);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn test_sca_rejects_symlink_lockfile_target() {

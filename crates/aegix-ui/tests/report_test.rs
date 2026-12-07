@@ -8,6 +8,26 @@ use aegix_ui::{
     DefaultTerminalDashboard, ReportAggregator, ReportGenerator,
 };
 
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::new();
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 fn create_sample_sarif() -> SarifLog {
     let mut log = SarifLog::new("aegix-sast", "0.9.0");
 
@@ -98,6 +118,31 @@ fn test_terminal_dashboard_rendering() {
     assert!(rendered.contains("Critical: 2"));
     assert!(rendered.contains("OWASP Top 10"));
     assert!(rendered.contains("CG-SQLI-001"));
+}
+
+#[test]
+fn test_terminal_dashboard_rows_have_uniform_width_with_ansi() {
+    let sarif = create_sample_sarif();
+    let aggregator = DefaultMetricsAggregator::new();
+    let report = aggregator
+        .aggregate_sarif(&sarif, "test-target")
+        .expect("aggregation succeeds");
+
+    let dashboard = DefaultTerminalDashboard::new(true);
+    let rendered = dashboard
+        .render_dashboard(&report)
+        .expect("dashboard renders");
+
+    let widths: Vec<usize> = rendered
+        .lines()
+        .map(|line| unicode_width::UnicodeWidthStr::width(strip_ansi(line).as_str()))
+        .collect();
+
+    assert!(!widths.is_empty());
+    assert!(
+        widths.iter().all(|width| *width == 80),
+        "dashboard rows must all be 80 columns: {widths:?}"
+    );
 }
 
 #[test]
