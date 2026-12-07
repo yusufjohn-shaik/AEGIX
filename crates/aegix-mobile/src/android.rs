@@ -65,7 +65,7 @@ impl DefaultAndroidAuditor {
         hasher.update(location_path.as_bytes());
         hasher.update(b":");
         hasher.update(description.as_bytes());
-        format!("{:x}", hasher.finalize())
+        aegix_core::hex_lower(hasher.finalize())
     }
 
     fn mask_secret(secret: &str) -> String {

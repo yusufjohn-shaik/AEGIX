@@ -316,7 +316,7 @@ impl DefaultTerraformAuditor {
         hasher.update(file_path.as_bytes());
         hasher.update(resource_id.as_bytes());
         hasher.update(config_path_str.as_bytes());
-        let fingerprint = format!("{:x}", hasher.finalize());
+        let fingerprint = aegix_core::hex_lower(hasher.finalize());
 
         IacFinding {
             rule_id: rule.as_str().to_string(),

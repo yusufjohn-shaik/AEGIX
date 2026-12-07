@@ -3,6 +3,7 @@
 pub mod baseline;
 pub mod config;
 pub mod error;
+pub mod hash;
 pub mod ocsf;
 pub mod safe_fs;
 pub mod sarif;
@@ -12,6 +13,7 @@ pub mod text;
 pub use baseline::{AegixBaseline, BaselineFindingEntry};
 pub use config::AegixConfig;
 pub use error::{AegixError, ConfigError, ProcessError};
+pub use hash::hex_lower;
 pub use ocsf::{
     OcsfFindingInfo, OcsfProduct, OcsfSeverity, OcsfVulnerability, OcsfVulnerabilityFinding,
 };

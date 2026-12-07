@@ -283,7 +283,7 @@ impl SarifResult {
             None => hasher.update([0]),
         }
 
-        format!("{:x}", hasher.finalize())
+        crate::hex_lower(hasher.finalize())
     }
 
     /// Convert this SARIF result into an OCSF v1.3.0 Vulnerability Finding event.
