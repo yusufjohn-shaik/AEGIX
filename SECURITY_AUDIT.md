@@ -140,6 +140,31 @@ Run on `main` on 2026-12-07 after the correctness and dependency patch:
 | Dogfood | full self-scan with the reviewed baseline | 0 new findings |
 | Dashboard | rendered `aegix report` output | every row 80 columns with ANSI enabled |
 
+### 3.3 Published v1.0.1 verification
+
+Tag `v1.0.1` points to `74f679333fe4d4ab75df16e006f0f59f542a3a1a`. The GitHub
+Release was published on 2026-12-07 at
+<https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1>. These checks were
+run against the downloaded release assets:
+
+| Check | Command | Result |
+| :--- | :--- | :--- |
+| Release assets | GitHub Releases API | 9 assets: 4 target archives, CycloneDX SBOM, release manifest, `SHA256SUMS.txt`, and two Sigstore bundles |
+| Checksums | `sha256sum -c SHA256SUMS.txt` | all 6 listed assets OK |
+| Manifest | `aegix dist verify --manifest release-manifest.json .` | 4 archives verified; platform `1.0.1`, commit `74f6793` |
+| Archive contents | `tar -tzf` and extraction | binary at archive root plus `LICENSE`, `README.md`, `CHANGELOG.md` in every archive |
+| Binary formats | `file` | static-pie Linux x86_64, static Linux aarch64, Mach-O arm64, Mach-O x86_64 |
+| Version | `aegix --version` | `aegix 1.0.1`; `aegix mcp --port` is rejected |
+| Checksum signature | `cosign verify-blob --bundle SHA256SUMS.txt.sigstore.json ...` | verified against `release.yml@refs/tags/v1.0.1` |
+| Manifest signature | `cosign verify-blob --bundle release-manifest.json.sigstore.json ...` | verified against the same workload identity |
+| SLSA provenance | GitHub attestations API, then `cosign verify-blob-attestation --type https://slsa.dev/provenance/v1 ...` | verified; statement covers all 5 packaged assets |
+| SBOM | CycloneDX JSON inspection | spec 1.5, 256 components |
+| Installer | `install.sh` with `AEGIX_VERSION=1.0.1` and Cosign on `PATH` | downloaded, checksum-verified, Cosign-verified, installed `aegix 1.0.1` |
+| Container | `podman pull`, `podman image inspect`, and a mounted-fixture scan | digest `sha256:efd4b74d5b10560ac789c2f96b74507bc9044f89f2a99a2b0841fc03de351442`, revision `74f6793`, version `v1.0.1`, scan finds the expected 6 alerts |
+
+The container image is tagged `v1.0.1` and `latest` at the digest above. The
+release job built it from the same commit as the archives.
+
 ---
 
 ## 4. Open risks and accepted limitations
@@ -150,7 +175,7 @@ These are known. They are not hidden behind a badge or a marketing claim.
 
 - The published `v1.0.0` artifacts contain `serde_json` 1.0.154, which is
   affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both dated 2026-12-06).
-  `v1.0.1` pins 1.0.157, which fixes both. Do not feed untrusted JSON to a
+  `v1.0.1` ships 1.0.157, which fixes both. Do not feed untrusted JSON to a
   `v1.0.0` binary; upgrade to `v1.0.1`.
 - `chrono` is unmaintained (`RUSTSEC-2026-0543`). Aegix uses it only for UTC
   timestamps and RFC 3339 parsing. Migration to `time` is tracked for v1.1.
@@ -204,19 +229,18 @@ four platform builds and the publish job succeeded. Its artifacts, checksums,
 Cosign signatures, SBOM, provenance, installer, and container image were
 verified as recorded in section 3.1.
 
-`v1.0.1` supersedes it with the `serde_json` security fix and the correctness
-batch recorded in section 3.2. Publish it only after all four platform builds
-and the publish job succeed, then verify the downloaded artifacts and record the
-results here. Do not move the `v1.0.0` tag. Keep the release-gate rule in
+`v1.0.1` was tagged and published on 2026-12-07 after all four platform builds
+and the publish job succeeded. Its artifacts, checksums, Cosign signatures,
+SBOM, provenance, installer, and container image were verified as recorded in
+section 3.3. Do not move the `v1.0.0` tag. Keep the release-gate rule in
 `DECEMBER_PLAN.md`: if a new P0 is discovered, delay the next release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.
 
 The next assurance steps are:
 
-1. Verify the published `v1.0.1` assets, signatures, provenance, installer, and
-   container image; record the results in section 3.
-2. Run the fuzz smoke job longer and record the results.
-3. Commission an independent penetration test in January 2027.
+1. Run the fuzz smoke job longer and record the results.
+2. Commission an independent penetration test in January 2027.
+3. Publish the launch materials and sponsorship program.
 4. Replace the unmaintained `chrono` and YAML dependencies in v1.1.
 5. Add live OSV/GHSA synchronization with a resilient offline cache.

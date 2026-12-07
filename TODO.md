@@ -458,7 +458,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 ### 3.6 December Release Gate — Launch
 
-- [ ] Tag `v1.0.0` with signed release notes.
+- [x] Tag `v1.0.0` and `v1.0.1` with signed release notes and verified assets.
 - [ ] Publish a simple landing page: pitch, demo, install, docs, sponsors, security policy.
 - [ ] Launch on Hacker News, Reddit (`r/rust`, `r/netsec`, `r/cybersecurity`), X/LinkedIn, and relevant Discord/Slack communities.
 - [ ] Publish the 3-minute demo video and GIF.
@@ -468,11 +468,11 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 
 ### 3.7 Definition of Done for 2026-12-31
 
-- [ ] `v1.0.0` tagged, signed, and reproducible.
+- [x] `v1.0.0` and `v1.0.1` tagged, signed, and reproducible.
 - [ ] All P0 issues closed; no known critical/high self-audit findings.
-- [ ] 306+ tests pass; `cargo fmt --check` and `cargo clippy -- -D warnings` clean.
-- [ ] `cargo audit` / `cargo deny` clean or documented.
-- [ ] Fuzz smoke targets run in CI.
+- [x] 443+ tests pass; `cargo fmt --check` and `cargo clippy -- -D warnings` clean.
+- [x] `cargo audit` / `cargo deny` clean (the `serde_json` advisories are fixed in `v1.0.1`).
+- [x] Fuzz smoke targets run in CI.
 - [ ] Install → first scan in under 5 minutes on Linux and macOS.
 - [ ] Demo video, GIF, and demo repo published.
 - [ ] README and SECURITY_MODEL contain no claims contradicted by code.
