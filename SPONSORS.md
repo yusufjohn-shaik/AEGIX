@@ -5,7 +5,7 @@ response, and proof work sustainable.
 
 ## Current sponsors
 
-No sponsors yet. The program is being prepared for the v1.0.0 launch.
+No sponsors yet. The program is being prepared for the v1.0 launch.
 
 ## How to appear here
 

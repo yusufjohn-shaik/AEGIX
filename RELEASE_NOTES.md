@@ -1,35 +1,40 @@
-# Aegix v1.0.0
+# Aegix v1.0.1
 
-**Release date:** 2026-12-06
+**Release date:** 2026-12-07
 
-Aegix is a local-first security scanner written in Rust. This is the first
-stable release of the open-source CLI and local scanning engines.
+Aegix is a local-first security scanner written in Rust. This patch release
+replaces a JSON parser affected by two advisories in the `v1.0.0` artifacts and
+fixes a small set of correctness issues in the CLI, SCA output, and terminal
+dashboard.
 
 This is a self-audited release, not a certified product. Read
 [What Aegix Is and Is Not](WHAT_AEGIX_IS.md) and the
 [self-audit](SECURITY_AUDIT.md) before relying on it.
 
-## Highlights
+## Security
 
-- **One-command setup:** `aegix init` writes a config, an empty baseline, a
-  GitHub Actions workflow, and a `.gitignore` entry.
-- **Local scanning:** SAST, secret detection, Cargo/npm lockfile auditing,
-  Dockerfile linting, IaC, cloud configuration, CI/CD, mobile manifests, and API
-  specification checks.
-- **Scope-gated network testing:** recon and DAST require a signed scope file and
-  fail closed without one.
-- **Standard output:** OASIS SARIF v2.1.0 with deterministic
-  `logicalLocationTokenHash/v2` fingerprints, baselines, and inline
-  suppressions.
-- **Agent integration:** an MCP stdio server with workspace-confined paths and
-  read-only defaults.
-- **Release engineering:** archives for Linux x86_64/aarch64 musl and macOS
-  x86_64/aarch64 (with the license, README, and changelog inside), a release
-  manifest, SHA-256 checksums, keyless Cosign signatures, a CycloneDX SBOM, and
-  SLSA build provenance.
-- **Proof gates:** 28 paired rule cases, parser fuzz smoke targets, `cargo-audit`
-  and `cargo-deny` policies, a dogfood scan with a reviewed baseline, and a
-  byte-for-byte reproducibility check.
+- Upgrades `serde_json` from 1.0.154 to 1.0.157, fixing
+  [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)
+  (RawValue validation bypass) and
+  [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650)
+  (stack overflow when parsing untrusted `Value` input).
+- The `v1.0.0` archives and container image contain the affected version.
+  Upgrade before scanning untrusted JSON, YAML, or IaC inputs with `v1.0.0`.
+
+## Fixed
+
+- SCA SARIF findings now reference the lockfile that contains the vulnerable
+  package instead of always the first lockfile in the scan.
+- Executive terminal dashboard rows keep a uniform 80-column width when ANSI
+  colors are enabled.
+- An explicitly requested `--config` file that is missing or malformed now
+  fails the command instead of silently running with defaults.
+- `general.log_level` and `general.workspace_dir` are now honored. The MCP
+  server uses the configured workspace when `--workspace` is omitted.
+- Removed the unimplemented `aegix mcp --port` option; `aegix mcp` runs the MCP
+  JSON-RPC server over stdio.
+- Removed the scan banner's `Workspace:` line because it displayed an unrelated
+  configuration field rather than the scan target.
 
 ## Install
 
@@ -43,14 +48,14 @@ Pin this release:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.sh \
-  | AEGIX_VERSION=1.0.0 sh
+  | AEGIX_VERSION=1.0.1 sh
 ```
 
 Container (Linux amd64):
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work \
-  ghcr.io/yusufjohn-shaik/aegix:v1.0.0 scan .
+  ghcr.io/yusufjohn-shaik/aegix:v1.0.1 scan .
 ```
 
 The image runs as UID 65532, so the workspace must be readable by that user.
@@ -78,15 +83,6 @@ cosign verify-blob \
 
 The release also includes `aegix-sbom.cdx.json` and
 `release-manifest.json`.
-
-## Upgrade notes from 0.9.0
-
-- Baselines must use schema v2 and `logicalLocationTokenHash/v2` fingerprints.
-  Version 1 baselines are rejected rather than silently failing to suppress.
-- `aegix scan` now supports repeatable `--exclude` paths.
-- `aegix audit .` now discovers lockfiles correctly when the root is `.`.
-- Release archives now contain the binary at the archive root and ship with a
-  manifest, checksums, signatures, and an SBOM.
 
 ## Known limits
 

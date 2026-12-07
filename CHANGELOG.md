@@ -4,7 +4,7 @@ All notable changes to Aegix are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.1] - 2026-12-07
 
 ### Security
 
@@ -99,5 +99,6 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
+[1.0.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1
 [1.0.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.0
 [0.9.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v0.9.0

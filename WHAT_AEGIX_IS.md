@@ -41,9 +41,9 @@ does.
   professional assessment.
 - **Not an auto-fix button.** `aegix fix` is dry-run by default. `--auto` writes
   patches that still need review and tests. It refuses shapes it cannot prove.
-- **Not a Windows release yet.** v1.0.0 targets Linux x86_64/aarch64 and macOS
+- **Not a Windows release yet.** v1.0.x targets Linux x86_64/aarch64 and macOS
   x86_64/aarch64. Windows is not a tested release target.
-- **Not a hosted service in v1.0.0.** There is no dashboard, SSO, RBAC, or team
+- **Not a hosted service in v1.0.x.** There is no dashboard, SSO, RBAC, or team
   control plane in this release.
 
 ## Claims Aegix does not make

@@ -150,8 +150,8 @@ These are known. They are not hidden behind a badge or a marketing claim.
 
 - The published `v1.0.0` artifacts contain `serde_json` 1.0.154, which is
   affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both dated 2026-12-06).
-  `main` now pins 1.0.157, which fixes both; the patch will ship in `v1.0.1`.
-  Until then, avoid feeding untrusted JSON to a `v1.0.0` binary.
+  `v1.0.1` pins 1.0.157, which fixes both. Do not feed untrusted JSON to a
+  `v1.0.0` binary; upgrade to `v1.0.1`.
 - `chrono` is unmaintained (`RUSTSEC-2026-0543`). Aegix uses it only for UTC
   timestamps and RFC 3339 parsing. Migration to `time` is tracked for v1.1.
 - `unsafe-libyaml` is unmaintained (`RUSTSEC-2024-0449`) and is pulled in by
@@ -200,18 +200,23 @@ The P0 and P1 code-level findings are closed, the test and supply-chain gates
 pass, and the dogfood scan reports no new findings.
 
 **Recommendation:** `v1.0.0` was tagged on 2026-12-06 and published after all
-four platform builds and the publish job succeeded. The downloaded artifacts,
-checksums, Cosign signatures, SBOM, provenance, installer, and container image
-were verified as recorded in section 3.1. Keep the release-gate rule in
+four platform builds and the publish job succeeded. Its artifacts, checksums,
+Cosign signatures, SBOM, provenance, installer, and container image were
+verified as recorded in section 3.1.
+
+`v1.0.1` supersedes it with the `serde_json` security fix and the correctness
+batch recorded in section 3.2. Publish it only after all four platform builds
+and the publish job succeed, then verify the downloaded artifacts and record the
+results here. Do not move the `v1.0.0` tag. Keep the release-gate rule in
 `DECEMBER_PLAN.md`: if a new P0 is discovered, delay the next release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.
 
 The next assurance steps are:
 
-1. Run the fuzz smoke job in CI and record the results.
-2. Publish the signed archives, checksums, SBOM, provenance attestation, and
-   container image, then record the verification results here.
+1. Verify the published `v1.0.1` assets, signatures, provenance, installer, and
+   container image; record the results in section 3.
+2. Run the fuzz smoke job longer and record the results.
 3. Commission an independent penetration test in January 2027.
 4. Replace the unmaintained `chrono` and YAML dependencies in v1.1.
 5. Add live OSV/GHSA synchronization with a resilient offline cache.

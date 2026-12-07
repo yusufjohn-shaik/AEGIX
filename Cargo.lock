@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegix-api"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-dast",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-cli"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-api",
  "aegix-cloud",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-cloud"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-container"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "chrono",
  "figment",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-dast"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-net",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-dist"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "chrono",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-fix"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-proc",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-graph"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-threat",
@@ -186,7 +186,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-iac"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-secret",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-mcp"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-container",
  "aegix-core",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-mobile"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-secret",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-net"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-proc",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-pipeline"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-proc"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "nix",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-risk"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-proc",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-sast"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-sca"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-secret"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -366,7 +366,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-threat"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aegix-core",
  "aegix-graph",
