@@ -105,7 +105,7 @@ aegix-risk = { path = "crates/aegix-risk" }
 aegix-fix = { path = "crates/aegix-fix" }
 aegix-ui = { path = "crates/aegix-ui" }
 aegix-dist = { path = "crates/aegix-dist" }
-base64 = "0.22"
+base64 = "0.23"
 ring = "0.17"
 plist = "1.10"
 quick-xml = "0.42"
