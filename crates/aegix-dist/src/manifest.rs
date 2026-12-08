@@ -30,7 +30,7 @@ impl DefaultManifestEngine {
             }
             hasher.update(&buffer[..n]);
         }
-        Ok(format!("{:x}", hasher.finalize()))
+        Ok(aegix_core::hex_lower(hasher.finalize()))
     }
 
     /// Computes streaming SHA-512 hex digest for a file on disk.
@@ -45,7 +45,7 @@ impl DefaultManifestEngine {
             }
             hasher.update(&buffer[..n]);
         }
-        Ok(format!("{:x}", hasher.finalize()))
+        Ok(aegix_core::hex_lower(hasher.finalize()))
     }
 
     /// Constant-time byte array equality check to eliminate timing side-channels.

@@ -211,7 +211,7 @@ impl PipelineEngine {
             hasher.update(&buffer[..count]);
         }
 
-        Ok(format!("{:x}", hasher.finalize()))
+        Ok(aegix_core::hex_lower(hasher.finalize()))
     }
 }
 

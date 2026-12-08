@@ -220,7 +220,7 @@ impl DefaultSlsaAuditor {
         hasher.update(file_path.as_bytes());
         hasher.update(loc_str.as_bytes());
         hasher.update(description.as_bytes());
-        let fingerprint = format!("{:x}", hasher.finalize());
+        let fingerprint = aegix_core::hex_lower(hasher.finalize());
 
         PipelineFinding {
             rule_id: rule.as_str().to_string(),
