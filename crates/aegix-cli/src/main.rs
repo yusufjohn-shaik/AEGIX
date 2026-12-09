@@ -543,7 +543,7 @@ const INIT_GITIGNORE_END: &str = "# Aegix generated artifacts (end)";
 const INIT_GITIGNORE_BODY: &str = "aegix.sarif\n";
 const MAX_INIT_GITIGNORE_BYTES: u64 = 1024 * 1024;
 
-const INIT_WORKFLOW: &str = r#"name: Aegix Security Scan
+const INIT_WORKFLOW_TEMPLATE: &str = r#"name: Aegix Security Scan
 
 on:
   push:
@@ -560,24 +560,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Install Aegix
+        env:
+          AEGIX_VERSION: "__AEGIX_VERSION__"
         run: |
-          curl -fsSL https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.sh | sh
+          # Pinned to the release tag; Aegix release tags are immutable.
+          curl -fsSL "https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/v${AEGIX_VERSION}/install.sh" | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Scan
         run: aegix scan . --format sarif --baseline .aegix-baseline.json > aegix.sarif
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: aegix.sarif
 "#;
+
+fn init_workflow() -> String {
+    INIT_WORKFLOW_TEMPLATE.replace("__AEGIX_VERSION__", env!("CARGO_PKG_VERSION"))
+}
 
 /// Reject writes that would traverse a symlink inside the repository.
 fn assert_init_path_is_safe(root: &Path, path: &Path) -> anyhow::Result<()> {
@@ -765,7 +772,7 @@ fn run_init(args: &InitArgs) -> anyhow::Result<()> {
         .save_to_path(&baseline_path)
         .with_context(|| format!("failed to write '{}'", baseline_path.display()))?;
     if !args.no_ci {
-        write_init_file(&workflow_path, INIT_WORKFLOW)?;
+        write_init_file(&workflow_path, &init_workflow())?;
     }
     let gitignore_updated = add_init_gitignore(&gitignore_path, existing_gitignore)?;
 
@@ -3188,4 +3195,35 @@ fn format_mobile_terminal(report: &aegix_mobile::MobileReport) -> String {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod init_workflow_tests {
+    use super::init_workflow;
+
+    #[test]
+    fn generated_workflow_pins_actions_and_installer() {
+        let workflow = init_workflow();
+        let version = env!("CARGO_PKG_VERSION");
+
+        for pinned in [
+            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+            "sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab",
+            "github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934",
+        ] {
+            assert!(workflow.contains(pinned), "missing pinned action: {pinned}");
+        }
+        assert!(
+            workflow.contains(&format!("AEGIX_VERSION: \"{version}\"")),
+            "installer version must be pinned: {workflow}"
+        );
+        assert!(
+            workflow.contains("/v${AEGIX_VERSION}/install.sh"),
+            "installer script must come from the pinned release tag: {workflow}"
+        );
+        assert!(
+            !workflow.contains("AEGIX/main/install.sh"),
+            "installer must not track the mutable main branch"
+        );
+    }
 }
