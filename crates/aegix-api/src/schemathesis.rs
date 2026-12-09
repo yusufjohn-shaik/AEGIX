@@ -19,7 +19,7 @@ fn build_schemathesis_args(config: &ApiConfig, target: &str, proxy_url: &str) ->
         target.to_string(),
         "--checks".to_string(),
         "all".to_string(),
-        "--hypothesis-max-examples".to_string(),
+        "--max-examples".to_string(),
         "50".to_string(),
         // Redirects are never followed, so a permitted host cannot bounce the
         // scanner into another origin.
@@ -46,7 +46,10 @@ fn build_schemathesis_args(config: &ApiConfig, target: &str, proxy_url: &str) ->
     if config.insecure {
         // Skip TLS certificate verification. This must not disable response
         // schema validation (the previous mapping did exactly that).
-        args.push("--tls-no-verify".to_string());
+        // Schemathesis 4.x takes a value for --tls-verify; there is no
+        // --tls-no-verify flag.
+        args.push("--tls-verify".to_string());
+        args.push("false".to_string());
     }
 
     args
@@ -268,13 +271,18 @@ mod tests {
         );
         assert!(
             args.windows(2)
+                .any(|w| w[0] == "--max-examples" && w[1] == "50"),
+            "example budget must use the Schemathesis 4.x flag: {args:?}"
+        );
+        assert!(
+            args.windows(2)
                 .any(|w| w[0] == "--proxy" && w[1] == "http://127.0.0.1:54321"),
             "Schemathesis must use the scope proxy: {args:?}"
         );
     }
 
     #[test]
-    fn test_insecure_maps_to_tls_no_verify() {
+    fn test_insecure_maps_to_tls_verify_false() {
         let config = ApiConfig {
             target: Some("https://example.test".to_string()),
             insecure: true,
@@ -283,7 +291,8 @@ mod tests {
         let args =
             build_schemathesis_args(&config, "https://example.test", "http://127.0.0.1:54321");
         assert!(
-            args.iter().any(|a| a == "--tls-no-verify"),
+            args.windows(2)
+                .any(|w| w[0] == "--tls-verify" && w[1] == "false"),
             "insecure must skip TLS verification: {args:?}"
         );
         assert!(
