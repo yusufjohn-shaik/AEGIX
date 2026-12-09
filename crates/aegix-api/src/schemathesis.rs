@@ -31,6 +31,13 @@ fn build_schemathesis_args(config: &ApiConfig, target: &str, proxy_url: &str) ->
         proxy_url.to_string(),
     ];
 
+    if config.max_rps > 0 {
+        // Schemathesis has its own scheduler; translate the engagement rate
+        // limit so an external run obeys the same pacing as the internal fuzzer.
+        args.push("--rate-limit".to_string());
+        args.push(format!("{}/s", config.max_rps));
+    }
+
     for h in &config.headers {
         args.push("--header".to_string());
         args.push(h.clone());
@@ -242,7 +249,10 @@ mod tests {
 
     #[test]
     fn test_schemathesis_args_pin_redirects_and_proxy() {
-        let config = ApiConfig::default();
+        let config = ApiConfig {
+            max_rps: 17,
+            ..ApiConfig::default()
+        };
         let args =
             build_schemathesis_args(&config, "https://example.test", "http://127.0.0.1:54321");
 
@@ -250,6 +260,11 @@ mod tests {
             args.windows(2)
                 .any(|w| w[0] == "--max-redirects" && w[1] == "0"),
             "redirects must be disabled: {args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--rate-limit" && w[1] == "17/s"),
+            "max-rps must be propagated: {args:?}"
         );
         assert!(
             args.windows(2)
