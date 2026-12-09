@@ -9,6 +9,7 @@ use std::path::Path;
 
 pub const MAX_IAC_FILE_SIZE: usize = 10 * 1024 * 1024; // 10 MB ceiling
 pub const MAX_DOCUMENTS_PER_FILE: usize = 500; // Document stream ceiling
+const MAX_HCL_BLOCK_DEPTH: usize = 64; // Nested HCL block recursion ceiling
 
 pub struct IacParser;
 
@@ -362,6 +363,20 @@ impl IacParser {
 
     /// Structural key-value and nested block extractor for HCL definitions.
     fn parse_hcl_attributes(lines: &[String]) -> HashMap<String, serde_json::Value> {
+        Self::parse_hcl_attributes_at_depth(lines, 0)
+    }
+
+    /// Bounded nested-block parser.
+    ///
+    /// Nested bodies are borrowed slices of the original line buffer rather
+    /// than copied vectors, so a deeply nested document costs O(lines) time
+    /// per level and never allocates a second copy of the remaining input.
+    /// Recursion stops at [`MAX_HCL_BLOCK_DEPTH`]; deeper attributes are
+    /// represented as an empty object instead of exhausting the stack.
+    fn parse_hcl_attributes_at_depth(
+        lines: &[String],
+        depth: usize,
+    ) -> HashMap<String, serde_json::Value> {
         let mut map = HashMap::new();
         let mut idx = 0;
 
@@ -375,21 +390,22 @@ impl IacParser {
             // Check for nested block: e.g. ingress { ... } or rule { ... }
             if trimmed.ends_with('{') && !trimmed.contains('=') {
                 let block_name = trimmed.trim_end_matches('{').trim().to_string();
-                let mut nested_lines = Vec::new();
-                let mut depth: i64 = 1;
+                let body_start = idx + 1;
+                let mut block_depth: i64 = 1;
                 let mut state = HclScanState::default();
-                idx += 1;
+                idx = body_start;
 
-                while idx < lines.len() && depth > 0 {
-                    let nline = lines[idx].as_str();
-                    depth += state.brace_delta(nline);
-                    if depth > 0 {
-                        nested_lines.push(nline.to_string());
-                    }
+                while idx < lines.len() && block_depth > 0 {
+                    block_depth += state.brace_delta(lines[idx].as_str());
                     idx += 1;
                 }
 
-                let nested_attrs = Self::parse_hcl_attributes(&nested_lines);
+                let body_end = if block_depth <= 0 { idx - 1 } else { idx };
+                let nested_attrs = if depth < MAX_HCL_BLOCK_DEPTH {
+                    Self::parse_hcl_attributes_at_depth(&lines[body_start..body_end], depth + 1)
+                } else {
+                    HashMap::new()
+                };
                 let nested_json = serde_json::Value::Object(nested_attrs.into_iter().collect());
 
                 // If block already exists (e.g. multiple ingress blocks), convert to array
@@ -549,6 +565,45 @@ mod p1_hcl_state_tests {
         assert_eq!(state.brace_delta(r#"  { "Statement": [] }"#), 0);
         assert_eq!(state.brace_delta("EOF"), 0);
         assert_eq!(state.brace_delta("}"), -1);
+    }
+
+    #[test]
+    fn deeply_nested_hcl_blocks_are_bounded() {
+        let mut content = String::from("resource \"null_resource\" \"x\" {\n");
+        for _ in 0..10_000 {
+            content.push_str("a {\n");
+        }
+        content.push_str(&"}\n".repeat(10_000));
+        content.push_str("}\n");
+
+        let docs = crate::parser::IacParser::parse_terraform_hcl(
+            &content,
+            std::path::Path::new("deep.tf"),
+        )
+        .expect("deep HCL should parse without exhausting memory");
+
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].resources.len(), 1);
+    }
+
+    #[test]
+    fn nested_hcl_blocks_keep_their_attributes() {
+        let content = r#"
+resource "aws_security_group" "sg" {
+  ingress {
+    from_port = 22
+    to_port = 22
+  }
+}
+"#;
+        let docs =
+            crate::parser::IacParser::parse_terraform_hcl(content, std::path::Path::new("sg.tf"))
+                .expect("nested HCL should parse");
+
+        let crate::models::IacResource::Terraform(resource) = &docs[0].resources[0] else {
+            panic!("expected a Terraform resource");
+        };
+        assert!(resource.properties.contains_key("ingress"));
     }
 
     #[test]
