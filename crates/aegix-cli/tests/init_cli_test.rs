@@ -60,8 +60,10 @@ fn init_creates_config_baseline_workflow_and_gitignore() {
 
     let workflow = fs::read_to_string(dir.path().join(".github/workflows/aegix.yml"))
         .expect("generated workflow must exist");
-    assert!(workflow.contains("github/codeql-action/upload-sarif@v3"));
-    assert!(workflow.contains("sigstore/cosign-installer@v3"));
+    assert!(workflow
+        .contains("github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934"));
+    assert!(workflow
+        .contains("sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab"));
     assert!(workflow.contains("--baseline .aegix-baseline.json"));
 
     let gitignore =
