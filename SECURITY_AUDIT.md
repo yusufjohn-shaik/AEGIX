@@ -165,6 +165,25 @@ run against the downloaded release assets:
 The container image is tagged `v1.0.1` and `latest` at the digest above. The
 release job built it from the same commit as the archives.
 
+### 3.4 v1.1.0 remediation batch (unreleased)
+
+A static review of `9b43b4c` on 2026-12-09 found 2 High, 6 Medium, 3 Low, and
+1 Informational issue. All twelve were fixed on `main` with regression tests:
+
+| Area | Findings | Resolution |
+| :--- | :--- | :--- |
+| Scope and external runners | AEGIX-01, 02, 06, 07, 08, 09 | DNS-label wildcard matching; malformed/inverted validity windows fail closed; Schemathesis honours dry-run, the destructive-method gate, `--max-rps`, and current 4.x flags; credential headers are redacted from logs; cross-origin redirects are not followed; Nuclei and Schemathesis traffic is confined behind a loopback scope proxy that re-resolves and validates every address. |
+| Untrusted parsers | AEGIX-03, 04, 12 | HCL block depth and XML plist nesting are capped before parsing; fuzz targets now cover HCL, plist/entitlements, and OpenAPI in the CI smoke matrix. |
+| Filesystem, CI, and supply chain | AEGIX-05, 10, 11 | Generated MCP test paths reject symlinked components; the `aegix init` workflow pins every action to a commit SHA and fetches `install.sh` from the immutable release tag; `chrono` is replaced by `time` and `serde_yaml`/`unsafe-libyaml` by `serde_norway`/`unsafe-libyaml-norway`, leaving no advisory ignores. |
+
+Verification on `main`: `cargo fmt --all --check`, `cargo clippy --workspace
+--all-targets -- -D warnings`, `cargo test --workspace`, `cargo audit`,
+`cargo deny check`, and the dogfood scan all pass. A SARIF conformance defect
+found during this verification (a non-schema `confidence` result property that
+made GitHub reject every upload containing findings) was also fixed. This
+remains a self-review plus targeted proofs-of-concept, not an independent
+penetration test.
+
 ---
 
 ## 4. Open risks and accepted limitations
