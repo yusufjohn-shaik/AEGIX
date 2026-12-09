@@ -122,9 +122,9 @@ impl ThreatEngine {
                 finding.severity,
                 finding.description.clone(),
             );
-            sarif_result.confidence = Some(finding.confidence);
             sarif_result.locations = locations;
             sarif_result.properties = Some(props);
+            sarif_result.set_confidence(finding.confidence);
 
             results.push(sarif_result);
 

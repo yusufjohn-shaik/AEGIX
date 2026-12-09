@@ -132,7 +132,12 @@ pub struct SarifResult {
     pub rule_id: String,
     pub level: SarifLevel,
     pub message: Message,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Aegix-specific confidence rating.
+    ///
+    /// SARIF 2.1.0 does not define a top-level `confidence` result property and
+    /// GitHub Code Scanning rejects logs that add one. The value is mirrored
+    /// into the open `properties` bag by [`SarifResult::set_confidence`].
+    #[serde(skip_serializing, default)]
     pub confidence: Option<Confidence>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locations: Vec<Location>,
@@ -486,6 +491,22 @@ mod tests {
         let mut res = SarifResult::new(rule, SarifLevel::Error, "finding");
         res.add_location(uri, line, column, None, None);
         res
+    }
+
+    #[test]
+    fn confidence_is_serialized_only_in_properties() {
+        let mut res = result("CG-SQLI-001", "src/db.rs", 42, Some(3));
+        res.set_confidence(Confidence::High);
+
+        let value = serde_json::to_value(&res).expect("result serializes");
+        assert!(
+            value.get("confidence").is_none(),
+            "SARIF 2.1.0 forbids a top-level confidence property: {value}"
+        );
+        assert_eq!(
+            value["properties"]["confidence"], "high",
+            "confidence must remain available in the properties bag: {value}"
+        );
     }
 
     #[test]

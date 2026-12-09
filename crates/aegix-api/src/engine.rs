@@ -83,8 +83,6 @@ impl ApiEngine {
                 None,
             );
 
-            result.set_confidence(finding.confidence);
-
             let mut props = serde_json::Map::new();
             props.insert(
                 "jsonPointer".to_string(),
@@ -100,6 +98,7 @@ impl ApiEngine {
             }
             props.insert("apiPath".to_string(), serde_json::json!(finding.path));
             result.properties = Some(serde_json::Value::Object(props));
+            result.set_confidence(finding.confidence);
 
             result.compute_deterministic_fingerprint();
             log.add_result(result);

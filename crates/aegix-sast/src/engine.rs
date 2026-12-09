@@ -69,8 +69,7 @@ impl NativeRuleEngine {
                         continue;
                     }
 
-                    let mut result = SarifResult::new(&rule.id, rule.severity, &rule.message)
-                        .with_confidence(rule.confidence);
+                    let mut result = SarifResult::new(&rule.id, rule.severity, &rule.message);
                     result.add_location(
                         file_path,
                         start_line,
@@ -84,6 +83,7 @@ impl NativeRuleEngine {
                     props.insert("ruleName".to_string(), serde_json::json!(rule.name));
                     props.insert("helpUri".to_string(), serde_json::json!(rule.help_uri));
                     result.properties = Some(serde_json::Value::Object(props));
+                    result.set_confidence(rule.confidence);
 
                     // Compute deterministic fingerprint based on rule_id and logical location
                     result.compute_deterministic_fingerprint();

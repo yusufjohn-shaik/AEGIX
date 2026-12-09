@@ -150,7 +150,7 @@ impl IacEngine {
                     finding.description, finding.remediation
                 ),
             );
-            sarif_result.confidence = Some(finding.confidence);
+            sarif_result.set_confidence(finding.confidence);
             sarif_result.add_location(
                 finding.file_path.clone(),
                 finding.line,

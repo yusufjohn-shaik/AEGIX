@@ -116,7 +116,7 @@ impl CloudEngine {
 
             let mut sarif_result =
                 SarifResult::new(&finding.rule_id, finding.severity, &finding.description);
-            sarif_result.confidence = Some(finding.confidence);
+            sarif_result.set_confidence(finding.confidence);
             sarif_result.add_location(finding.resource_id.clone(), 1, Some(1), None, None);
 
             let mut fp_map = HashMap::new();
