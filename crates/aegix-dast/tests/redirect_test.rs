@@ -173,3 +173,81 @@ async fn test_redirect_to_unauthorized_domain_blocked() {
         other => panic!("Expected ScopeViolation, got: {:?}", other),
     }
 }
+
+#[tokio::test]
+async fn test_cross_origin_redirect_does_not_replay_body_or_credentials() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    // Destination origin that must never receive the redirected request.
+    let destination = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let destination_port = destination.local_addr().unwrap().port();
+    let destination_hit = Arc::new(AtomicBool::new(false));
+    let destination_hit_clone = Arc::clone(&destination_hit);
+
+    tokio::spawn(async move {
+        if let Ok(Ok((mut socket, _))) =
+            tokio::time::timeout(Duration::from_millis(800), destination.accept()).await
+        {
+            destination_hit_clone.store(true, Ordering::SeqCst);
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .await;
+        }
+    });
+
+    let source = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let source_port = source.local_addr().unwrap().port();
+
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = source.accept().await {
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{}/collect\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                destination_port
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+
+    let target_url = Url::parse(&format!("http://127.0.0.1:{}/start", source_port)).unwrap();
+    let target = DastTarget::new(target_url.clone());
+    let client = DastClient::new(&target, 2000).unwrap();
+
+    let scope = ScopeGate::new(SecurityScope {
+        engagement_id: "test-cross-origin-redirect".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["127.0.0.1/32".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![],
+        signature: None,
+    });
+
+    let mut headers = std::collections::HashMap::new();
+    headers.insert("X-API-Key".to_string(), "super-secret-key".to_string());
+    headers.insert("Authorization".to_string(), "Bearer secret".to_string());
+
+    let (status, _, _) = client
+        .send_request_with_body(
+            Method::POST,
+            &target_url,
+            Some(&headers),
+            Some(b"top-secret-body".to_vec()),
+            &scope,
+        )
+        .await
+        .expect("cross-origin redirect must return the 3xx response, not follow it");
+
+    assert_eq!(status, reqwest::StatusCode::FOUND);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !destination_hit.load(Ordering::SeqCst),
+        "cross-origin redirect destination must not receive the request body or headers"
+    );
+}

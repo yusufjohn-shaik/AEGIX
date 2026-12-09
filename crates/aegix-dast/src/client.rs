@@ -28,6 +28,13 @@ fn normalize_host(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Whether two URLs share a scheme, host, and effective port.
+fn is_same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str().map(normalize_host) == b.host_str().map(normalize_host)
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
 impl PinnedResolver {
     pub fn new() -> Self {
         Self {
@@ -206,15 +213,13 @@ impl DastClient {
                     "Aegix-DAST/0.9.0 (Defensive Security Scanner; +https://github.com/yusufjohn-shaik/AEGIX)",
                 );
 
-            let is_same_origin = current_url.scheme() == url.scheme()
-                && current_url.host_str() == url.host_str()
-                && current_url.port_or_known_default() == url.port_or_known_default();
+            let same_origin_request = is_same_origin(url, &current_url);
 
             if let Some(hdrs) = headers {
                 for (k, v) in hdrs {
                     let k_lower = k.to_ascii_lowercase();
                     // Strip credentials across origins per RFC 9110
-                    if !is_same_origin
+                    if !same_origin_request
                         && (k_lower == "authorization"
                             || k_lower == "cookie"
                             || k_lower == "proxy-authorization")
@@ -253,9 +258,33 @@ impl DastClient {
                         DastError::InvalidUrl(format!("Failed to resolve redirect URL: {}", e))
                     })?;
 
-                    current_url = next_url;
-                    hops += 1;
-                    continue;
+                    // Do not replay the request body or any custom credential
+                    // headers to a different origin. Validate the destination
+                    // against the scope gate for reporting, then return the 3xx
+                    // response instead of following the hop.
+                    if !is_same_origin(url, &next_url) {
+                        let next_host = next_url.host_str().ok_or_else(|| {
+                            DastError::InvalidUrl("Missing host in redirect URL".to_string())
+                        })?;
+                        let next_port = next_url.port_or_known_default().ok_or_else(|| {
+                            DastError::InvalidUrl("Missing port in redirect URL".to_string())
+                        })?;
+                        scope.validate_host(next_host, next_port).map_err(|e| {
+                            DastError::ScopeViolation(format!(
+                                "Redirect host {} is not authorized by scope gate: {}",
+                                next_host, e
+                            ))
+                        })?;
+                        tracing::debug!(
+                            "Not following cross-origin redirect from {} to {}",
+                            current_url,
+                            next_url
+                        );
+                    } else {
+                        current_url = next_url;
+                        hops += 1;
+                        continue;
+                    }
                 }
             }
 
