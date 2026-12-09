@@ -182,7 +182,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - Replace `chrono` with the maintained `time` crate before v1.1.
   - Replace `serde_yaml`/`unsafe-libyaml` with a maintained YAML parser before v1.1.
-  - SCA has only 6 hardcoded advisories and no PyPI parser; SARIF findings point at the correct lockfile but still use line 1 because lockfile parsers do not record package line hints.
+  - SCA ships 9 hardcoded advisories and parses pinned pip `requirements*.txt`; it still lacks Poetry/Pipfile lockfiles and Go modules. SARIF findings point at the correct file but still use line 1 because dependency parsers do not record package line hints.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
   - Config values `timeout_seconds`, `max_output_bytes`, and `reporting.*` are still unwired.
 
@@ -227,7 +227,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - Reconcile `SECURITY_MODEL.md` and `README.md` with factual architecture.
 
 #### Phase 1: Detection Depth & Scanner Soundness (P1 — Product Value)
-- **SCA Overhaul:** Live OSV.dev and GHSA synchronization with local offline cache and timestamp; expand embedded advisory catalog; support PyPI and Go; fix direct vs transitive heuristics.
+- **SCA Overhaul:** Live OSV.dev and GHSA synchronization with local offline cache and timestamp; expand embedded advisory catalog; add Poetry/Pipfile and Go module support; fix direct vs transitive heuristics.
 - **Syntax-Aware SAST:** Move beyond pure regex by leveraging tokenizer/AST state machines; implement inter-procedural taint propagation; fix line number calculation and suppression collisions.
 - **Secret Verification:** Provider-specific checksum validation (AWS AKIA, GitHub, Stripe); multi-line PEM handling; reduce masked-character leakage.
 - **Container Scanning:** Traverse `manifest.json` and nested layer tarballs with streaming decompression limits.
@@ -333,7 +333,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   | :--- | :--- | :--- | :--- |
   | SAST | `aegix scan` | Regex rules for SQLi, CMDi, hardcoded secrets, path traversal, weak crypto; inline suppression; baseline; SARIF/JSON | Regex-only; no interprocedural taint in SAST yet |
   | Secret detection | `aegix scan --secrets-only` | Shannon entropy + provider patterns (AWS, GitHub, Stripe, OpenAI, Slack, PEM); masking | No safe liveness verification yet |
-  | SCA & SBOM | `aegix audit` | Cargo/npm lockfile parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching | Embedded advisory catalog only; no live OSV/GHSA sync |
+  | SCA & SBOM | `aegix audit` | Cargo/npm lockfile and pip requirements parsing; CycloneDX v1.5 & SPDX v2.3; semver OSV matching | Embedded advisory catalog only; no live OSV/GHSA sync |
   | Container | `aegix scan --container-only` | Dockerfile linter (8 rules); OCI/tar package discovery | Real OCI layer traversal incomplete |
   | Network recon | `aegix recon` | HMAC scope gate, TCP scan, banner grab, Nmap adapter | TCP connect scan only; Nmap adapter requires the external binary |
   | DAST | `aegix dast` | Security headers, sensitive endpoints, reflection, redirect validation, Nuclei adapter | No authenticated scan policy yet; Nuclei adapter requires the external binary |

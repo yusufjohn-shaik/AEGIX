@@ -29,8 +29,8 @@ does.
 - **Not a replacement for human review.** A clean scan does not prove an
   application is secure. A finding does not prove it is exploitable.
 - **Not a live advisory feed.** The SCA engine uses an embedded advisory
-  database and currently parses Cargo and npm lockfiles. It does not sync OSV or
-  GHSA live.
+  database and currently parses Cargo and npm lockfiles plus pinned pip
+  requirements. It does not sync OSV or GHSA live.
 - **Not a full taint tracker.** The SAST engine uses line-scoped pattern
   matching with bounded automata. It does not claim whole-program data-flow
   analysis.

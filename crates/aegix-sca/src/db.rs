@@ -103,6 +103,48 @@ impl VulnerabilityDatabase {
                 cvss: 5.3,
                 epss: 0.15,
             },
+            // 7. PyPI: requests
+            Vulnerability {
+                id: "GHSA-j8r2-6x86-q33q".to_string(),
+                cve: Some("CVE-2023-32681".to_string()),
+                package_name: "requests".to_string(),
+                ecosystem: Ecosystem::PyPi,
+                affected_range: "< 2.31.0".to_string(),
+                fixed_version: Some("2.31.0".to_string()),
+                summary: "Proxy-Authorization header leak across redirects".to_string(),
+                details: "Requests forwards the Proxy-Authorization header when redirected to a different host, exposing proxy credentials.".to_string(),
+                severity: "MEDIUM".to_string(),
+                cvss: 6.1,
+                epss: 0.15,
+            },
+            // 8. PyPI: urllib3
+            Vulnerability {
+                id: "GHSA-g4mx-q9vg-27p4".to_string(),
+                cve: Some("CVE-2023-45803".to_string()),
+                package_name: "urllib3".to_string(),
+                ecosystem: Ecosystem::PyPi,
+                affected_range: "< 2.0.7".to_string(),
+                fixed_version: Some("2.0.7".to_string()),
+                summary: "Request body not stripped on cross-origin redirects".to_string(),
+                details: "urllib3 does not remove the request body when following a redirect that changes method or origin, which can leak credentials.".to_string(),
+                severity: "MEDIUM".to_string(),
+                cvss: 4.2,
+                epss: 0.08,
+            },
+            // 9. PyPI: Flask
+            Vulnerability {
+                id: "GHSA-m2qf-hxjv-5gpq".to_string(),
+                cve: Some("CVE-2023-30861".to_string()),
+                package_name: "flask".to_string(),
+                ecosystem: Ecosystem::PyPi,
+                affected_range: "< 2.3.2".to_string(),
+                fixed_version: Some("2.3.2".to_string()),
+                summary: "Session cookie cached by proxies across requests".to_string(),
+                details: "Flask may omit the Vary: Cookie header, allowing a shared proxy cache to serve one user's session cookie to another.".to_string(),
+                severity: "HIGH".to_string(),
+                cvss: 7.5,
+                epss: 0.12,
+            },
         ];
 
         Self { advisories }

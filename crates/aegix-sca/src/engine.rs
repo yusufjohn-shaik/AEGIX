@@ -1,7 +1,7 @@
 use crate::db::VulnerabilityDatabase;
 use crate::error::ScaError;
 use crate::models::{ScaFinding, ScaReport};
-use crate::parsers::{CargoLockParser, NpmLockParser};
+use crate::parsers::{CargoLockParser, NpmLockParser, RequirementsTxtParser};
 use crate::traits::{LockfileParser, ScaAnalyzer};
 use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
@@ -30,6 +30,7 @@ impl ScaEngine {
         let parsers: Vec<Box<dyn LockfileParser>> = vec![
             Box::new(CargoLockParser::new()),
             Box::new(NpmLockParser::new()),
+            Box::new(RequirementsTxtParser::new()),
         ];
 
         Self {
@@ -42,6 +43,7 @@ impl ScaEngine {
         let parsers: Vec<Box<dyn LockfileParser>> = vec![
             Box::new(CargoLockParser::new()),
             Box::new(NpmLockParser::new()),
+            Box::new(RequirementsTxtParser::new()),
         ];
 
         Self { db, parsers }

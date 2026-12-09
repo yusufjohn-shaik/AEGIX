@@ -4,6 +4,15 @@ All notable changes to Aegix are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- SCA now parses pinned pip `requirements*.txt` files (`name==version`),
+  including extras, environment markers, `--hash` options, comments, line
+  continuations, and `requirements/*.txt` layouts, and matches them against the
+  embedded PyPI advisory catalog.
+
 ## [1.0.1] - 2026-12-07
 
 ### Security

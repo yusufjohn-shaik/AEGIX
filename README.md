@@ -47,7 +47,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
 | **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
 | **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
-| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
+| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile and PyPI requirements parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
 | **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
 | **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `aegix-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
 | **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ✅** | `aegix-net`, HMAC Proof-of-Authorization, fail-closed DNS `PinnedTarget`, per-port scope validation, async TCP scanner, banner grabber, Nmap adapter |
@@ -310,7 +310,7 @@ Beyond the top-level quickstart demo ([`assets/demo.gif`](assets/demo.gif)), eac
 
 ### 1. Supply-Chain Lockfile Audit (SCA) & Executive Security Report
 
-Parses Cargo and npm lockfiles (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability with CVSS × EPSS scoring, and compiles an executive OWASP / CIS / MITRE compliance scorecard:
+Parses Cargo and npm lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability with CVSS × EPSS scoring, and compiles an executive OWASP / CIS / MITRE compliance scorecard:
 
 ```bash
 ./target/release/aegix audit tests/fixtures/vulnerable-supply-chain

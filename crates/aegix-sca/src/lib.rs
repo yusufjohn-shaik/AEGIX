@@ -3,7 +3,7 @@
 //! # Aegix SCA
 //!
 //! Software Composition Analysis (SCA) and Supply Chain Security Engine.
-//! Provides lockfile parsing (Cargo, npm), standard CycloneDX and SPDX SBOM generation,
+//! Provides dependency parsing (Cargo, npm, pip requirements), standard CycloneDX and SPDX SBOM generation,
 //! and semver-based OSV vulnerability matching.
 
 pub mod db;
