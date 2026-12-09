@@ -2,7 +2,8 @@
 
 use crate::error::ApiError;
 use crate::fuzzer::build_scope_gate;
-use crate::models::{ApiConfig, ApiFinding};
+use crate::models::{ApiConfig, ApiFinding, ApiSpec};
+use crate::parser::parse_spec_file;
 use aegix_core::sarif::{Confidence, SarifLevel};
 use aegix_proc::{execute_process, ProcessOptions};
 use std::time::Duration;
@@ -33,6 +34,37 @@ fn build_schemathesis_args(config: &ApiConfig, target: &str) -> Vec<String> {
     }
 
     args
+}
+
+/// Return the state-changing operations that would make an external
+/// Schemathesis run unsafe when `--allow-destructive` was not passed.
+fn reject_destructive_operations(spec: &ApiSpec) -> Result<(), ApiError> {
+    let mut blocked: Vec<String> = spec
+        .operations
+        .iter()
+        .filter(|op| !matches!(op.method.as_str(), "GET" | "HEAD" | "OPTIONS"))
+        .map(|op| format!("{} {}", op.method, op.path))
+        .collect();
+
+    if blocked.is_empty() {
+        return Ok(());
+    }
+
+    blocked.sort();
+    blocked.dedup();
+    let total = blocked.len();
+    let sample = blocked.into_iter().take(5).collect::<Vec<_>>().join(", ");
+    let more = if total > 5 {
+        format!(" (+{} more)", total - 5)
+    } else {
+        String::new()
+    };
+
+    Err(ApiError::DestructiveMethodsRequireOptIn(format!(
+        "Schemathesis would exercise state-changing operations ({sample}{more}). \
+         Pass --allow-destructive to permit this, or use a spec that contains only \
+         GET/HEAD/OPTIONS operations."
+    )))
 }
 
 /// Supervised Schemathesis property-based fuzzing runner.
@@ -66,6 +98,30 @@ impl SchemathesisRunner {
             .map_err(|e| ApiError::ScopeViolation(e.to_string()))?;
 
         let args = build_schemathesis_args(config, target);
+
+        // A dry run must never hand a live target to an external tool.
+        if config.dry_run {
+            info!(
+                "[DRY-RUN] Would execute Schemathesis: schemathesis {:?}",
+                args
+            );
+            return Ok(Vec::new());
+        }
+
+        // Schemathesis exercises every operation in the spec, including
+        // POST/PUT/PATCH/DELETE. Enforce the same destructive-method gate as
+        // the internal fuzzer before spawning it.
+        if !config.allow_destructive {
+            let spec = parse_spec_file(&config.spec_path)?;
+            reject_destructive_operations(&spec)?;
+        }
+
+        if config.max_rps > 0 {
+            debug!(
+                "Schemathesis uses its own request pacing; --max-rps={} governs the internal fuzzer only",
+                config.max_rps
+            );
+        }
 
         info!(
             "Invoking supervised Schemathesis runner: schemathesis {:?}",
@@ -167,6 +223,71 @@ mod tests {
             !args.iter().any(|a| a.contains("validate-schema")),
             "insecure must not disable schema validation: {args:?}"
         );
+    }
+
+    #[test]
+    fn test_destructive_operations_require_opt_in() {
+        let spec = crate::parser::parse_spec_str(
+            r#"
+openapi: 3.0.0
+info:
+  title: POC
+  version: "1.0"
+paths:
+  /users:
+    get:
+      responses:
+        '200':
+          description: ok
+    post:
+      responses:
+        '201':
+          description: created
+"#,
+            None,
+        )
+        .expect("valid spec");
+
+        assert!(matches!(
+            reject_destructive_operations(&spec),
+            Err(ApiError::DestructiveMethodsRequireOptIn(_))
+        ));
+    }
+
+    #[test]
+    fn test_safe_operations_pass_destructive_gate() {
+        let spec = crate::parser::parse_spec_str(
+            r#"
+openapi: 3.0.0
+info:
+  title: POC
+  version: "1.0"
+paths:
+  /health:
+    get:
+      responses:
+        '200':
+          description: ok
+"#,
+            None,
+        )
+        .expect("valid spec");
+
+        assert!(reject_destructive_operations(&spec).is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_schemathesis_dry_run_returns_before_spawn() {
+        let config = ApiConfig {
+            target: Some("http://127.0.0.1:1".to_string()),
+            allow_localhost_unverified: true,
+            schemathesis: true,
+            dry_run: true,
+            ..ApiConfig::default()
+        };
+
+        let result = SchemathesisRunner::run(&config, 5, 64 * 1024).await;
+        assert!(matches!(result, Ok(ref findings) if findings.is_empty()));
     }
 
     #[tokio::test]

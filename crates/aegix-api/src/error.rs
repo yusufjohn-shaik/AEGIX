@@ -34,6 +34,11 @@ pub enum ApiError {
     #[error("Scope authorization violation: {0}")]
     ScopeViolation(String),
 
+    #[error(
+        "Refusing to run state-changing Schemathesis operations without --allow-destructive: {0}"
+    )]
+    DestructiveMethodsRequireOptIn(String),
+
     #[error("HTTP client error: {0}")]
     Http(#[from] reqwest::Error),
 
