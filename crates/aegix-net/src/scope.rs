@@ -112,6 +112,7 @@ impl ScopeGate {
 
         let gate = Self::new(scope);
         gate.validate_domain_patterns()?;
+        gate.validate_time_window()?;
         if gate.has_default_route() {
             return Err(NetError::ScopeParseError(
                 "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
@@ -158,6 +159,7 @@ impl ScopeGate {
     /// Verify the scope HMAC and mark the gate authorized.
     pub fn verify_hmac(&mut self, secret_key: &[u8]) -> Result<(), NetError> {
         self.validate_domain_patterns()?;
+        self.validate_time_window()?;
         if self.has_default_route() {
             return Err(NetError::ScopeParseError(
                 "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
@@ -181,6 +183,7 @@ impl ScopeGate {
         }
 
         self.validate_domain_patterns()?;
+        self.validate_time_window()?;
 
         if self.authorized_cidrs.is_empty() && self.scope.authorized_domains.is_empty() {
             return Err(NetError::ScopeViolation(format!(
@@ -230,6 +233,13 @@ fn domain_pattern_matches(pattern: &str, host: &str) -> bool {
     host == pattern
 }
 
+/// Parse one RFC 3339 scope bound, failing closed on malformed input.
+fn parse_scope_time(field: &str, value: &str) -> Result<DateTime<Utc>, NetError> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|e| NetError::ScopeParseError(format!("Invalid {field} '{value}' in scope: {e}")))
+}
+
 impl std::str::FromStr for ScopeGate {
     type Err = NetError;
 
@@ -239,29 +249,59 @@ impl std::str::FromStr for ScopeGate {
 }
 
 impl ScopeGate {
+    /// Reject malformed or inverted validity windows at load and use time.
+    ///
+    /// A typo such as `2026-13-01T00:00:00Z` previously failed to parse and
+    /// was silently ignored, so the scope never expired. Treat any present but
+    /// unparsable bound as a hard error.
+    fn validate_time_window(&self) -> Result<(), NetError> {
+        let valid_from = self
+            .scope
+            .valid_from
+            .as_deref()
+            .map(|v| parse_scope_time("valid_from", v))
+            .transpose()?;
+        let valid_until = self
+            .scope
+            .valid_until
+            .as_deref()
+            .map(|v| parse_scope_time("valid_until", v))
+            .transpose()?;
+
+        if let (Some(from), Some(until)) = (valid_from, valid_until) {
+            if from >= until {
+                return Err(NetError::ScopeParseError(format!(
+                    "Scope validity window is inverted: valid_from '{}' must be earlier than valid_until '{}'",
+                    self.scope.valid_from.as_deref().unwrap_or_default(),
+                    self.scope.valid_until.as_deref().unwrap_or_default()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Check scope time validity against the current UTC timestamp.
     pub fn check_expiration(&self) -> Result<(), NetError> {
+        self.validate_time_window()?;
         let now = Utc::now();
 
         if let Some(ref valid_until_str) = self.scope.valid_until {
-            if let Ok(valid_until) = DateTime::parse_from_rfc3339(valid_until_str) {
-                if now > valid_until {
-                    return Err(NetError::ScopeExpired {
-                        expired_at: valid_until_str.clone(),
-                        now: now.to_rfc3339(),
-                    });
-                }
+            let valid_until = parse_scope_time("valid_until", valid_until_str)?;
+            if now > valid_until {
+                return Err(NetError::ScopeExpired {
+                    expired_at: valid_until_str.clone(),
+                    now: now.to_rfc3339(),
+                });
             }
         }
 
         if let Some(ref valid_from_str) = self.scope.valid_from {
-            if let Ok(valid_from) = DateTime::parse_from_rfc3339(valid_from_str) {
-                if now < valid_from {
-                    return Err(NetError::ScopeNotYetValid {
-                        valid_from: valid_from_str.clone(),
-                        now: now.to_rfc3339(),
-                    });
-                }
+            let valid_from = parse_scope_time("valid_from", valid_from_str)?;
+            if now < valid_from {
+                return Err(NetError::ScopeNotYetValid {
+                    valid_from: valid_from_str.clone(),
+                    now: now.to_rfc3339(),
+                });
             }
         }
 

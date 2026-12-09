@@ -476,3 +476,54 @@ fn test_exact_domain_ignores_trailing_root_dot() {
     assert!(gate.validate_host("EXAMPLE.COM", 443).is_ok());
     assert!(gate.validate_host("www.example.com", 443).is_err());
 }
+
+#[test]
+fn test_malformed_scope_dates_fail_closed() {
+    for field in ["valid_from", "valid_until"] {
+        let yaml = format!(
+            "engagement_id: \"ENG-BAD-DATE\"\n{field}: \"2026-13-45T99:99:99Z\"\nauthorized_cidrs:\n  - \"127.0.0.1/32\"\n"
+        );
+        assert!(
+            matches!(
+                ScopeGate::from_yaml_str(&yaml),
+                Err(NetError::ScopeParseError(_))
+            ),
+            "malformed {field} must be rejected at load"
+        );
+    }
+}
+
+#[test]
+fn test_inverted_scope_window_is_rejected() {
+    let yaml = r#"
+engagement_id: "ENG-INVERTED"
+valid_from: "2027-01-01T00:00:00Z"
+valid_until: "2026-01-01T00:00:00Z"
+authorized_cidrs:
+  - "127.0.0.1/32"
+"#;
+    assert!(matches!(
+        ScopeGate::from_yaml_str(yaml),
+        Err(NetError::ScopeParseError(_))
+    ));
+}
+
+#[test]
+fn test_malformed_scope_dates_rejected_at_use_time() {
+    let scope = SecurityScope {
+        engagement_id: "ENG-BAD-DATE-DIRECT".to_string(),
+        valid_from: None,
+        valid_until: Some("not-a-date".to_string()),
+        authorized_cidrs: vec!["127.0.0.1/32".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope);
+    let target_ip: IpAddr = "127.0.0.1".parse().unwrap();
+    assert!(matches!(
+        gate.validate_ip(target_ip, 443),
+        Err(NetError::ScopeParseError(_))
+    ));
+}
