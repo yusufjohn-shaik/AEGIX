@@ -67,6 +67,31 @@ fn reject_destructive_operations(spec: &ApiSpec) -> Result<(), ApiError> {
     )))
 }
 
+/// Redact credential-bearing `--header` values before logging the argv.
+fn redacted_schemathesis_args(args: &[String]) -> Vec<String> {
+    let mut redacted = Vec::with_capacity(args.len());
+    let mut redact_next = false;
+
+    for arg in args {
+        if redact_next {
+            let header_name = arg
+                .split_once(':')
+                .map_or("<redacted>", |(name, _)| name.trim())
+                .to_string();
+            redacted.push(format!("{header_name}: <redacted>"));
+            redact_next = false;
+            continue;
+        }
+
+        redacted.push(arg.clone());
+        if arg == "--header" || arg == "-H" {
+            redact_next = true;
+        }
+    }
+
+    redacted
+}
+
 /// Supervised Schemathesis property-based fuzzing runner.
 pub struct SchemathesisRunner;
 
@@ -103,7 +128,7 @@ impl SchemathesisRunner {
         if config.dry_run {
             info!(
                 "[DRY-RUN] Would execute Schemathesis: schemathesis {:?}",
-                args
+                redacted_schemathesis_args(&args)
             );
             return Ok(Vec::new());
         }
@@ -125,7 +150,7 @@ impl SchemathesisRunner {
 
         info!(
             "Invoking supervised Schemathesis runner: schemathesis {:?}",
-            args
+            redacted_schemathesis_args(&args)
         );
 
         let options = ProcessOptions::new("schemathesis", args)
@@ -274,6 +299,24 @@ paths:
         .expect("valid spec");
 
         assert!(reject_destructive_operations(&spec).is_ok());
+    }
+
+    #[test]
+    fn test_schemathesis_args_redact_headers() {
+        let config = ApiConfig {
+            headers: vec![
+                "Authorization: Bearer SUPER_SECRET".to_string(),
+                "X-API-Key: abc123".to_string(),
+            ],
+            ..ApiConfig::default()
+        };
+        let args = build_schemathesis_args(&config, "https://example.test");
+        let redacted = redacted_schemathesis_args(&args).join(" ");
+
+        assert!(!redacted.contains("SUPER_SECRET"));
+        assert!(!redacted.contains("abc123"));
+        assert!(redacted.contains("Authorization: <redacted>"));
+        assert!(redacted.contains("X-API-Key: <redacted>"));
     }
 
     #[tokio::test]
