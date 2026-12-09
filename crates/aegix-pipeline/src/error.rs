@@ -6,7 +6,7 @@ pub enum PipelineError {
     Io(#[from] std::io::Error),
 
     #[error("YAML deserialization error in workflow: {0}")]
-    YamlParse(#[from] serde_yaml::Error),
+    YamlParse(#[from] serde_norway::Error),
 
     #[error("JSON deserialization error in SLSA attestation: {0}")]
     JsonParse(#[from] serde_json::Error),

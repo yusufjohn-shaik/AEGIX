@@ -25,7 +25,7 @@ spec:
             - SYS_ADMIN
 "#;
 
-    let manifest: K8sManifest = serde_yaml::from_str(yaml).unwrap();
+    let manifest: K8sManifest = serde_norway::from_str(yaml).unwrap();
     let auditor = DefaultK8sAuditor;
     let findings = auditor.audit_manifest(&manifest, "pod.yaml", yaml).unwrap();
 
@@ -75,7 +75,7 @@ spec:
         privileged: true
 "#;
 
-    let manifest: K8sManifest = serde_yaml::from_str(yaml).unwrap();
+    let manifest: K8sManifest = serde_norway::from_str(yaml).unwrap();
     let auditor = DefaultK8sAuditor;
     let findings = auditor
         .audit_manifest(&manifest, "cilium.yaml", yaml)
@@ -125,7 +125,7 @@ spec:
               memory: "128Mi"
 "#;
 
-    let manifest: K8sManifest = serde_yaml::from_str(yaml).unwrap();
+    let manifest: K8sManifest = serde_norway::from_str(yaml).unwrap();
     let auditor = DefaultK8sAuditor;
     let findings = auditor
         .audit_manifest(&manifest, "deploy.yaml", yaml)

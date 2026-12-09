@@ -6,12 +6,12 @@
 use crate::error::DistError;
 use crate::models::{ReleaseAsset, ReleaseManifest};
 use crate::traits::{ManifestBuilder, ReleaseVerifier};
-use chrono::Utc;
 use semver::Version;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path};
+use time::OffsetDateTime;
 
 /// Engine responsible for calculating hashes, creating manifests, and verifying integrity.
 #[derive(Debug, Default, Clone, Copy)]
@@ -72,7 +72,7 @@ impl ManifestBuilder for DefaultManifestEngine {
         ReleaseManifest {
             schema_version: "2.0.0".to_string(),
             platform_version: version.to_string(),
-            release_timestamp: Utc::now(),
+            release_timestamp: OffsetDateTime::now_utc(),
             git_commit: git_commit.to_string(),
             min_compatible_version: min_compatible_version.to_string(),
             assets,

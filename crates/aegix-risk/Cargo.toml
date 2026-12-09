@@ -13,7 +13,7 @@ aegix-sast = { workspace = true }
 aegix-sca = { workspace = true }
 
 async-trait = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 regex = { workspace = true }
 semver = { workspace = true }
 serde = { workspace = true }

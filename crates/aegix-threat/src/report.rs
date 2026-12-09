@@ -31,7 +31,10 @@ impl ThreatReportFormatter {
         ));
         out.push_str(&format!(
             " Generated At:      {}\n",
-            report.generated_at.to_rfc3339()
+            report
+                .generated_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default()
         ));
         out.push_str(&format!(" Evaluated Findings: {}\n", report.total_findings));
         if report.suppressed_count > 0 {

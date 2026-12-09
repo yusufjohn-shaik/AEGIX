@@ -764,7 +764,7 @@ fn run_init(args: &InitArgs) -> anyhow::Result<()> {
         }
     };
 
-    let config_yaml = serde_yaml::to_string(&AegixConfig::default())
+    let config_yaml = serde_norway::to_string(&AegixConfig::default())
         .context("failed to serialize the default Aegix configuration")?;
 
     write_init_file(&config_path, &config_yaml)?;
@@ -1552,13 +1552,13 @@ async fn main() -> anyhow::Result<()> {
                         e
                     )
                 })?;
-                let mut scope: SecurityScope = serde_yaml::from_str(&content)
+                let mut scope: SecurityScope = serde_norway::from_str(&content)
                     .map_err(|e| anyhow::anyhow!("Invalid scope YAML: {}", e))?;
                 let signature = generate_scope_hmac(&scope, args.key.as_bytes());
                 scope.signature = Some(signature.clone());
 
                 if args.write {
-                    let yaml = serde_yaml::to_string(&scope)
+                    let yaml = serde_norway::to_string(&scope)
                         .map_err(|e| anyhow::anyhow!("Failed to serialize scope: {}", e))?;
                     std::fs::write(&args.scope, yaml).map_err(|e| {
                         anyhow::anyhow!(

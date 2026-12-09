@@ -9,8 +9,9 @@ use crate::models::{
 };
 use crate::traits::ReportAggregator;
 use aegix_core::sarif::{SarifLevel, SarifLog};
-use chrono::Utc;
 use std::collections::HashMap;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 #[derive(Default, Clone)]
 pub struct DefaultMetricsAggregator;
@@ -221,7 +222,9 @@ impl ReportAggregator for DefaultMetricsAggregator {
         Ok(ExecutiveReport {
             title: format!("Aegix Executive Security Report - {}", target_name),
             target: target_name.to_string(),
-            generated_at: Utc::now().to_rfc3339(),
+            generated_at: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
             posture,
             total_findings,
             severities,

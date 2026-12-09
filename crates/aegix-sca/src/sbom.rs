@@ -1,7 +1,8 @@
 use crate::error::ScaError;
 use crate::models::Package;
-use chrono::Utc;
 use serde::Serialize;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,7 +88,9 @@ pub fn generate_cyclonedx_json(
         spec_version: "1.5",
         version: 1,
         metadata: CycloneDxMetadata {
-            timestamp: Utc::now().to_rfc3339(),
+            timestamp: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
             tools: vec![CycloneDxTool {
                 vendor: "Aegix",
                 name: "aegix-sca",

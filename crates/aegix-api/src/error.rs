@@ -8,7 +8,7 @@ pub enum ApiError {
     Io(#[from] std::io::Error),
 
     #[error("Failed to parse YAML specification: {0}")]
-    YamlParse(#[from] serde_yaml::Error),
+    YamlParse(#[from] serde_norway::Error),
 
     #[error("Failed to parse JSON specification: {0}")]
     JsonParse(#[from] serde_json::Error),

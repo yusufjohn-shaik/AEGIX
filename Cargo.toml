@@ -50,7 +50,7 @@ clap = { version = "4.5", features = ["derive", "env"] }
 tokio = { version = "1.40", features = ["full"] }
 
 # Configuration
-figment = { version = "0.10", features = ["yaml", "env"] }
+figment = { version = "0.10", features = ["env"] }
 
 # Terminal display width
 unicode-width = "0.2"
@@ -66,14 +66,14 @@ anyhow = "1.0"
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-serde_yaml = "0.9"
+serde_norway = "0.9"
 toml = "1.2"
 
 # Process & Signals
 nix = { version = "0.32", features = ["process", "signal"] }
 
 # Time & Duration
-chrono = { version = "0.4", features = ["serde"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
 
 # Cryptographic Hashing
 sha2 = "0.11"

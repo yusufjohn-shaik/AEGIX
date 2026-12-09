@@ -19,6 +19,15 @@
 //! Subsequent CI/CD runs filter against this baseline, allowing builds to pass while ensuring
 //! that any *new* vulnerability regressions immediately trigger build failure.
 
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+
+fn now_rfc3339() -> String {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .unwrap_or_default()
+}
+
 use crate::safe_fs::read_to_string_bounded;
 use crate::sarif::{SarifLog, SarifResult};
 use serde::{Deserialize, Serialize};
@@ -80,7 +89,7 @@ impl AegixBaseline {
         Self {
             version: BASELINE_VERSION.to_string(),
             tool: format!("Aegix v{}", env!("CARGO_PKG_VERSION")),
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: now_rfc3339(),
             total_findings: 0,
             fingerprints: BTreeSet::new(),
             findings: Vec::new(),
@@ -117,7 +126,7 @@ impl AegixBaseline {
         Self {
             version: BASELINE_VERSION.to_string(),
             tool: format!("Aegix v{}", env!("CARGO_PKG_VERSION")),
-            generated_at: chrono::Utc::now().to_rfc3339(),
+            generated_at: now_rfc3339(),
             total_findings: fingerprints.len(),
             fingerprints,
             findings,

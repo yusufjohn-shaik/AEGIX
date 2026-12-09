@@ -38,7 +38,7 @@ impl PipelineParser {
         let format = Self::detect_format(content, path_hint)?;
         match format {
             PipelineFormat::GitHubActions => {
-                let workflow: WorkflowDefinition = serde_yaml::from_str(content)?;
+                let workflow: WorkflowDefinition = serde_norway::from_str(content)?;
                 Ok(PipelineDocument {
                     format,
                     file_path: path_hint.display().to_string(),
@@ -49,7 +49,7 @@ impl PipelineParser {
             }
             PipelineFormat::GitLabCi => {
                 // GitLab CI definitions normalize into WorkflowDefinition
-                let workflow: WorkflowDefinition = serde_yaml::from_str(content)?;
+                let workflow: WorkflowDefinition = serde_norway::from_str(content)?;
                 Ok(PipelineDocument {
                     format,
                     file_path: path_hint.display().to_string(),
@@ -144,7 +144,7 @@ impl PipelineParser {
             return Ok(PipelineFormat::SlsaProvenance);
         }
 
-        if serde_yaml::from_str::<WorkflowDefinition>(content).is_ok() {
+        if serde_norway::from_str::<WorkflowDefinition>(content).is_ok() {
             return Ok(PipelineFormat::GitHubActions);
         }
 

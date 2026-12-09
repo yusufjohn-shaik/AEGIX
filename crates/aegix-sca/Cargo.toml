@@ -17,5 +17,5 @@ thiserror = { workspace = true }
 async-trait = { workspace = true }
 walkdir = { workspace = true }
 tracing = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }

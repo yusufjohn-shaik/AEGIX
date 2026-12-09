@@ -1,10 +1,11 @@
 //! Cryptographic Scope Gate and pre-flight DNS target pinning.
 
-use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, ToSocketAddrs};
 use std::path::Path;
 use std::str::FromStr;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 use crate::cidr::{is_bogon_or_metadata, is_hard_block_bogon, Cidr};
 use crate::error::NetError;
@@ -96,7 +97,7 @@ impl ScopeGate {
 
     /// Parse a `.security-scope.yaml` YAML string.
     pub fn from_yaml_str(yaml_str: &str) -> Result<Self, NetError> {
-        let scope: SecurityScope = serde_yaml::from_str(yaml_str)
+        let scope: SecurityScope = serde_norway::from_str(yaml_str)
             .map_err(|e| NetError::ScopeParseError(format!("Invalid YAML syntax: {e}")))?;
 
         // Reject malformed CIDRs instead of silently dropping them.
@@ -234,9 +235,8 @@ fn domain_pattern_matches(pattern: &str, host: &str) -> bool {
 }
 
 /// Parse one RFC 3339 scope bound, failing closed on malformed input.
-fn parse_scope_time(field: &str, value: &str) -> Result<DateTime<Utc>, NetError> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|dt| dt.with_timezone(&Utc))
+fn parse_scope_time(field: &str, value: &str) -> Result<OffsetDateTime, NetError> {
+    OffsetDateTime::parse(value, &Rfc3339)
         .map_err(|e| NetError::ScopeParseError(format!("Invalid {field} '{value}' in scope: {e}")))
 }
 
@@ -283,14 +283,14 @@ impl ScopeGate {
     /// Check scope time validity against the current UTC timestamp.
     pub fn check_expiration(&self) -> Result<(), NetError> {
         self.validate_time_window()?;
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
 
         if let Some(ref valid_until_str) = self.scope.valid_until {
             let valid_until = parse_scope_time("valid_until", valid_until_str)?;
             if now > valid_until {
                 return Err(NetError::ScopeExpired {
                     expired_at: valid_until_str.clone(),
-                    now: now.to_rfc3339(),
+                    now: now.format(&Rfc3339).unwrap_or_default(),
                 });
             }
         }
@@ -300,7 +300,7 @@ impl ScopeGate {
             if now < valid_from {
                 return Err(NetError::ScopeNotYetValid {
                     valid_from: valid_from_str.clone(),
-                    now: now.to_rfc3339(),
+                    now: now.format(&Rfc3339).unwrap_or_default(),
                 });
             }
         }

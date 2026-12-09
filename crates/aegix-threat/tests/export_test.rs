@@ -86,7 +86,7 @@ fn test_threat_report_terminal_and_json_formatting() {
 
     let report = ThreatReport {
         domain: MitreMatrixDomain::EnterpriseAttack,
-        generated_at: chrono::Utc::now(),
+        generated_at: time::OffsetDateTime::now_utc(),
         total_findings: findings.len(),
         findings,
         stride_counts,

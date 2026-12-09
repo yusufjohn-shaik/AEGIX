@@ -180,8 +180,8 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [x] **v1.0.1 Correctness Batch:** *(2026-12-07)*
   - SCA SARIF findings reference the lockfile that produced them; dashboard rows keep a uniform 80-column width with ANSI colors; the unimplemented `aegix mcp --port` was removed; explicit `--config` failures abort instead of silently using defaults; `general.log_level` and `general.workspace_dir` are honored; `serde_json` was bumped to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
-  - Replace `chrono` with the maintained `time` crate before v1.1.
-  - Replace `serde_yaml`/`unsafe-libyaml` with a maintained YAML parser before v1.1.
+  - [x] Replaced `chrono` with the maintained `time` crate (v1.1).
+  - [x] Replaced `serde_yaml`/`unsafe-libyaml` with `serde_norway` (v1.1).
   - SCA ships 9 hardcoded advisories and parses pinned pip `requirements*.txt`; it still lacks Poetry/Pipfile lockfiles and Go modules. SARIF findings point at the correct file but still use line 1 because dependency parsers do not record package line hints.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
   - `process.timeout_seconds` and `process.max_output_bytes` now limit supervised nuclei, nmap, and Schemathesis runs; internal Cargo metadata parsing keeps its own fixed ceiling. `reporting.sarif_enabled` and `reporting.output_file` are wired to scan/audit machine output.
@@ -387,7 +387,8 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [x] Run `cargo audit` and `cargo deny` in CI; add license audit.
   - `.github/workflows/supply-chain.yml` runs both checks on pushes, pull requests, and a weekly schedule.
   - `deny.toml` denies yanked crates, unknown registries, unknown git sources, and unapproved licenses; workspace-inherited dependencies are allowed because they are pinned in the root manifest.
-  - Two unmaintained-dependency notices are documented and ignored with no known vulnerability: `chrono` (timestamps/RFC 3339 only) and `unsafe-libyaml` (pulled in by `serde_yaml`). Both migrations are tracked as P2 follow-ups.
+  - The `chrono` and `serde_yaml` migrations landed in v1.1; `cargo audit`
+    reports no advisories and `deny.toml` no longer needs an ignore list.
 - [x] Reconcile `README.md`, `SECURITY_MODEL.md`, and `SECURITY.md` with the actual code. Remove every claim the code does not enforce.
   - README now states SHA-256 / `logicalLocationTokenHash/v2` fingerprints, current scan output, and the completed P0/P1 status.
   - SAST and secret rule automata are bounded to 1 MiB, matching the threat model.

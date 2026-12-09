@@ -2,10 +2,10 @@
 
 #![deny(unsafe_code)]
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::PathBuf;
+use time::OffsetDateTime;
 
 /// Supported target architecture and operating system triples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -111,7 +111,8 @@ pub struct ReleaseAsset {
 pub struct ReleaseManifest {
     pub schema_version: String,
     pub platform_version: String,
-    pub release_timestamp: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub release_timestamp: OffsetDateTime,
     pub git_commit: String,
     pub min_compatible_version: String,
     pub assets: Vec<ReleaseAsset>,
@@ -178,7 +179,7 @@ mod tests {
         let manifest = ReleaseManifest {
             schema_version: "2.0.0".to_string(),
             platform_version: "0.9.0".to_string(),
-            release_timestamp: Utc::now(),
+            release_timestamp: OffsetDateTime::now_utc(),
             git_commit: "abcdef123456".to_string(),
             min_compatible_version: "0.1.0".to_string(),
             assets: vec![ReleaseAsset {

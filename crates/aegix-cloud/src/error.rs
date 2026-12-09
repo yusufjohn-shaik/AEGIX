@@ -11,7 +11,7 @@ pub enum CloudError {
     JsonParse(#[from] serde_json::Error),
 
     #[error("Failed to parse YAML cloud configuration: {0}")]
-    YamlParse(#[from] serde_yaml::Error),
+    YamlParse(#[from] serde_norway::Error),
 
     #[error(
         "File size limit exceeded: {size} bytes exceeds maximum allowed ({max_allowed} bytes)"

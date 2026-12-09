@@ -15,7 +15,7 @@ aegix-dast = { workspace = true }
 aegix-proc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
+serde_norway = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 reqwest = { workspace = true }
@@ -24,5 +24,5 @@ regex = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 clap = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }
 sha2 = { workspace = true }

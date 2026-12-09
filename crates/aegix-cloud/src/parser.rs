@@ -109,7 +109,7 @@ impl CloudParser {
         let value: serde_json::Value = if let Ok(val) = serde_json::from_str(content) {
             val
         } else {
-            serde_yaml::from_str(content)?
+            serde_norway::from_str(content)?
         };
 
         Self::normalize_value(value, path_hint)

@@ -414,7 +414,8 @@ pub struct NavigatorMetadataEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreatReport {
     pub domain: MitreMatrixDomain,
-    pub generated_at: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub generated_at: time::OffsetDateTime,
     pub total_findings: usize,
     pub findings: Vec<ThreatFinding>,
     pub stride_counts: HashMap<StrideCategory, usize>,

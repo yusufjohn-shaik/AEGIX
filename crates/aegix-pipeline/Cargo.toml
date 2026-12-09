@@ -10,7 +10,7 @@ description = "CI/CD Pipeline & SLSA Provenance Security Engine for Aegix"
 aegix-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
+serde_norway = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 thiserror = { workspace = true }

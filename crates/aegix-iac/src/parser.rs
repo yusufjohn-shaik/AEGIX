@@ -167,7 +167,7 @@ impl IacParser {
         let mut docs = Vec::new();
         let path_str = path_hint.display().to_string();
 
-        for (idx, document) in serde_yaml::Deserializer::from_str(content).enumerate() {
+        for (idx, document) in serde_norway::Deserializer::from_str(content).enumerate() {
             if idx >= MAX_DOCUMENTS_PER_FILE {
                 return Err(IacError::DocumentCountExceeded {
                     count: idx + 1,
@@ -175,7 +175,7 @@ impl IacParser {
                 });
             }
 
-            let val: serde_yaml::Value = match serde_yaml::Value::deserialize(document) {
+            let val: serde_norway::Value = match serde_norway::Value::deserialize(document) {
                 Ok(v) => v,
                 Err(e) => {
                     // Gracefully skip unrendered Helm Go-template documents

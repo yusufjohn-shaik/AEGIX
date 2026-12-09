@@ -174,7 +174,7 @@ impl ThreatScanner for ThreatEngine {
 
         Ok(ThreatReport {
             domain: self.domain,
-            generated_at: chrono::Utc::now(),
+            generated_at: time::OffsetDateTime::now_utc(),
             total_findings: findings.len(),
             findings: findings.to_vec(),
             stride_counts,

@@ -1,8 +1,26 @@
 use crate::error::ConfigError;
-use figment::providers::{Env, Format, Serialized, Yaml};
+use figment::providers::{Env, Format, Serialized};
 use figment::Figment;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// Figment provider backed by the maintained `serde_norway` parser.
+///
+/// Figment's built-in YAML provider still depends on the deprecated
+/// `serde_yaml` 0.9 crate. This adapter keeps the same alias and nesting
+/// behavior while removing the deprecated dependency from the tree.
+struct YamlNg;
+
+impl Format for YamlNg {
+    type Error = serde_norway::Error;
+
+    const NAME: &'static str = "YAML";
+
+    fn from_str<T: DeserializeOwned>(string: &str) -> Result<T, Self::Error> {
+        serde_norway::from_str(string)
+    }
+}
 
 /// Master configuration struct for Aegix.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,7 +93,7 @@ impl AegixConfig {
         }
 
         Figment::from(Serialized::defaults(AegixConfig::default()))
-            .merge(Yaml::file(path))
+            .merge(YamlNg::file(path))
             .extract()
             .map_err(|e| ConfigError::ParseError(e.to_string()))
     }
@@ -86,14 +104,14 @@ impl AegixConfig {
 
         if let Some(path) = optional_path {
             if path.exists() {
-                figment = figment.merge(Yaml::file(path));
+                figment = figment.merge(YamlNg::file(path));
             } else {
                 return Err(ConfigError::FileNotFound(path.to_path_buf()));
             }
         } else {
             let default_path = Path::new("aegix.yaml");
             if default_path.exists() {
-                figment = figment.merge(Yaml::file(default_path));
+                figment = figment.merge(YamlNg::file(default_path));
             }
         }
 

@@ -4,6 +4,7 @@ use crate::ocsf::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 
 /// Current key used for Aegix-computed partial fingerprints.
 pub const FINGERPRINT_KEY: &str = "logicalLocationTokenHash/v2";
@@ -329,7 +330,8 @@ impl SarifResult {
             severity: format!("{:?}", severity),
             status_id: 1, // New
             status: "New".to_string(),
-            time: chrono::Utc::now().timestamp_millis(),
+            time: i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+                .unwrap_or(i64::MAX),
             metadata: OcsfProduct {
                 product: product_name.to_string(),
                 version: env!("CARGO_PKG_VERSION").to_string(),

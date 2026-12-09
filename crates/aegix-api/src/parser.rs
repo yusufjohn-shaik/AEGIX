@@ -74,7 +74,7 @@ pub fn parse_spec_str(content: &str, spec_dir: Option<&Path>) -> Result<ApiSpec,
     let root: Value = if let Ok(val) = serde_json::from_str::<Value>(content) {
         val
     } else {
-        serde_yaml::from_str::<Value>(content)?
+        serde_norway::from_str::<Value>(content)?
     };
 
     let version = detect_version(&root)?;
@@ -709,7 +709,7 @@ fn resolve_pointer(
         let file_root: Value = if let Ok(val) = serde_json::from_str::<Value>(&file_content) {
             val
         } else {
-            serde_yaml::from_str::<Value>(&file_content)?
+            serde_norway::from_str::<Value>(&file_content)?
         };
 
         if let Some(frag) = fragment {

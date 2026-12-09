@@ -21,4 +21,4 @@ walkdir = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
 regex = { workspace = true }
-chrono = { workspace = true }
+time = { workspace = true }

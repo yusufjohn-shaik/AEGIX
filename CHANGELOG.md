@@ -23,6 +23,10 @@ All notable changes to Aegix are documented here. The format follows
 
 ### Changed
 
+- Replaced the deprecated `serde_yaml`/`unsafe-libyaml` stack with
+  `serde_norway` and the maintained `unsafe-libyaml-norway`, and replaced
+  `chrono` with `time` for timestamps and RFC 3339 parsing. `deny.toml` no
+  longer carries an advisory ignore list.
 - `process.timeout_seconds` and `process.max_output_bytes` now apply to
   supervised nuclei, nmap, and Schemathesis runs instead of being ignored. The
   default timeout is 120 seconds so existing nmap and Schemathesis scans are

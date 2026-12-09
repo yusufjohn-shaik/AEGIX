@@ -7,7 +7,7 @@ pub enum IacError {
     Io(#[from] std::io::Error),
 
     #[error("YAML deserialization error: {0}")]
-    YamlParse(#[from] serde_yaml::Error),
+    YamlParse(#[from] serde_norway::Error),
 
     #[error("JSON deserialization error: {0}")]
     JsonParse(#[from] serde_json::Error),

@@ -177,11 +177,10 @@ These are known. They are not hidden behind a badge or a marketing claim.
   affected by RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (both dated 2026-12-06).
   `v1.0.1` ships 1.0.157, which fixes both. Do not feed untrusted JSON to a
   `v1.0.0` binary; upgrade to `v1.0.1`.
-- `chrono` is unmaintained (`RUSTSEC-2026-0543`). Aegix uses it only for UTC
-  timestamps and RFC 3339 parsing. Migration to `time` is tracked for v1.1.
-- `unsafe-libyaml` is unmaintained (`RUSTSEC-2024-0449`) and is pulled in by
-  `serde_yaml`. No known vulnerability affects Aegix's usage. Replacing the YAML
-  stack is tracked for v1.1.
+- `chrono` and `serde_yaml` were replaced in v1.1 by `time` and
+  `serde_norway` (backed by the maintained `unsafe-libyaml-norway`). The tree no
+  longer contains the unmaintained `chrono`, `serde_yaml`, or `unsafe-libyaml`
+  crates, and `cargo audit` reports no advisories.
 - The SCA engine ships an embedded advisory catalog. It does not yet sync live
   OSV or GHSA data, so a dependency scan can be stale between releases.
 - Third-party GitHub Actions are pinned by commit SHA and updated by Dependabot.
@@ -242,5 +241,5 @@ The next assurance steps are:
 1. Run the fuzz smoke job longer and record the results.
 2. Commission an independent penetration test in January 2027.
 3. Publish the launch materials and sponsorship program.
-4. Replace the unmaintained `chrono` and YAML dependencies in v1.1.
+4. Confirm the v1.1 `time`/`serde_norway` migration remains advisory-free in CI.
 5. Add live OSV/GHSA synchronization with a resilient offline cache.
