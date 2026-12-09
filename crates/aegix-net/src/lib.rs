@@ -11,6 +11,7 @@ pub mod engine;
 pub mod error;
 pub mod models;
 pub mod nmap;
+pub mod proxy;
 pub mod scanner;
 pub mod scope;
 pub mod traits;
@@ -20,6 +21,7 @@ pub use error::NetError;
 pub use models::{
     NetworkAuditReport, PinnedTarget, PortFinding, PortStatus, ScopeViolation, SecurityScope,
 };
+pub use proxy::ScopeProxy;
 pub use scanner::{probe_banner, sanitize_banner, TcpScanner, DEFAULT_TOP_PORTS};
 pub use scope::{
     generate_scope_hmac, verify_scope_hmac, ScopeAuthorization, ScopeGate, SCOPE_HMAC_VERSION,

@@ -35,6 +35,9 @@ pub enum DastError {
     #[error("Supervised external process failed: {0}")]
     Subprocess(String),
 
+    #[error("Scope proxy error: {0}")]
+    Proxy(String),
+
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }

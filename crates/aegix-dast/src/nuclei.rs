@@ -1,13 +1,13 @@
 use crate::error::DastError;
 use crate::models::{DastFinding, FindingSeverity};
-use aegix_net::ScopeGate;
+use aegix_net::{ScopeGate, ScopeProxy};
 use aegix_proc::{execute_process, ProcessOptions};
 use serde::Deserialize;
 use std::time::Duration;
 use url::Url;
 
 /// Only HTTP templates may run: no file, network, DNS, or code templates.
-fn build_nuclei_args(target_url: &Url) -> Vec<String> {
+fn build_nuclei_args(target_url: &Url, proxy_url: &str) -> Vec<String> {
     vec![
         "-u".to_string(),
         target_url.to_string(),
@@ -16,6 +16,8 @@ fn build_nuclei_args(target_url: &Url) -> Vec<String> {
         "-no-interactsh".to_string(),
         "-disable-update-check".to_string(),
         "-disable-redirects".to_string(),
+        "-proxy".to_string(),
+        proxy_url.to_string(),
         "-pt".to_string(),
         "http".to_string(),
         "-stats=false".to_string(),
@@ -63,7 +65,12 @@ pub async fn run_supervised_nuclei(
         .validate_target(host, port)
         .map_err(|e| DastError::ScopeViolation(e.to_string()))?;
 
-    let args = build_nuclei_args(target_url);
+    // Nuclei resolves hostnames itself, so route it through a loopback proxy
+    // that re-validates every connection against the scope gate.
+    let proxy = ScopeProxy::start(scope.clone())
+        .await
+        .map_err(|e| DastError::Proxy(e.to_string()))?;
+    let args = build_nuclei_args(target_url, &proxy.url());
 
     let options = ProcessOptions::new("nuclei", args)
         .with_timeout(Duration::from_secs(timeout_secs.max(1)))
@@ -139,7 +146,7 @@ mod tests {
     #[test]
     fn test_nuclei_args_disable_redirects_and_non_http_templates() {
         let url = Url::parse("https://example.com/").expect("valid url");
-        let args = build_nuclei_args(&url);
+        let args = build_nuclei_args(&url, "http://127.0.0.1:12345");
         assert!(
             args.iter().any(|a| a == "-disable-redirects"),
             "redirects must be disabled: {args:?}"
@@ -147,6 +154,11 @@ mod tests {
         assert!(
             args.windows(2).any(|w| w[0] == "-pt" && w[1] == "http"),
             "only HTTP templates may run: {args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "-proxy" && w[1] == "http://127.0.0.1:12345"),
+            "external DNS resolution must be routed through the scope proxy: {args:?}"
         );
         assert!(args
             .windows(2)

@@ -34,6 +34,9 @@ pub enum ApiError {
     #[error("Scope authorization violation: {0}")]
     ScopeViolation(String),
 
+    #[error("Scope proxy error: {0}")]
+    Proxy(String),
+
     #[error(
         "Refusing to run state-changing Schemathesis operations without --allow-destructive: {0}"
     )]

@@ -5,12 +5,13 @@ use crate::fuzzer::build_scope_gate;
 use crate::models::{ApiConfig, ApiFinding, ApiSpec};
 use crate::parser::parse_spec_file;
 use aegix_core::sarif::{Confidence, SarifLevel};
+use aegix_net::ScopeProxy;
 use aegix_proc::{execute_process, ProcessOptions};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 use url::Url;
 
-fn build_schemathesis_args(config: &ApiConfig, target: &str) -> Vec<String> {
+fn build_schemathesis_args(config: &ApiConfig, target: &str, proxy_url: &str) -> Vec<String> {
     let mut args = vec![
         "run".to_string(),
         config.spec_path.to_string_lossy().to_string(),
@@ -20,6 +21,14 @@ fn build_schemathesis_args(config: &ApiConfig, target: &str) -> Vec<String> {
         "all".to_string(),
         "--hypothesis-max-examples".to_string(),
         "50".to_string(),
+        // Redirects are never followed, so a permitted host cannot bounce the
+        // scanner into another origin.
+        "--max-redirects".to_string(),
+        "0".to_string(),
+        // Route all requests through the scope-enforcing loopback proxy; this
+        // pins the destination against DNS rebinding.
+        "--proxy".to_string(),
+        proxy_url.to_string(),
     ];
 
     for h in &config.headers {
@@ -122,7 +131,13 @@ impl SchemathesisRunner {
             .validate_target(host, port)
             .map_err(|e| ApiError::ScopeViolation(e.to_string()))?;
 
-        let args = build_schemathesis_args(config, target);
+        // Schemathesis resolves hostnames itself. Route its traffic through a
+        // loopback proxy that re-validates every connection against the scope
+        // gate, so DNS rebinding cannot redirect the scanner after pre-flight.
+        let proxy = ScopeProxy::start(scope.clone())
+            .await
+            .map_err(|e| ApiError::Proxy(e.to_string()))?;
+        let args = build_schemathesis_args(config, target, &proxy.url());
 
         // A dry run must never hand a live target to an external tool.
         if config.dry_run {
@@ -139,13 +154,6 @@ impl SchemathesisRunner {
         if !config.allow_destructive {
             let spec = parse_spec_file(&config.spec_path)?;
             reject_destructive_operations(&spec)?;
-        }
-
-        if config.max_rps > 0 {
-            debug!(
-                "Schemathesis uses its own request pacing; --max-rps={} governs the internal fuzzer only",
-                config.max_rps
-            );
         }
 
         info!(
@@ -233,13 +241,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_schemathesis_args_pin_redirects_and_proxy() {
+        let config = ApiConfig::default();
+        let args =
+            build_schemathesis_args(&config, "https://example.test", "http://127.0.0.1:54321");
+
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--max-redirects" && w[1] == "0"),
+            "redirects must be disabled: {args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--proxy" && w[1] == "http://127.0.0.1:54321"),
+            "Schemathesis must use the scope proxy: {args:?}"
+        );
+    }
+
+    #[test]
     fn test_insecure_maps_to_tls_no_verify() {
         let config = ApiConfig {
             target: Some("https://example.test".to_string()),
             insecure: true,
             ..ApiConfig::default()
         };
-        let args = build_schemathesis_args(&config, "https://example.test");
+        let args =
+            build_schemathesis_args(&config, "https://example.test", "http://127.0.0.1:54321");
         assert!(
             args.iter().any(|a| a == "--tls-no-verify"),
             "insecure must skip TLS verification: {args:?}"
@@ -310,7 +337,8 @@ paths:
             ],
             ..ApiConfig::default()
         };
-        let args = build_schemathesis_args(&config, "https://example.test");
+        let args =
+            build_schemathesis_args(&config, "https://example.test", "http://127.0.0.1:54321");
         let redacted = redacted_schemathesis_args(&args).join(" ");
 
         assert!(!redacted.contains("SUPER_SECRET"));
