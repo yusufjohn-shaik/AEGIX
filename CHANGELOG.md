@@ -13,6 +13,9 @@ All notable changes to Aegix are documented here. The format follows
 
 ### Added
 
+- Fuzz targets for the Terraform HCL parser, XML/binary plist and
+  entitlements depth guard, and the OpenAPI/Swagger spec parser, added to the
+  CI fuzz-smoke matrix.
 - SCA now parses pinned pip `requirements*.txt` files (`name==version`),
   including extras, environment markers, `--hash` options, comments, line
   continuations, and `requirements/*.txt` layouts, and matches them against the

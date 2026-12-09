@@ -40,6 +40,9 @@ These items address core credibility, developer adoption primitives, parser robu
     - `fuzz_npm_lock`: package-lock.json v1/v2/v3 parser.
     - `fuzz_dockerfile`: Dockerfile directive parser.
     - `fuzz_oci_tar`: Tarball header extractor and path traversal / zip-slip prevention.
+    - `fuzz_hcl`: Terraform HCL block parser and nesting bound.
+    - `fuzz_plist`: XML/binary plist and entitlements depth guard.
+    - `fuzz_openapi`: OpenAPI 3.0/3.1 and Swagger 2.0 spec parser.
 - [ ] **Paired Regression Test Fixtures:**
   - Ensure every security rule in SAST, Secret, Container, and DAST has paired **known-bad (true positive)** and **known-good (true negative)** test fixtures.
 
@@ -381,7 +384,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - DAST headers: 7/7 header rules in `tests/fixtures/rule-matrix/dast/headers`; exposure and reflection checks keep their paired mock-server positive/negative tests.
   - P0/P1 fixes keep their dedicated regression suites (scope gates, `$ref` containment, bogon filtering, MCP confinement, DSSE, archive caps, subprocess environment, HTML escaping, baseline/symlink/transport/sanitizer hardening).
 - [x] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
-  - `fuzz/` contains four `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`).
+  - `fuzz/` contains seven `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`, `fuzz_hcl`, `fuzz_plist`, `fuzz_openapi`).
   - `.github/workflows/fuzz-smoke.yml` runs each target for 60 seconds on pushes, pull requests, and manual dispatch.
   - The fuzz crate is checked on stable locally; the CI job installs nightly and `cargo-fuzz` before running the smoke pass.
 - [x] Run `cargo audit` and `cargo deny` in CI; add license audit.
