@@ -144,6 +144,9 @@ fn parse_proxy_request(head: &[u8]) -> Result<ProxyRequest, NetError> {
     // proxy headers so they are not forwarded to the target.
     let mut forwarded = format!("{method} {origin_form} {version}\r\n");
     for line in lines {
+        if line.is_empty() {
+            continue;
+        }
         let lower = line.to_ascii_lowercase();
         if lower.starts_with("proxy-connection:") || lower.starts_with("proxy-authorization:") {
             continue;

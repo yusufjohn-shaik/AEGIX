@@ -58,6 +58,10 @@ async fn test_proxy_forwards_authorized_http_request() {
         !seen.to_ascii_lowercase().contains("proxy-connection"),
         "hop-by-hop proxy headers must not be forwarded: {seen}"
     );
+    assert!(
+        seen.ends_with("\r\n\r\n") && !seen.contains("\r\n\r\n\r\n"),
+        "the forwarded head must end with exactly one header terminator: {seen:?}"
+    );
 }
 
 #[tokio::test]
