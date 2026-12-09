@@ -39,7 +39,7 @@ use aegix_ui::{
     DefaultTerminalDashboard, ReportAggregator, ReportGenerator,
 };
 use async_trait::async_trait;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Default finding limit to protect LLM context windows.
 pub const DEFAULT_FINDINGS_LIMIT: usize = 50;
@@ -188,6 +188,48 @@ impl AegixEngineFacade {
         }
     }
 
+    /// Reject paths that traverse a symlink inside the workspace.
+    ///
+    /// `Path::starts_with` is lexical and a symlinked directory such as
+    /// `workspace/tests -> /outside` passes it. Walk the components instead,
+    /// rejecting `..` and any existing symlink before a write follows it.
+    fn reject_symlinked_components(&self, path: &Path, label: &str) -> Result<(), String> {
+        let relative = path.strip_prefix(&self.workspace_root).map_err(|_| {
+            format!(
+                "Refusing remediation: {label} '{}' is outside the MCP workspace '{}'.",
+                path.display(),
+                self.workspace_root.display()
+            )
+        })?;
+
+        let mut current = self.workspace_root.clone();
+        for component in relative.components() {
+            match component {
+                Component::Normal(part) => {
+                    current.push(part);
+                    if let Ok(meta) = std::fs::symlink_metadata(&current) {
+                        if meta.file_type().is_symlink() {
+                            return Err(format!(
+                                "Refusing remediation: {label} '{}' traverses symlink '{}'.",
+                                path.display(),
+                                current.display()
+                            ));
+                        }
+                    }
+                }
+                Component::CurDir => {}
+                _ => {
+                    return Err(format!(
+                        "Refusing remediation: {label} '{}' contains a non-normal path component.",
+                        path.display()
+                    ));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Refuse remediation plans whose read or write targets escape the workspace.
     fn validate_remediation_plan(&self, plan: &RemediationPlan) -> Result<(), String> {
         for patch in &plan.patches {
@@ -207,6 +249,7 @@ impl AegixEngineFacade {
         }
 
         for test in &plan.tests {
+            self.reject_symlinked_components(&test.test_file_path, "generated test path")?;
             let canonical_target = test.target_file.canonicalize().map_err(|e| {
                 format!(
                     "Refusing remediation: cannot resolve generated-test target '{}': {e}",

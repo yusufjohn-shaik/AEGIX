@@ -240,3 +240,44 @@ fn test_filesystem_root_workspace_is_rejected() {
         "the filesystem root must never be accepted as an MCP workspace"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn test_fix_rejects_generated_test_symlink_escape() {
+    let (workspace, outside) = setup("fix_symlink");
+    let vuln = workspace.join("vuln.py");
+    let original = "import sqlite3\n\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")\n";
+    fs::write(&vuln, original).expect("write vulnerable file");
+    std::os::unix::fs::symlink(&outside, workspace.join("tests")).expect("create tests symlink");
+
+    let facade = AegixEngineFacade::with_workspace(&workspace)
+        .expect("valid workspace")
+        .with_read_only(false);
+    let args = json!({
+        "path": "vuln.py",
+        "auto_apply": true,
+        "generate_tests": true
+    })
+    .as_object()
+    .cloned();
+
+    let res = facade
+        .call_tool("aegix_fix", args)
+        .await
+        .expect("tool call returns Ok");
+
+    assert!(
+        res.is_error,
+        "generated-test symlink escape must be rejected: {}",
+        text_of(&res)
+    );
+    assert!(
+        fs::read_dir(&outside)
+            .expect("read outside directory")
+            .next()
+            .is_none(),
+        "no generated test may be written outside the workspace"
+    );
+
+    let _ = fs::remove_dir_all(workspace.parent().unwrap());
+}
