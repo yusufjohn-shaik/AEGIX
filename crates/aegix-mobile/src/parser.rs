@@ -8,6 +8,7 @@ use crate::models::{
 use flate2::read::DeflateDecoder;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader as XmlReader;
+use std::borrow::Cow;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
@@ -25,6 +26,7 @@ pub const MAX_ARCHIVE_EXTRACTED_TOTAL: usize = 64 * 1024 * 1024;
 
 /// Maximum number of strings accepted from an AXML string pool.
 pub const MAX_AXML_STRING_COUNT: usize = 100_000;
+const MAX_PLIST_NESTING: usize = 64;
 
 /// Known standard Android resource IDs (android.R.attr.*).
 pub const ATTR_DEBUGGABLE: u32 = 0x0101000f;
@@ -40,6 +42,16 @@ pub const ATTR_DATA_EXTRACTION_RULES: u32 = 0x01010667;
 pub const ATTR_NETWORK_SECURITY_CONFIG: u32 = 0x0101052b;
 
 /// Ingestion parser for mobile packages (APK/IPA), manifests, and configuration files.
+/// Find a byte substring using a bounded window scan.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
 pub struct MobileParser;
 
 impl MobileParser {
@@ -1201,8 +1213,121 @@ impl MobileParser {
         strings
     }
 
+    /// Reject XML plists whose container nesting could overflow the recursive
+    /// XML reader in the `plist` crate. Binary plists are left to the crate's
+    /// own recursion guard.
+    fn reject_deep_plist_nesting(bytes: &[u8], file_path: &str) -> Result<(), MobileError> {
+        if bytes.starts_with(b"bplist00") {
+            return Ok(());
+        }
+
+        // Normalize UTF-16 XML so the tag scanner sees ASCII `<` bytes.
+        let xml: Cow<'_, str> = if bytes.starts_with(&[0xFF, 0xFE]) {
+            let mut units = Vec::with_capacity(bytes.len().saturating_sub(2) / 2);
+            let mut pos = 2;
+            while pos + 1 < bytes.len() {
+                units.push(u16::from_le_bytes([bytes[pos], bytes[pos + 1]]));
+                pos += 2;
+            }
+            Cow::Owned(String::from_utf16_lossy(&units))
+        } else if bytes.starts_with(&[0xFE, 0xFF]) {
+            let mut units = Vec::with_capacity(bytes.len().saturating_sub(2) / 2);
+            let mut pos = 2;
+            while pos + 1 < bytes.len() {
+                units.push(u16::from_be_bytes([bytes[pos], bytes[pos + 1]]));
+                pos += 2;
+            }
+            Cow::Owned(String::from_utf16_lossy(&units))
+        } else {
+            String::from_utf8_lossy(bytes)
+        };
+
+        let xml_bytes = xml.as_bytes();
+        let mut i = 0usize;
+        let mut depth = 0usize;
+
+        while i < xml_bytes.len() {
+            let Some(rel) = xml_bytes[i..].iter().position(|&b| b == b'<') else {
+                break;
+            };
+            i += rel;
+
+            if xml_bytes[i..].starts_with(b"<!--") {
+                let Some(end) = find_bytes(&xml_bytes[i + 4..], b"-->") else {
+                    break;
+                };
+                i += 4 + end + 3;
+                continue;
+            }
+            if xml_bytes[i..].starts_with(b"<![CDATA[") {
+                let Some(end) = find_bytes(&xml_bytes[i + 9..], b"]]>") else {
+                    break;
+                };
+                i += 9 + end + 3;
+                continue;
+            }
+            if xml_bytes[i..].starts_with(b"<?") {
+                let Some(end) = find_bytes(&xml_bytes[i + 2..], b"?>") else {
+                    break;
+                };
+                i += 2 + end + 2;
+                continue;
+            }
+            if xml_bytes[i..].starts_with(b"<!") {
+                // Skip the declaration/DOCTYPE; a plist DTD does not contain
+                // value containers.
+                let Some(end) = find_bytes(&xml_bytes[i + 2..], b">") else {
+                    break;
+                };
+                i += 2 + end + 1;
+                continue;
+            }
+
+            let closing = xml_bytes.get(i + 1) == Some(&b'/');
+            let name_start = i + if closing { 2 } else { 1 };
+            let mut j = name_start;
+            while j < xml_bytes.len()
+                && (xml_bytes[j].is_ascii_alphanumeric()
+                    || xml_bytes[j] == b'_'
+                    || xml_bytes[j] == b'-')
+            {
+                j += 1;
+            }
+            if j == name_start {
+                i += 1;
+                continue;
+            }
+
+            let name = &xml_bytes[name_start..j];
+            let Some(tag_end) = find_bytes(&xml_bytes[j..], b">") else {
+                break;
+            };
+            let self_closing = tag_end > 0 && xml_bytes[j + tag_end - 1] == b'/';
+            i = j + tag_end + 1;
+
+            if !(name.eq_ignore_ascii_case(b"array") || name.eq_ignore_ascii_case(b"dict")) {
+                continue;
+            }
+
+            if closing {
+                depth = depth.saturating_sub(1);
+            } else if !self_closing {
+                depth += 1;
+                if depth > MAX_PLIST_NESTING {
+                    return Err(MobileError::PlistParse(format!(
+                        "XML plist '{}' exceeds the maximum nesting depth of {}",
+                        file_path, MAX_PLIST_NESTING
+                    )));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Parses Apple Property List (`Info.plist`) supporting both UTF-8 XML and binary `bplist00`.
     pub fn parse_ios_plist(bytes: &[u8], file_path: &str) -> Result<IosPropertyList, MobileError> {
+        Self::reject_deep_plist_nesting(bytes, file_path)?;
         let value: plist::Value = plist::Value::from_reader(Cursor::new(bytes)).map_err(|e| {
             MobileError::PlistParse(format!("Error parsing plist in '{}': {}", file_path, e))
         })?;
@@ -1318,6 +1443,7 @@ impl MobileParser {
         bytes: &[u8],
         file_path: &str,
     ) -> Result<IosEntitlement, MobileError> {
+        Self::reject_deep_plist_nesting(bytes, file_path)?;
         let value: plist::Value = plist::Value::from_reader(Cursor::new(bytes)).map_err(|e| {
             MobileError::PlistParse(format!(
                 "Error parsing entitlements in '{}': {}",

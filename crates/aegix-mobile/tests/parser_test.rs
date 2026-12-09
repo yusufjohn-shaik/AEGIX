@@ -309,3 +309,56 @@ fn test_axml_resource_map_short_chunk_is_rejected() {
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn test_deeply_nested_xml_plist_is_rejected() {
+    let mut xml = String::from("<plist version=\"1.0\"><dict><key>k</key>");
+    for _ in 0..1_000 {
+        xml.push_str("<array>");
+    }
+    xml.push_str("<string>x</string>");
+    for _ in 0..1_000 {
+        xml.push_str("</array>");
+    }
+    xml.push_str("</dict></plist>");
+
+    let err = MobileParser::parse_ios_plist(xml.as_bytes(), "Info.plist")
+        .expect_err("deeply nested XML must be rejected");
+    assert!(
+        err.to_string().contains("nesting depth"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_deeply_nested_entitlements_are_rejected() {
+    let mut xml = String::from("<plist version=\"1.0\"><dict><key>k</key>");
+    for _ in 0..1_000 {
+        xml.push_str("<dict>");
+    }
+    xml.push_str("<key>inner</key><true/>");
+    for _ in 0..1_000 {
+        xml.push_str("</dict>");
+    }
+    xml.push_str("</dict></plist>");
+
+    let err = MobileParser::parse_ios_entitlements(xml.as_bytes(), "app.entitlements")
+        .expect_err("deeply nested entitlements must be rejected");
+    assert!(
+        err.to_string().contains("nesting depth"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn test_plist_comment_tags_do_not_count_toward_depth() {
+    let mut xml = String::from("<plist version=\"1.0\"><dict><!-- ");
+    for _ in 0..1_000 {
+        xml.push_str("<array>");
+    }
+    xml.push_str(" --><key>k</key><string>v</string></dict></plist>");
+
+    let plist = MobileParser::parse_ios_plist(xml.as_bytes(), "Info.plist")
+        .expect("tags inside comments must not trip the depth guard");
+    assert!(plist.raw_keys.contains_key("k"));
+}
