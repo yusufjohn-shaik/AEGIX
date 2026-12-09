@@ -398,3 +398,81 @@ authorized_cidrs:
     let mut gate = ScopeGate::new(scope);
     assert!(gate.verify_hmac(b"default-route-key").is_err());
 }
+
+#[test]
+fn test_wildcard_domains_require_label_boundary() {
+    let scope = SecurityScope {
+        engagement_id: "ENG-WILDCARD".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec![],
+        excluded_cidrs: vec![],
+        authorized_domains: vec!["*.example.com".to_string()],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope);
+
+    // Subdomains are authorized, including multi-label ones and mixed case.
+    assert!(gate.validate_host("a.example.com", 443).is_ok());
+    assert!(gate.validate_host("a.b.example.com", 443).is_ok());
+    assert!(gate.validate_host("A.EXAMPLE.COM", 443).is_ok());
+
+    // The apex must be listed separately; the wildcard is subdomain-only.
+    assert!(gate.validate_host("example.com", 443).is_err());
+
+    // Suffix matches without a label boundary must be rejected.
+    assert!(gate.validate_host("notexample.com", 443).is_err());
+    assert!(gate.validate_host("attacker-example.com", 443).is_err());
+    assert!(gate.validate_host("example.com.evil", 443).is_err());
+    assert!(gate.validate_host(".example.com", 443).is_err());
+}
+
+#[test]
+fn test_wildcard_scope_entries_are_validated() {
+    for yaml in [
+        r#"
+engagement_id: "ENG-BAD-WILDCARD-EMPTY"
+authorized_domains:
+  - "*."
+"#,
+        r#"
+engagement_id: "ENG-BAD-WILDCARD-INNER"
+authorized_domains:
+  - "api.*.example.com"
+"#,
+        r#"
+engagement_id: "ENG-BAD-WILDCARD-STAR"
+authorized_domains:
+  - "*example.com"
+"#,
+    ] {
+        assert!(
+            matches!(
+                ScopeGate::from_yaml_str(yaml),
+                Err(NetError::ScopeParseError(_))
+            ),
+            "malformed wildcard must be rejected: {yaml}"
+        );
+    }
+}
+
+#[test]
+fn test_exact_domain_ignores_trailing_root_dot() {
+    let scope = SecurityScope {
+        engagement_id: "ENG-EXACT-DOT".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec![],
+        excluded_cidrs: vec![],
+        authorized_domains: vec!["example.com".to_string()],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+    let gate = ScopeGate::new(scope);
+
+    assert!(gate.validate_host("example.com", 443).is_ok());
+    assert!(gate.validate_host("example.com.", 443).is_ok());
+    assert!(gate.validate_host("EXAMPLE.COM", 443).is_ok());
+    assert!(gate.validate_host("www.example.com", 443).is_err());
+}

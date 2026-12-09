@@ -111,6 +111,7 @@ impl ScopeGate {
         }
 
         let gate = Self::new(scope);
+        gate.validate_domain_patterns()?;
         if gate.has_default_route() {
             return Err(NetError::ScopeParseError(
                 "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
@@ -118,6 +119,34 @@ impl ScopeGate {
             ));
         }
         Ok(gate)
+    }
+
+    /// Reject malformed `authorized_domains` entries before any scan starts.
+    ///
+    /// A wildcard is only accepted as a leading `*.` label with a non-empty
+    /// suffix. This prevents an accidental `*.` entry (empty suffix), which
+    /// would otherwise match every hostname.
+    fn validate_domain_patterns(&self) -> Result<(), NetError> {
+        for pattern in &self.scope.authorized_domains {
+            let trimmed = pattern.trim();
+            if trimmed.is_empty() {
+                return Err(NetError::ScopeParseError(
+                    "authorized_domains contains an empty pattern".to_string(),
+                ));
+            }
+            if let Some(suffix) = trimmed.strip_prefix("*.") {
+                if suffix.is_empty() || suffix.contains('*') {
+                    return Err(NetError::ScopeParseError(format!(
+                        "Invalid wildcard domain pattern '{pattern}': expected '*.<domain>'"
+                    )));
+                }
+            } else if trimmed.contains('*') {
+                return Err(NetError::ScopeParseError(format!(
+                    "Invalid domain pattern '{pattern}': '*' is only allowed as the leading '*.' label"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Current authorization state.
@@ -128,6 +157,7 @@ impl ScopeGate {
 
     /// Verify the scope HMAC and mark the gate authorized.
     pub fn verify_hmac(&mut self, secret_key: &[u8]) -> Result<(), NetError> {
+        self.validate_domain_patterns()?;
         if self.has_default_route() {
             return Err(NetError::ScopeParseError(
                 "Scope authorizes 0.0.0.0/0 or ::/0. Default routes are forbidden; list explicit CIDRs."
@@ -149,6 +179,8 @@ impl ScopeGate {
                 self.scope.engagement_id
             )));
         }
+
+        self.validate_domain_patterns()?;
 
         if self.authorized_cidrs.is_empty() && self.scope.authorized_domains.is_empty() {
             return Err(NetError::ScopeViolation(format!(
@@ -174,6 +206,28 @@ impl ScopeGate {
             .iter()
             .any(|c| matches!(c, Cidr::V4 { prefix: 0, .. } | Cidr::V6 { prefix: 0, .. }))
     }
+}
+
+/// Match a hostname against one `authorized_domains` pattern.
+///
+/// Wildcards are label-anchored: `*.example.com` matches `a.example.com`
+/// and `a.b.example.com`, but never `notexample.com`, `example.com`, or
+/// `.example.com`. Exact entries match case-insensitively and ignore a
+/// single trailing DNS root dot.
+fn domain_pattern_matches(pattern: &str, host: &str) -> bool {
+    let pattern = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if pattern.is_empty() || host.is_empty() {
+        return false;
+    }
+
+    if let Some(suffix) = pattern.strip_prefix("*.") {
+        return host
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.len() > 1 && prefix.ends_with('.'));
+    }
+
+    host == pattern
 }
 
 impl std::str::FromStr for ScopeGate {
@@ -290,6 +344,7 @@ impl ScopeGate {
     pub fn validate_host(&self, host: &str, port: u16) -> Result<(), NetError> {
         let host = host.trim();
         self.check_expiration()?;
+        self.validate_domain_patterns()?;
 
         // 0. Localhost-only mode: reject remote hostnames and non-loopback literals.
         if self.authorization == ScopeAuthorization::LocalUnverified {
@@ -332,13 +387,11 @@ impl ScopeGate {
 
         // Domain whitelist check
         if !self.scope.authorized_domains.is_empty() {
-            let domain_authorized = self.scope.authorized_domains.iter().any(|d| {
-                if let Some(suffix) = d.strip_prefix("*.") {
-                    host.ends_with(suffix) || host == suffix
-                } else {
-                    host.eq_ignore_ascii_case(d)
-                }
-            });
+            let domain_authorized = self
+                .scope
+                .authorized_domains
+                .iter()
+                .any(|d| domain_pattern_matches(d, host));
 
             if !domain_authorized {
                 return Err(NetError::ScopeViolation(format!(
