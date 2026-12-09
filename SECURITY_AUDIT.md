@@ -87,7 +87,7 @@ Run from the repository root on 2026-12-05:
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
 | Tests | `cargo test --workspace` | 439 passed, 0 failed |
 | Advisories / licenses / bans / sources | `cargo deny check` | pass |
-| RustSec audit | `cargo audit` | no vulnerabilities; two documented unmaintained notices |
+| RustSec audit | `cargo audit` | no vulnerabilities or unmaintained-dependency notices |
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
 | Dogfood | `aegix scan . --exclude tests --exclude target --exclude fuzz --no-container --baseline tests/fixtures/dogfood/aegix-self.baseline.json` | 0 new findings, 44 reviewed baseline entries suppressed |
 | Release archive | `aegix dist build`, `aegix dist manifest`, `aegix dist verify` | archive, manifest, and SHA-256 verification pass |

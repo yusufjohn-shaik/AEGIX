@@ -268,7 +268,7 @@ Generate standard SARIF telemetry compatible with GitHub Code Scanning, DefectDo
 
 ### 4. Run Network Reconnaissance with Scope Gate Enforcement
 
-Aegix includes an asynchronous network reconnaissance engine with mandatory Scope Gate enforcement (`.security-scope.yaml`), DNS TOCTOU protection, and bogon/metadata address blacklists:
+Aegix includes an asynchronous network reconnaissance engine with mandatory Scope Gate enforcement (`.security-scope.yaml`), DNS TOCTOU protection, and bogon/metadata address blacklists. External Nuclei and Schemathesis runs are confined behind a loopback scope proxy, so their own DNS lookups cannot escape the gate:
 
 ```bash
 ./target/release/aegix recon 127.0.0.1 --scope tests/fixtures/network-scope/.security-scope.yaml --scope-key fixture-secret-key-2026 --ports 80,443,8080
