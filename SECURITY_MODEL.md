@@ -68,6 +68,7 @@ A security scanner running with elevated repository access in CI must not become
 ### 4. Decompression Bomb & Resource Exhaustion Defense
 - **Streaming Response Reader:** HTTP response bodies are read chunk-by-chunk with a strict 2 MB ceiling (`MAX_BODY_BYTES`). If chunked compression bombs attempt to expand beyond 2 MB, the connection is aborted immediately.
 - **Subprocess Buffer Bounds:** All supervised external tools executed via `aegix-proc` (e.g., Nmap, Nuclei) enforce hard 10 MB maximum stdout/stderr buffer limits and mandatory execution timeouts.
+- **Credential Handling:** API headers are redacted from logs before they are printed. They are still passed to Schemathesis on its command line, so a local user who can read process arguments on the scanner host can see them for the duration of an authenticated run. Run authenticated API scans on a dedicated runner or ephemeral host, and prefer short-lived tokens.
 - **Archive Extraction Bounds:** Tarball readers validate paths against Zip-Slip path traversal attacks and reject entries referencing `..` or leading slashes.
 
 ---

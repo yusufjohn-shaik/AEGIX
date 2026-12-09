@@ -3225,5 +3225,26 @@ mod init_workflow_tests {
             !workflow.contains("AEGIX/main/install.sh"),
             "installer must not track the mutable main branch"
         );
+
+        // Every `uses:` line must reference a full 40-character commit SHA,
+        // not a mutable branch or tag such as @v4.
+        for line in workflow
+            .lines()
+            .filter(|line| line.trim_start().starts_with("uses:"))
+        {
+            let reference = line
+                .split_once('@')
+                .map(|(_, rest)| rest.split_whitespace().next().unwrap_or_default())
+                .unwrap_or_default();
+            assert_eq!(
+                reference.len(),
+                40,
+                "action must be pinned to a commit SHA: {line}"
+            );
+            assert!(
+                reference.chars().all(|c| c.is_ascii_hexdigit()),
+                "action pin must be hexadecimal: {line}"
+            );
+        }
     }
 }
