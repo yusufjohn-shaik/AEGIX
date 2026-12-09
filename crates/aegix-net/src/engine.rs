@@ -16,6 +16,10 @@ pub struct NetworkEngine {
     pub gate: ScopeGate,
     pub scanner: TcpScanner,
     pub use_nmap: bool,
+    /// Wall-clock limit for the supervised nmap process.
+    pub process_timeout_secs: u64,
+    /// Maximum captured stdout/stderr from the supervised nmap process.
+    pub max_output_bytes: usize,
 }
 
 impl NetworkEngine {
@@ -26,6 +30,8 @@ impl NetworkEngine {
             gate,
             scanner: TcpScanner::default(),
             use_nmap: false,
+            process_timeout_secs: 60,
+            max_output_bytes: 5 * 1024 * 1024,
         }
     }
 
@@ -47,6 +53,14 @@ impl NetworkEngine {
     #[must_use]
     pub fn with_nmap(mut self, use_nmap: bool) -> Self {
         self.use_nmap = use_nmap;
+        self
+    }
+
+    /// Apply the `process` section of `aegix.yaml` to supervised subprocesses.
+    #[must_use]
+    pub fn with_process_limits(mut self, timeout_secs: u64, max_output_bytes: usize) -> Self {
+        self.process_timeout_secs = timeout_secs.max(1);
+        self.max_output_bytes = max_output_bytes.max(1);
         self
     }
 
@@ -134,7 +148,13 @@ impl NetworkScanner for NetworkEngine {
 
         // 5. Execute scan (supervised Nmap or pure-Rust async connect scanner)
         let findings = if self.use_nmap {
-            run_supervised_nmap(&pinned_target, &effective_ports).await?
+            run_supervised_nmap(
+                &pinned_target,
+                &effective_ports,
+                self.process_timeout_secs,
+                self.max_output_bytes,
+            )
+            .await?
         } else {
             self.scanner
                 .scan_ports(&pinned_target, &effective_ports)

@@ -154,6 +154,26 @@ Actions workflow, and a `.gitignore` entry for `aegix.sarif`. It refuses to
 overwrite existing generated files unless you pass `--force`, and it will not
 write through symlinks. Commit the generated files.
 
+The generated configuration is loaded automatically, and an explicit
+`--config` file must exist and parse. The fields that change runtime behavior:
+
+```yaml
+general:
+  workspace_dir: "."
+  log_level: "info"
+process:
+  timeout_seconds: 120         # supervised nuclei/nmap/Schemathesis wall clock
+  max_output_bytes: 10485760   # captured stdout/stderr ceiling for those tools
+reporting:
+  sarif_enabled: true          # false makes `--format sarif` fail loudly
+  output_file: null            # default file for JSON/SARIF/CycloneDX/SPDX
+```
+
+`--output FILE` overrides `reporting.output_file`. Output files are written
+only for machine-readable formats; passing `--output` with the terminal format
+is an error. Internal Cargo metadata parsing keeps its own fixed memory ceiling
+rather than inheriting `process.max_output_bytes`.
+
 After reviewing existing findings, record them so CI only fails on new ones:
 
 ```bash

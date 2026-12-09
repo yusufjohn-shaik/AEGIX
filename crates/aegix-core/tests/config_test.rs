@@ -8,7 +8,7 @@ fn test_default_configuration() {
     let config = AegixConfig::default();
     assert_eq!(config.general.workspace_dir, PathBuf::from("."));
     assert_eq!(config.general.log_level, "info");
-    assert_eq!(config.process.timeout_seconds, 30);
+    assert_eq!(config.process.timeout_seconds, 120);
     assert_eq!(config.process.max_output_bytes, 10 * 1024 * 1024);
     assert!(config.reporting.sarif_enabled);
 }

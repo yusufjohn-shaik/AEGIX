@@ -184,7 +184,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - Replace `serde_yaml`/`unsafe-libyaml` with a maintained YAML parser before v1.1.
   - SCA ships 9 hardcoded advisories and parses pinned pip `requirements*.txt`; it still lacks Poetry/Pipfile lockfiles and Go modules. SARIF findings point at the correct file but still use line 1 because dependency parsers do not record package line hints.
   - Container OCI does not traverse layer tarballs (returns 0 packages on real images).
-  - Config values `timeout_seconds`, `max_output_bytes`, and `reporting.*` are still unwired.
+  - `process.timeout_seconds` and `process.max_output_bytes` now limit supervised nuclei, nmap, and Schemathesis runs; internal Cargo metadata parsing keeps its own fixed ceiling. `reporting.sarif_enabled` and `reporting.output_file` are wired to scan/audit machine output.
 
 #### 4. Attack Chains a Hacker Would Actually Use
 1. **Repo PR $\to$ Analyst's Browser:** Malicious filename (`<img src=x onerror=...>.py`) + real secret $\to$ unescaped HTML report $\to$ stored XSS; simultaneously a string-literal `// aegix:ignore` hides the finding.

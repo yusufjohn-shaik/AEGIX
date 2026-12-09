@@ -40,7 +40,11 @@ pub struct SchemathesisRunner;
 
 impl SchemathesisRunner {
     /// Execute Schemathesis against target if the CLI tool is installed.
-    pub async fn run(config: &ApiConfig) -> Result<Vec<ApiFinding>, ApiError> {
+    pub async fn run(
+        config: &ApiConfig,
+        timeout_secs: u64,
+        max_output_bytes: usize,
+    ) -> Result<Vec<ApiFinding>, ApiError> {
         let target = match &config.target {
             Some(t) => t,
             None => return Err(ApiError::TargetUrlRequired),
@@ -69,8 +73,8 @@ impl SchemathesisRunner {
         );
 
         let options = ProcessOptions::new("schemathesis", args)
-            .with_timeout(Duration::from_secs(120))
-            .with_max_output(10 * 1024 * 1024);
+            .with_timeout(Duration::from_secs(timeout_secs.max(1)))
+            .with_max_output(max_output_bytes.max(1));
 
         let output = match execute_process(options).await {
             Ok(out) => out,
@@ -172,7 +176,7 @@ mod tests {
             schemathesis: true,
             ..ApiConfig::default()
         };
-        let result = SchemathesisRunner::run(&config).await;
+        let result = SchemathesisRunner::run(&config, 5, 64 * 1024).await;
         match result {
             Err(ApiError::ScopeViolation(_)) => {}
             other => panic!("expected ScopeViolation before spawn, got: {other:?}"),

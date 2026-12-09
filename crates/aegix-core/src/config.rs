@@ -43,7 +43,9 @@ pub struct ProcessConfig {
 impl Default for ProcessConfig {
     fn default() -> Self {
         Self {
-            timeout_seconds: 30,
+            // Preserve the most generous historical tool timeout (Schemathesis)
+            // so a missing `process` section cannot shorten existing scans.
+            timeout_seconds: 120,
             max_output_bytes: 10 * 1024 * 1024, // 10 MB default bounded buffer
         }
     }

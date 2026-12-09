@@ -69,3 +69,14 @@ async fn test_dast_engine_end_to_end_scan_and_sarif() {
         assert!(fps.contains_key("deterministicSha256"));
     }
 }
+
+#[test]
+fn test_process_limits_are_clamped_and_stored() {
+    let engine = DastEngine::new().with_process_limits(7, 4096);
+    assert_eq!(engine.process_timeout_secs, 7);
+    assert_eq!(engine.max_output_bytes, 4096);
+
+    let clamped = DastEngine::new().with_process_limits(0, 0);
+    assert_eq!(clamped.process_timeout_secs, 1);
+    assert_eq!(clamped.max_output_bytes, 1);
+}

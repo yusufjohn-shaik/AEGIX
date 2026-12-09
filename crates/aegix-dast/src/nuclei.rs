@@ -45,6 +45,7 @@ pub async fn run_supervised_nuclei(
     target_url: &Url,
     scope: &ScopeGate,
     timeout_secs: u64,
+    max_output_bytes: usize,
 ) -> Result<Vec<DastFinding>, DastError> {
     // Nuclei resolves and connects on its own, so enforce the ScopeGate before
     // handing it a target. Redirects are disabled below to prevent a permitted
@@ -65,8 +66,8 @@ pub async fn run_supervised_nuclei(
     let args = build_nuclei_args(target_url);
 
     let options = ProcessOptions::new("nuclei", args)
-        .with_timeout(Duration::from_secs(timeout_secs))
-        .with_max_output(10 * 1024 * 1024);
+        .with_timeout(Duration::from_secs(timeout_secs.max(1)))
+        .with_max_output(max_output_bytes.max(1));
 
     let output = execute_process(options)
         .await
@@ -156,7 +157,7 @@ mod tests {
     async fn test_nuclei_rejects_out_of_scope_target_before_spawn() {
         let url = Url::parse("https://example.com/").expect("valid url");
         let scope = ScopeGate::localhost_unverified();
-        let result = run_supervised_nuclei(&url, &scope, 5).await;
+        let result = run_supervised_nuclei(&url, &scope, 5, 64 * 1024).await;
         match result {
             Err(DastError::ScopeViolation(_)) => {}
             other => panic!("expected ScopeViolation before spawn, got: {other:?}"),

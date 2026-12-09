@@ -6,12 +6,30 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Updated the yanked `serde`, `serde_core`, and `serde_derive` 1.0.229
+  releases to 1.0.230.
+
 ### Added
 
 - SCA now parses pinned pip `requirements*.txt` files (`name==version`),
   including extras, environment markers, `--hash` options, comments, line
   continuations, and `requirements/*.txt` layouts, and matches them against the
   embedded PyPI advisory catalog.
+
+- `aegix scan` and `aegix audit` accept `--output FILE` for machine-readable
+  formats, with `reporting.output_file` as the configured default.
+
+### Changed
+
+- `process.timeout_seconds` and `process.max_output_bytes` now apply to
+  supervised nuclei, nmap, and Schemathesis runs instead of being ignored. The
+  default timeout is 120 seconds so existing nmap and Schemathesis scans are
+  not shortened.
+- `reporting.sarif_enabled: false` now fails `--format sarif` with a clear
+  configuration error, and `reporting.output_file` is honored for machine
+  output.
 
 ## [1.0.1] - 2026-12-07
 

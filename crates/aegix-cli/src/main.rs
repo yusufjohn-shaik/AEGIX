@@ -140,6 +140,10 @@ pub struct ScanArgs {
     #[arg(short, long, value_enum, default_value_t = OutputFormat::Terminal)]
     pub format: OutputFormat,
 
+    /// Write machine-readable output to FILE instead of stdout (JSON or SARIF)
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
     /// Save discovered findings as a new baseline snapshot file
     #[arg(long, value_name = "FILE")]
     pub save_baseline: Option<PathBuf>,
@@ -182,6 +186,10 @@ pub struct AuditArgs {
     /// Output report format
     #[arg(short, long, value_enum, default_value_t = AuditFormat::Terminal)]
     pub format: AuditFormat,
+
+    /// Write machine-readable output to FILE instead of stdout (JSON, SARIF, CycloneDX, or SPDX)
+    #[arg(short, long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -594,6 +602,52 @@ fn assert_init_path_is_safe(root: &Path, path: &Path) -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+fn resolve_machine_output(
+    explicit: Option<&Path>,
+    configured: Option<&Path>,
+    terminal: bool,
+) -> anyhow::Result<Option<PathBuf>> {
+    if terminal {
+        if explicit.is_some() {
+            anyhow::bail!("--output requires a machine-readable --format");
+        }
+        return Ok(None);
+    }
+
+    Ok(explicit.or(configured).map(Path::to_path_buf))
+}
+
+fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()> {
+    let Some(path) = path else {
+        println!("{payload}");
+        return Ok(());
+    };
+
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            anyhow::bail!(
+                "refusing to write a report through symlink '{}'",
+                path.display()
+            );
+        }
+        if !meta.is_file() {
+            anyhow::bail!("'{}' exists and is not a regular file", path.display());
+        }
+    }
+
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create '{}'", parent.display()))?;
+        }
+    }
+
+    std::fs::write(path, format!("{payload}\n"))
+        .with_context(|| format!("failed to write '{}'", path.display()))?;
+    eprintln!("✅ Wrote report to {}", path.display());
     Ok(())
 }
 
@@ -1184,6 +1238,18 @@ async fn main() -> anyhow::Result<()> {
                 suppressed_count = baseline.filter_results(&mut all_findings);
             }
 
+            let output = resolve_machine_output(
+                args.output.as_deref(),
+                config.reporting.output_file.as_deref(),
+                args.format == OutputFormat::Terminal,
+            )?;
+
+            if args.format == OutputFormat::Sarif && !config.reporting.sarif_enabled {
+                anyhow::bail!(
+                    "SARIF output is disabled by reporting.sarif_enabled in the configuration"
+                );
+            }
+
             match args.format {
                 OutputFormat::Sarif | OutputFormat::Json => {
                     let mut log = SarifLog::new("Aegix Scanner", env!("CARGO_PKG_VERSION"));
@@ -1275,7 +1341,8 @@ async fn main() -> anyhow::Result<()> {
                     for finding in all_findings {
                         log.add_result(finding);
                     }
-                    println!("{}", serde_json::to_string_pretty(&log)?);
+                    let payload = serde_json::to_string_pretty(&log)?;
+                    write_machine_output(&payload, output.as_deref())?;
                 }
                 OutputFormat::Terminal => {
                     println!("🛡️  Aegix Scanner v{}", env!("CARGO_PKG_VERSION"));
@@ -1360,6 +1427,18 @@ async fn main() -> anyhow::Result<()> {
             let sca_engine = ScaEngine::new();
             let report = sca_engine.scan(target_path).await?;
 
+            let output = resolve_machine_output(
+                args.output.as_deref(),
+                config.reporting.output_file.as_deref(),
+                args.format == AuditFormat::Terminal,
+            )?;
+
+            if args.format == AuditFormat::Sarif && !config.reporting.sarif_enabled {
+                anyhow::bail!(
+                    "SARIF output is disabled by reporting.sarif_enabled in the configuration"
+                );
+            }
+
             match args.format {
                 AuditFormat::Cyclonedx => {
                     let project_name = target_path
@@ -1367,7 +1446,7 @@ async fn main() -> anyhow::Result<()> {
                         .and_then(|f| f.to_str())
                         .unwrap_or("project");
                     let cyclonedx_json = generate_cyclonedx_json(project_name, &report.packages)?;
-                    println!("{}", cyclonedx_json);
+                    write_machine_output(&cyclonedx_json, output.as_deref())?;
                 }
                 AuditFormat::Spdx => {
                     let project_name = target_path
@@ -1375,11 +1454,12 @@ async fn main() -> anyhow::Result<()> {
                         .and_then(|f| f.to_str())
                         .unwrap_or("project");
                     let spdx_json = generate_spdx_json(project_name, &report.packages)?;
-                    println!("{}", spdx_json);
+                    write_machine_output(&spdx_json, output.as_deref())?;
                 }
                 AuditFormat::Sarif | AuditFormat::Json => {
                     let sarif_log = sca_engine.to_sarif_log(&report);
-                    println!("{}", serde_json::to_string_pretty(&sarif_log)?);
+                    let payload = serde_json::to_string_pretty(&sarif_log)?;
+                    write_machine_output(&payload, output.as_deref())?;
                 }
                 AuditFormat::Terminal => {
                     println!(
@@ -1525,7 +1605,11 @@ async fn main() -> anyhow::Result<()> {
             let engine = NetworkEngine::new(gate)
                 .with_concurrency(args.concurrency)
                 .with_timeout(std::time::Duration::from_millis(args.timeout))
-                .with_nmap(args.nmap);
+                .with_nmap(args.nmap)
+                .with_process_limits(
+                    config.process.timeout_seconds,
+                    config.process.max_output_bytes,
+                );
 
             let report = engine.scan(&args.target, &parsed_ports).await?;
 
@@ -1623,7 +1707,11 @@ async fn main() -> anyhow::Result<()> {
                 .with_concurrency(args.concurrency)
                 .with_timeout_ms(args.timeout)
                 .with_max_rps(args.max_rps)
-                .with_nuclei(args.nuclei);
+                .with_nuclei(args.nuclei)
+                .with_process_limits(
+                    config.process.timeout_seconds,
+                    config.process.max_output_bytes,
+                );
 
             let report = engine.scan(&dast_target, &gate).await?;
 
@@ -1697,7 +1785,10 @@ async fn main() -> anyhow::Result<()> {
                 format: format!("{:?}", args.format).to_lowercase(),
             };
 
-            let engine = ApiEngine::new();
+            let engine = ApiEngine::new().with_process_limits(
+                config.process.timeout_seconds,
+                config.process.max_output_bytes,
+            );
             let report = engine.scan(&api_config).await?;
 
             match args.format {

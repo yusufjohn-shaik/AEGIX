@@ -17,6 +17,10 @@ pub struct DastEngine {
     pub timeout_ms: u64,
     pub max_rps: u32,
     pub use_nuclei: bool,
+    /// Wall-clock limit for the supervised nuclei process.
+    pub process_timeout_secs: u64,
+    /// Maximum captured stdout/stderr from the supervised nuclei process.
+    pub max_output_bytes: usize,
 }
 
 impl Default for DastEngine {
@@ -26,6 +30,8 @@ impl Default for DastEngine {
             timeout_ms: DEFAULT_TIMEOUT_MS,
             max_rps: 25,
             use_nuclei: false,
+            process_timeout_secs: 30,
+            max_output_bytes: 10 * 1024 * 1024,
         }
     }
 }
@@ -57,6 +63,14 @@ impl DastEngine {
     #[must_use]
     pub fn with_nuclei(mut self, use_nuclei: bool) -> Self {
         self.use_nuclei = use_nuclei;
+        self
+    }
+
+    /// Apply the `process` section of `aegix.yaml` to supervised subprocesses.
+    #[must_use]
+    pub fn with_process_limits(mut self, timeout_secs: u64, max_output_bytes: usize) -> Self {
+        self.process_timeout_secs = timeout_secs.max(1);
+        self.max_output_bytes = max_output_bytes.max(1);
         self
     }
 
@@ -145,8 +159,13 @@ impl DastScanner for DastEngine {
 
         // Optional External Supervised Nuclei Runner
         if self.use_nuclei {
-            if let Ok(nuclei_findings) =
-                run_supervised_nuclei(&target.url, scope, self.timeout_ms / 1000).await
+            if let Ok(nuclei_findings) = run_supervised_nuclei(
+                &target.url,
+                scope,
+                self.process_timeout_secs,
+                self.max_output_bytes,
+            )
+            .await
             {
                 tested_count += nuclei_findings.len();
                 findings.extend(nuclei_findings);

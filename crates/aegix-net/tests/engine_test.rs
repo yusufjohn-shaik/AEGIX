@@ -71,3 +71,14 @@ async fn test_network_engine_full_scan_and_sarif() {
         .unwrap()
         .contains_key("deterministicSha256"));
 }
+
+#[test]
+fn test_process_limits_are_clamped_and_stored() {
+    let engine = NetworkEngine::new(ScopeGate::localhost_unverified()).with_process_limits(9, 8192);
+    assert_eq!(engine.process_timeout_secs, 9);
+    assert_eq!(engine.max_output_bytes, 8192);
+
+    let clamped = engine.with_process_limits(0, 0);
+    assert_eq!(clamped.process_timeout_secs, 1);
+    assert_eq!(clamped.max_output_bytes, 1);
+}

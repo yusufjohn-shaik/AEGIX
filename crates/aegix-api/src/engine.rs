@@ -19,6 +19,8 @@ use tracing::info;
 pub struct ApiEngine {
     linter: Arc<dyn ApiLinter>,
     fuzzer: Arc<dyn ApiFuzzer>,
+    process_timeout_secs: u64,
+    max_output_bytes: usize,
 }
 
 impl Default for ApiEngine {
@@ -33,7 +35,17 @@ impl ApiEngine {
         Self {
             linter: Arc::new(DefaultApiLinter::new()),
             fuzzer: Arc::new(DefaultApiFuzzer::new()),
+            process_timeout_secs: 120,
+            max_output_bytes: 10 * 1024 * 1024,
         }
+    }
+
+    /// Apply the `process` section of `aegix.yaml` to supervised subprocesses.
+    #[must_use]
+    pub fn with_process_limits(mut self, timeout_secs: u64, max_output_bytes: usize) -> Self {
+        self.process_timeout_secs = timeout_secs.max(1);
+        self.max_output_bytes = max_output_bytes.max(1);
+        self
     }
 
     /// Canonical fingerprint matching the location fields written to SARIF.
@@ -198,7 +210,9 @@ impl ApiScanner for ApiEngine {
         // Optional external Schemathesis supervision
         if config.schemathesis {
             info!("Executing supervised Schemathesis property-based runner...");
-            let st_findings = SchemathesisRunner::run(config).await?;
+            let st_findings =
+                SchemathesisRunner::run(config, self.process_timeout_secs, self.max_output_bytes)
+                    .await?;
             findings.extend(st_findings);
         }
 
@@ -231,5 +245,17 @@ impl ApiScanner for ApiEngine {
             fuzzer_requests_sent,
             fuzzer_errors_found,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_limits_are_clamped() {
+        let engine = ApiEngine::new().with_process_limits(0, 0);
+        assert_eq!(engine.process_timeout_secs, 1);
+        assert_eq!(engine.max_output_bytes, 1);
     }
 }

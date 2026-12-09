@@ -86,6 +86,8 @@ pub fn parse_grepable_nmap(output: &str, target_host: &str) -> Vec<PortFinding> 
 pub async fn run_supervised_nmap(
     target: &PinnedTarget,
     ports: &[u16],
+    timeout_secs: u64,
+    max_output_bytes: usize,
 ) -> Result<Vec<PortFinding>, NetError> {
     let ports_str = ports
         .iter()
@@ -104,8 +106,8 @@ pub async fn run_supervised_nmap(
     ];
 
     let options = ProcessOptions::new("nmap", args)
-        .with_timeout(Duration::from_secs(60))
-        .with_max_output(5 * 1024 * 1024);
+        .with_timeout(Duration::from_secs(timeout_secs.max(1)))
+        .with_max_output(max_output_bytes.max(1));
 
     let output = execute_process(options).await?;
 
