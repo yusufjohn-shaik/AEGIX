@@ -9,9 +9,10 @@ pub mod safe_fs;
 pub mod sarif;
 pub mod suppression;
 pub mod text;
+pub mod yaml;
 
 pub use baseline::{AegixBaseline, BaselineFindingEntry};
-pub use config::AegixConfig;
+pub use config::{AegixConfig, LoadedConfig};
 pub use error::{AegixError, ConfigError, ProcessError};
 pub use hash::hex_lower;
 pub use ocsf::{

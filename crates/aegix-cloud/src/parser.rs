@@ -109,7 +109,10 @@ impl CloudParser {
         let value: serde_json::Value = if let Ok(val) = serde_json::from_str(content) {
             val
         } else {
-            serde_norway::from_str(content)?
+            aegix_core::yaml::parse_value_bounded(content).map_err(|error| match error {
+                aegix_core::yaml::YamlError::Parse(cause) => CloudError::YamlParse(cause),
+                other => CloudError::YamlBudgetExceeded(other.to_string()),
+            })?
         };
 
         Self::normalize_value(value, path_hint)

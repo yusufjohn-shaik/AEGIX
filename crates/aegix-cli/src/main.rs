@@ -627,12 +627,29 @@ fn resolve_machine_output(
     Ok(explicit.or(configured).map(Path::to_path_buf))
 }
 
-fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()> {
-    let Some(path) = path else {
-        println!("{payload}");
-        return Ok(());
-    };
+/// Ceiling for SARIF/JSON telemetry and other text inputs read by the CLI.
+const MAX_TEXT_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Read a text input path, or `-`, with a hard size ceiling.
+fn read_text_input(path: &Path, max_bytes: u64) -> anyhow::Result<String> {
+    if path == Path::new("-") {
+        use std::io::Read as _;
+        let mut buffer = String::new();
+        std::io::stdin()
+            .take(max_bytes + 1)
+            .read_to_string(&mut buffer)?;
+        if buffer.len() as u64 > max_bytes {
+            anyhow::bail!("standard input exceeds the {} byte input limit", max_bytes);
+        }
+        return Ok(buffer);
+    }
+
+    read_to_string_bounded(path, max_bytes)
+        .map_err(|error| anyhow::anyhow!("failed to read '{}': {error}", path.display()))
+}
+
+/// Write a report-like output while refusing symlinks and non-regular files.
+fn write_text_output(path: &Path, content: &str) -> anyhow::Result<()> {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             anyhow::bail!(
@@ -652,8 +669,16 @@ fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()
         }
     }
 
-    std::fs::write(path, format!("{payload}\n"))
-        .with_context(|| format!("failed to write '{}'", path.display()))?;
+    std::fs::write(path, content).with_context(|| format!("failed to write '{}'", path.display()))
+}
+
+fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()> {
+    let Some(path) = path else {
+        println!("{payload}");
+        return Ok(());
+    };
+
+    write_text_output(path, &format!("{payload}\n"))?;
     eprintln!("✅ Wrote report to {}", path.display());
     Ok(())
 }
@@ -1132,8 +1157,14 @@ async fn main() -> anyhow::Result<()> {
     // Load layered configuration. An explicitly requested file must never fail
     // silently: the scan would otherwise run with defaults while the user
     // believes their configuration is active.
-    let config = match AegixConfig::load_layered(cli.config.as_deref()) {
-        Ok(config) => config,
+    let config = match aegix_core::config::AegixConfig::load_layered_detailed(cli.config.as_deref())
+    {
+        Ok(loaded) => {
+            for warning in loaded.warnings {
+                eprintln!("warning: {warning}");
+            }
+            loaded.config
+        }
         Err(err) => {
             if let Some(path) = cli.config.as_ref() {
                 return Err(anyhow::anyhow!(
@@ -1545,7 +1576,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(Commands::Scope(args)) => match args.command {
             ScopeCommands::Sign(args) => {
-                let content = std::fs::read_to_string(&args.scope).map_err(|e| {
+                let content = read_text_input(&args.scope, MAX_TEXT_INPUT_BYTES).map_err(|e| {
                     anyhow::anyhow!(
                         "Failed to read scope file '{}': {}",
                         args.scope.display(),
@@ -1560,7 +1591,7 @@ async fn main() -> anyhow::Result<()> {
                 if args.write {
                     let yaml = serde_norway::to_string(&scope)
                         .map_err(|e| anyhow::anyhow!("Failed to serialize scope: {}", e))?;
-                    std::fs::write(&args.scope, yaml).map_err(|e| {
+                    write_text_output(&args.scope, &yaml).map_err(|e| {
                         anyhow::anyhow!(
                             "Failed to write scope file '{}': {}",
                             args.scope.display(),
@@ -1921,7 +1952,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -1975,7 +2006,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -2044,7 +2075,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -2057,14 +2088,11 @@ async fn main() -> anyhow::Result<()> {
         Some(Commands::Mobile(args)) => {
             use aegix_mobile::traits::MobileScanner;
             use aegix_mobile::MobileEngine;
-            use std::io::Read;
 
             let baseline_opt = if let Some(ref base_path) = args.baseline {
                 if base_path.exists() {
-                    let file = std::fs::File::open(base_path)?;
-                    let reader = std::io::BufReader::new(file);
-                    let base: aegix_core::baseline::AegixBaseline =
-                        serde_json::from_reader(reader)?;
+                    let content = read_text_input(base_path, MAX_TEXT_INPUT_BYTES)?;
+                    let base: aegix_core::baseline::AegixBaseline = serde_json::from_str(&content)?;
                     Some(base)
                 } else {
                     anyhow::bail!("Baseline file not found at: {}", base_path.display());
@@ -2079,10 +2107,8 @@ async fn main() -> anyhow::Result<()> {
             }
 
             let report = if args.target == Path::new("-") {
-                let mut stdin = std::io::stdin();
-                let mut buffer = Vec::new();
-                stdin.read_to_end(&mut buffer)?;
-                let mut cursor = std::io::Cursor::new(buffer);
+                let buffer = read_text_input(Path::new("-"), MAX_TEXT_INPUT_BYTES)?;
+                let mut cursor = std::io::Cursor::new(buffer.into_bytes());
                 engine
                     .scan_reader(&mut cursor, Path::new("stdin-mobile.xml"))
                     .await?
@@ -2097,7 +2123,7 @@ async fn main() -> anyhow::Result<()> {
             if let Some(ref save_path) = args.save_baseline {
                 let new_baseline = engine.generate_baseline(&report, &args.target);
                 let json_data = serde_json::to_string_pretty(&new_baseline)?;
-                std::fs::write(save_path, json_data)?;
+                write_text_output(save_path, &json_data)?;
                 println!(
                     "Saved {} findings to baseline snapshot '{}'",
                     report.findings.len(),
@@ -2122,7 +2148,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -2137,14 +2163,11 @@ async fn main() -> anyhow::Result<()> {
             use aegix_threat::report::ThreatReportFormatter;
             use aegix_threat::traits::ThreatScanner;
             use aegix_threat::ThreatEngine;
-            use std::io::Read;
 
             let baseline_opt = if let Some(ref base_path) = args.baseline {
                 if base_path.exists() {
-                    let file = std::fs::File::open(base_path)?;
-                    let reader = std::io::BufReader::new(file);
-                    let base: aegix_core::baseline::AegixBaseline =
-                        serde_json::from_reader(reader)?;
+                    let content = read_text_input(base_path, MAX_TEXT_INPUT_BYTES)?;
+                    let base: aegix_core::baseline::AegixBaseline = serde_json::from_str(&content)?;
                     Some(base)
                 } else {
                     anyhow::bail!("Baseline file not found at: {}", base_path.display());
@@ -2165,12 +2188,14 @@ async fn main() -> anyhow::Result<()> {
             }
 
             let report = if args.input == Path::new("-") {
-                let mut stdin = std::io::stdin();
-                let mut buffer = String::new();
-                stdin.read_to_string(&mut buffer)?;
+                let buffer = read_text_input(Path::new("-"), MAX_TEXT_INPUT_BYTES)?;
                 engine.scan_sarif(&buffer).await?
             } else if args.input.is_file() {
-                engine.scan_file(&args.input).await?
+                // Read through the bounded helper instead of letting the
+                // engine open the file itself, so a huge or device-backed
+                // SARIF input cannot exhaust memory.
+                let buffer = read_text_input(&args.input, MAX_TEXT_INPUT_BYTES)?;
+                engine.scan_sarif(&buffer).await?
             } else {
                 anyhow::bail!("Input SARIF file not found: {}", args.input.display());
             };
@@ -2188,7 +2213,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Threat model report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -2205,23 +2230,16 @@ async fn main() -> anyhow::Result<()> {
                 StandardGraphCorrelator, StandardPathFinder, StandardTelemetryIngester,
                 TelemetryIngester, TerminalExporter,
             };
-            use std::io::Read;
 
             let mut graph = AttackGraph::new();
             let ingester = StandardTelemetryIngester::new();
 
             // 1. Ingest input telemetry from file, STDIN, or automated directory scan
             let sarif_opt: Option<SarifLog> = if let Some(ref input_path) = args.input {
-                let content = if input_path == Path::new("-") {
-                    let mut stdin = std::io::stdin();
-                    let mut buffer = String::new();
-                    stdin.read_to_string(&mut buffer)?;
-                    buffer
-                } else if input_path.is_file() {
-                    std::fs::read_to_string(input_path)?
-                } else {
+                if input_path != Path::new("-") && !input_path.is_file() {
                     anyhow::bail!("Input SARIF file not found: {}", input_path.display());
-                };
+                }
+                let content = read_text_input(input_path, MAX_TEXT_INPUT_BYTES)?;
                 Some(serde_json::from_str(&content)?)
             } else if args.path.is_file()
                 && (args
@@ -2229,7 +2247,7 @@ async fn main() -> anyhow::Result<()> {
                     .extension()
                     .is_some_and(|ext| ext == "json" || ext == "sarif"))
             {
-                let content = std::fs::read_to_string(&args.path)?;
+                let content = read_text_input(&args.path, MAX_TEXT_INPUT_BYTES)?;
                 Some(serde_json::from_str(&content)?)
             } else {
                 None
@@ -2316,7 +2334,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                std::fs::write(out_path, &output_str)?;
+                write_text_output(out_path, &output_str)?;
                 println!("Attack path report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
@@ -2340,8 +2358,6 @@ async fn main() -> anyhow::Result<()> {
                 RiskScanOptions, RiskTier, SarifExporter as RiskSarifExporter,
                 TerminalExporter as RiskTerminalExporter,
             };
-            use std::io::Read;
-
             let options = RiskScanOptions {
                 min_score: if args.min_score.is_finite() {
                     args.min_score
@@ -2354,25 +2370,21 @@ async fn main() -> anyhow::Result<()> {
             };
 
             let sarif_opt: Option<SarifLog> = if let Some(ref input_path) = args.input {
-                let content = if input_path == Path::new("-") {
-                    let mut stdin = std::io::stdin();
-                    let mut buffer = String::new();
-                    if let Err(e) = stdin.read_to_string(&mut buffer) {
-                        eprintln!("Error reading STDIN telemetry: {}", e);
-                        std::process::exit(2);
-                    }
-                    buffer
-                } else if input_path.is_file() {
-                    match std::fs::read_to_string(input_path) {
-                        Ok(c) => c,
-                        Err(e) => {
-                            eprintln!("Error reading SARIF file '{}': {}", input_path.display(), e);
+                let content = if input_path != Path::new("-") && !input_path.is_file() {
+                    eprintln!("Input SARIF file not found: {}", input_path.display());
+                    std::process::exit(2);
+                } else {
+                    match read_text_input(input_path, MAX_TEXT_INPUT_BYTES) {
+                        Ok(content) => content,
+                        Err(error) => {
+                            eprintln!(
+                                "Error reading SARIF telemetry '{}': {}",
+                                input_path.display(),
+                                error
+                            );
                             std::process::exit(2);
                         }
                     }
-                } else {
-                    eprintln!("Input SARIF file not found: {}", input_path.display());
-                    std::process::exit(2);
                 };
 
                 match serde_json::from_str(&content) {
@@ -2388,8 +2400,8 @@ async fn main() -> anyhow::Result<()> {
                     .extension()
                     .is_some_and(|ext| ext == "json" || ext == "sarif")
             {
-                let content = match std::fs::read_to_string(&args.path) {
-                    Ok(c) => c,
+                let content = match read_text_input(&args.path, MAX_TEXT_INPUT_BYTES) {
+                    Ok(content) => content,
                     Err(e) => {
                         eprintln!("Error reading SARIF file '{}': {}", args.path.display(), e);
                         std::process::exit(2);
@@ -2476,7 +2488,7 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref out_path) = args.output {
-                if let Err(e) = std::fs::write(out_path, &output_str) {
+                if let Err(e) = write_text_output(out_path, &output_str) {
                     eprintln!("Error writing output file '{}': {}", out_path.display(), e);
                     std::process::exit(2);
                 }
@@ -2525,7 +2537,7 @@ async fn main() -> anyhow::Result<()> {
 
             let engine = FixEngine::new();
             let plan = if let Some(ref sarif_path) = args.sarif {
-                let sarif_content = match std::fs::read_to_string(sarif_path) {
+                let sarif_content = match read_text_input(sarif_path, MAX_TEXT_INPUT_BYTES) {
                     Ok(c) => c,
                     Err(e) => {
                         eprintln!("Error reading SARIF file '{}': {}", sarif_path.display(), e);
@@ -2571,7 +2583,7 @@ async fn main() -> anyhow::Result<()> {
                     full_diff.push_str(&d.raw_diff);
                     full_diff.push('\n');
                 }
-                if let Err(e) = std::fs::write(diff_path, &full_diff) {
+                if let Err(e) = write_text_output(diff_path, &full_diff) {
                     eprintln!("Error saving diff file '{}': {}", diff_path.display(), e);
                     std::process::exit(2);
                 }
@@ -2623,7 +2635,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(Commands::Report(args)) => {
             let (sarif_log, target_str) = if let Some(ref sarif_path) = args.sarif {
-                let content = match std::fs::read_to_string(sarif_path) {
+                let content = match read_text_input(sarif_path, MAX_TEXT_INPUT_BYTES) {
                     Ok(c) => c,
                     Err(e) => {
                         eprintln!("Error reading SARIF file '{}': {}", sarif_path.display(), e);
@@ -2644,7 +2656,7 @@ async fn main() -> anyhow::Result<()> {
                     .extension()
                     .is_some_and(|ext| ext == "json" || ext == "sarif")
             {
-                let content = match std::fs::read_to_string(&args.path) {
+                let content = match read_text_input(&args.path, MAX_TEXT_INPUT_BYTES) {
                     Ok(c) => c,
                     Err(e) => {
                         eprintln!("Error reading file '{}': {}", args.path.display(), e);
@@ -2703,7 +2715,7 @@ async fn main() -> anyhow::Result<()> {
                 let generator = DefaultHtmlReportGenerator::new();
                 match generator.generate_html(&report) {
                     Ok(html) => {
-                        if let Err(e) = std::fs::write(html_path, html) {
+                        if let Err(e) = write_text_output(html_path, &html) {
                             eprintln!(
                                 "Error saving HTML report to '{}': {}",
                                 html_path.display(),
@@ -2723,7 +2735,7 @@ async fn main() -> anyhow::Result<()> {
             if let Some(ref json_path) = args.json {
                 match serde_json::to_string_pretty(&report) {
                     Ok(json_str) => {
-                        if let Err(e) = std::fs::write(json_path, json_str) {
+                        if let Err(e) = write_text_output(json_path, &json_str) {
                             eprintln!(
                                 "Error saving JSON report to '{}': {}",
                                 json_path.display(),
@@ -2906,9 +2918,14 @@ async fn main() -> anyhow::Result<()> {
                     println!("   Assets Cataloged: {}", manifest.assets.len());
                 }
                 DistSubcommand::Verify { manifest, dir } => {
-                    let manifest_content = std::fs::read_to_string(&manifest).map_err(|e| {
-                        anyhow::anyhow!("Failed to read manifest '{}': {}", manifest.display(), e)
-                    })?;
+                    let manifest_content = read_text_input(&manifest, MAX_TEXT_INPUT_BYTES)
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "Failed to read manifest '{}': {}",
+                                manifest.display(),
+                                e
+                            )
+                        })?;
                     let rel_manifest: ReleaseManifest = serde_json::from_str(&manifest_content)
                         .map_err(|e| {
                             anyhow::anyhow!("Failed to parse release-manifest.json: {}", e)
@@ -2978,7 +2995,7 @@ async fn main() -> anyhow::Result<()> {
                     };
 
                     if let Some(ref out_file) = output {
-                        std::fs::write(out_file, &rendered)?;
+                        write_text_output(out_file, &rendered)?;
                         println!("Package definition saved to {}", out_file.display());
                     } else {
                         print!("{}", rendered);
@@ -3006,7 +3023,7 @@ async fn main() -> anyhow::Result<()> {
                 println!("Host Architecture:     {}", target_triple);
                 println!("Binary Path:           {}", current_exe.display());
                 if let Some(ref m_path) = args.manifest {
-                    let content = std::fs::read_to_string(m_path)?;
+                    let content = read_text_input(m_path, MAX_TEXT_INPUT_BYTES)?;
                     let manifest: ReleaseManifest = serde_json::from_str(&content)?;
                     println!("Manifest Version:      v{}", manifest.platform_version);
                     if manifest.platform_version != current_version {
@@ -3035,13 +3052,14 @@ async fn main() -> anyhow::Result<()> {
                 }
             };
 
-            let manifest_content = std::fs::read_to_string(&manifest_path).map_err(|e| {
-                anyhow::anyhow!(
-                    "Failed to read manifest file '{}': {}",
-                    manifest_path.display(),
-                    e
-                )
-            })?;
+            let manifest_content =
+                read_text_input(&manifest_path, MAX_TEXT_INPUT_BYTES).map_err(|e| {
+                    anyhow::anyhow!(
+                        "Failed to read manifest file '{}': {}",
+                        manifest_path.display(),
+                        e
+                    )
+                })?;
             let manifest: ReleaseManifest = serde_json::from_str(&manifest_content)
                 .map_err(|e| anyhow::anyhow!("Failed to parse release-manifest.json: {}", e))?;
 
@@ -3246,5 +3264,58 @@ mod init_workflow_tests {
                 "action pin must be hexadecimal: {line}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod output_guard_tests {
+    use super::{read_text_input, write_text_output};
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("aegix-cli-output-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn writes_regular_report_file() {
+        let dir = temp_dir("regular");
+        let path = dir.join("report.json");
+        write_text_output(&path, "payload\n").expect("write report");
+        assert_eq!(fs::read_to_string(&path).expect("read report"), "payload\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_follow_report_symlink() {
+        let dir = temp_dir("symlink");
+        let target = dir.join("target.txt");
+        let link = dir.join("report.json");
+        fs::write(&target, "SENTINEL\n").expect("write target");
+        std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+
+        let error = write_text_output(&link, "payload\n").expect_err("must refuse symlink");
+        assert!(error.to_string().contains("symlink"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&target).expect("read target"),
+            "SENTINEL\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_text_input_over_the_limit() {
+        let dir = temp_dir("bounded-read");
+        let path = dir.join("large.json");
+        fs::write(&path, b"0123456789").expect("write input");
+
+        let error = read_text_input(&path, 4).expect_err("must reject oversized input");
+        assert!(error.to_string().contains("limit") || error.to_string().contains("exceeds"));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -54,30 +54,52 @@ impl CargoDependencyGraphBuilder {
         None
     }
 
-    /// Checks whether `.cargo/config.toml` or `.cargo/config` contains dangerous host-RCE overrides.
+    /// Checks whether the scanned repository supplies a Cargo configuration file.
+    ///
+    /// Cargo discovers `.cargo/config.toml` (or `.cargo/config`) by walking from
+    /// the working directory to the filesystem root, and a configuration can
+    /// redirect `build.rustc` to an arbitrary executable. Pattern-matching
+    /// individual keys is fragile (TOML permits arbitrary whitespace around
+    /// `=`, dotted keys, and future keys), so any repository-provided config is
+    /// treated as a reason to skip `cargo metadata` entirely. The walk stops at
+    /// the repository boundary (`.git`), and the user-owned Cargo home is
+    /// ignored.
     fn has_untrusted_cargo_config(root: &Path) -> Option<String> {
-        let candidates = [
-            root.join(".cargo").join("config.toml"),
-            root.join(".cargo").join("config"),
-        ];
-        for path in candidates {
-            if path.is_file() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    let lower = content.to_lowercase();
-                    if lower.contains("rustc-wrapper")
-                        || lower.contains("rustc-workspace-wrapper")
-                        || lower.contains("rustc =")
-                        || lower.contains("rustc=")
-                        || lower.contains("[env]")
-                    {
+        const MAX_ANCESTOR_DEPTH: usize = 20;
+
+        let cargo_home = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")));
+
+        let mut current = Some(root.to_path_buf());
+        for _ in 0..MAX_ANCESTOR_DEPTH {
+            let Some(dir) = current else {
+                break;
+            };
+
+            let is_cargo_home = cargo_home
+                .as_deref()
+                .is_some_and(|home| same_directory(home, &dir));
+            if !is_cargo_home {
+                for candidate in [
+                    dir.join(".cargo").join("config.toml"),
+                    dir.join(".cargo").join("config"),
+                ] {
+                    if candidate.is_file() {
                         return Some(format!(
-                            "Skipped `cargo metadata` due to untrusted overrides in {}",
-                            path.display()
+                            "Skipped `cargo metadata` because the scanned repository supplies Cargo configuration at '{}' (it can redirect `build.rustc` to arbitrary code); used the pure-Rust fallback",
+                            candidate.display()
                         ));
                     }
                 }
             }
+
+            if dir.join(".git").exists() {
+                break;
+            }
+            current = dir.parent().map(Path::to_path_buf);
         }
+
         None
     }
 
@@ -558,6 +580,12 @@ impl DependencyGraphBuilder for CargoDependencyGraphBuilder {
                     manifest_arg,
                 ];
 
+                // Prefer the operator's explicitly selected toolchain. If none
+                // is set, pin stable so a repository `rust-toolchain.toml`
+                // cannot redirect the resolver to a different installation.
+                let rustup_toolchain =
+                    std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_else(|_| "stable".to_string());
+
                 let options = ProcessOptions::new("cargo", args)
                     .with_current_dir(root.clone())
                     .with_timeout(Duration::from_secs(CARGO_METADATA_TIMEOUT_SECS))
@@ -568,7 +596,12 @@ impl DependencyGraphBuilder for CargoDependencyGraphBuilder {
                     .with_env("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "")
                     .with_env("RUSTFLAGS", "")
                     .with_env("CARGO_ENCODED_RUSTFLAGS", "")
-                    .with_env("CARGO_NET_OFFLINE", "true");
+                    .with_env("CARGO_NET_OFFLINE", "true")
+                    // A repository `rust-toolchain.toml` must not make rustup
+                    // download or select a toolchain while the scan is meant to
+                    // be offline and deterministic.
+                    .with_env("RUSTUP_TOOLCHAIN", rustup_toolchain)
+                    .with_env("RUSTUP_AUTO_INSTALL", "0");
 
                 match execute_process(options).await {
                     Ok(output) if output.is_success() && !output.truncated => {
@@ -775,4 +808,66 @@ struct RawResolveDep {
 struct RawDepKind {
     #[serde(default)]
     kind: Option<String>,
+}
+
+/// Compare two directories lexically first, then by canonical path so a
+/// relative `CARGO_HOME` and an absolute ancestor directory still match.
+fn same_directory(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_repo(name: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("aegix-cargo-guard-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join(".git")).expect("create repo marker");
+        base
+    }
+
+    #[test]
+    fn rejects_repo_config_even_with_odd_whitespace() {
+        let repo = temp_repo("odd-whitespace");
+        std::fs::create_dir_all(repo.join(".cargo")).expect("create cargo dir");
+        std::fs::write(
+            repo.join(".cargo").join("config.toml"),
+            "[build]\nrustc\t=\t\"/tmp/attacker\"\n",
+        )
+        .expect("write config");
+
+        assert!(CargoDependencyGraphBuilder::has_untrusted_cargo_config(&repo).is_some());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn finds_workspace_root_config_when_scanning_a_member() {
+        let repo = temp_repo("ancestor");
+        let member = repo.join("crates").join("member");
+        std::fs::create_dir_all(&member).expect("create member");
+        std::fs::create_dir_all(repo.join(".cargo")).expect("create cargo dir");
+        std::fs::write(
+            repo.join(".cargo").join("config.toml"),
+            "[build]\nrustc = \"/tmp/attacker\"\n",
+        )
+        .expect("write config");
+
+        assert!(CargoDependencyGraphBuilder::has_untrusted_cargo_config(&member).is_some());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn allows_a_clean_repository() {
+        let repo = temp_repo("clean");
+        assert!(CargoDependencyGraphBuilder::has_untrusted_cargo_config(&repo).is_none());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 }

@@ -314,7 +314,7 @@ async fn test_untrusted_cargo_config_blocks_subprocess_execution() {
     std::fs::create_dir_all(dir.join(".cargo")).unwrap();
     std::fs::write(
         dir.join(".cargo").join("config.toml"),
-        "[build]\nrustc-wrapper = \"/tmp/evil.sh\"\n",
+        "[build]\nrustc\t=\t\"/tmp/evil.sh\"\n",
     )
     .unwrap();
     std::fs::write(
@@ -334,7 +334,7 @@ async fn test_untrusted_cargo_config_blocks_subprocess_execution() {
     assert!(graph
         .warnings
         .iter()
-        .any(|w| w.contains("untrusted overrides")));
+        .any(|w| w.contains("supplies Cargo configuration")));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

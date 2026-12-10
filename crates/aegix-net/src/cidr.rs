@@ -67,17 +67,9 @@ impl Cidr {
     /// Check if the given `IpAddr` is contained within this CIDR range.
     #[must_use]
     pub fn contains(&self, ip: IpAddr) -> bool {
-        // Canonicalize IPv4-mapped or IPv4-compatible IPv6 addresses (e.g., ::ffff:192.168.1.1)
-        let effective_ip = match ip {
-            IpAddr::V6(v6) => {
-                if let Some(v4) = v6.to_ipv4_mapped() {
-                    IpAddr::V4(v4)
-                } else {
-                    IpAddr::V6(v6)
-                }
-            }
-            v4 => v4,
-        };
+        // Canonicalize IPv4-mapped and IPv4-compatible IPv6 addresses
+        // (e.g. `::ffff:192.168.1.1` and `::192.168.1.1`) before matching.
+        let effective_ip = canonicalize_ipv4_forms(ip);
 
         match (self, effective_ip) {
             (Self::V4 { network, prefix }, IpAddr::V4(target)) => {
@@ -99,6 +91,34 @@ impl Cidr {
     }
 }
 
+/// Collapse IPv4-mapped (`::ffff:a.b.c.d`) and IPv4-compatible (`::a.b.c.d`)
+/// IPv6 addresses to their IPv4 form.
+///
+/// `::` and `::1` are left as IPv6 so they keep their unspecified and loopback
+/// meaning instead of becoming `0.0.0.0` and `0.0.0.1`.
+fn canonicalize_ipv4_forms(ip: IpAddr) -> IpAddr {
+    let IpAddr::V6(v6) = ip else {
+        return ip;
+    };
+
+    if let Some(v4) = v6.to_ipv4_mapped() {
+        return IpAddr::V4(v4);
+    }
+
+    if v6.is_unspecified() || v6.is_loopback() {
+        return IpAddr::V6(v6);
+    }
+
+    let octets = v6.octets();
+    if octets[..12].iter().all(|byte| *byte == 0) {
+        return IpAddr::V4(Ipv4Addr::new(
+            octets[12], octets[13], octets[14], octets[15],
+        ));
+    }
+
+    IpAddr::V6(v6)
+}
+
 /// Checks if an IP is a blacklisted bogon, cloud metadata endpoint, private/reserved range,
 /// or unsafe address. Returns the reason if blacklisted, or `None` if the address is globally
 /// routable.
@@ -109,12 +129,9 @@ impl Cidr {
 /// when a signed scope explicitly lists them.
 #[must_use]
 pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
-    // Canonicalize IPv4-mapped or IPv4-compatible IPv6 addresses (e.g. ::ffff:169.254.169.254)
-    if let IpAddr::V6(v6) = ip {
-        if let Some(v4) = v6.to_ipv4_mapped() {
-            return is_bogon_or_metadata(IpAddr::V4(v4));
-        }
-    }
+    // Canonicalize IPv4-mapped and IPv4-compatible IPv6 addresses before the
+    // bogon checks, so `::169.254.169.254` is treated like `169.254.169.254`.
+    let ip = canonicalize_ipv4_forms(ip);
 
     match ip {
         IpAddr::V4(ipv4) => {
@@ -284,11 +301,7 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
 /// scanned only when a signed scope explicitly lists them.
 #[must_use]
 pub fn is_hard_block_bogon(ip: IpAddr) -> bool {
-    if let IpAddr::V6(v6) = ip {
-        if let Some(v4) = v6.to_ipv4_mapped() {
-            return is_hard_block_bogon(IpAddr::V4(v4));
-        }
-    }
+    let ip = canonicalize_ipv4_forms(ip);
 
     match ip {
         IpAddr::V4(ipv4) => {
@@ -314,5 +327,47 @@ pub fn is_hard_block_bogon(ip: IpAddr) -> bool {
                 || (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
                     == 0x0064_FF9B_0000_0000_0000_0000_0000_0000
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonicalizes_ipv4_compatible_metadata() {
+        let compatible: IpAddr = "::169.254.169.254".parse().expect("parse");
+        let mapped: IpAddr = "::ffff:169.254.169.254".parse().expect("parse");
+
+        assert!(is_hard_block_bogon(compatible));
+        assert!(is_hard_block_bogon(mapped));
+        assert!(is_bogon_or_metadata(compatible).is_some());
+        assert!(is_bogon_or_metadata(mapped).is_some());
+    }
+
+    #[test]
+    fn ipv4_compatible_addresses_match_ipv4_cidrs() {
+        let cidr = Cidr::parse("10.0.0.0/8").expect("parse cidr");
+        let compatible: IpAddr = "::10.0.0.5".parse().expect("parse");
+        assert!(cidr.contains(compatible));
+    }
+
+    #[test]
+    fn loopback_and_unspecified_keep_ipv6_meaning() {
+        let loopback: IpAddr = "::1".parse().expect("parse");
+        let unspecified: IpAddr = "::".parse().expect("parse");
+
+        assert!(is_bogon_or_metadata(loopback).is_some());
+        assert!(is_bogon_or_metadata(unspecified).is_some());
+        assert!(!Cidr::parse("127.0.0.0/8")
+            .expect("parse cidr")
+            .contains(loopback));
+    }
+
+    #[test]
+    fn publicly_routable_compatible_address_is_not_a_bogon() {
+        let public: IpAddr = "::8.8.8.8".parse().expect("parse");
+        assert!(is_bogon_or_metadata(public).is_none());
+        assert!(!is_hard_block_bogon(public));
     }
 }

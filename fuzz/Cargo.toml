@@ -10,8 +10,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 aegix-api = { path = "../crates/aegix-api" }
+aegix-cloud = { path = "../crates/aegix-cloud" }
 aegix-container = { path = "../crates/aegix-container" }
 aegix-iac = { path = "../crates/aegix-iac" }
+aegix-pipeline = { path = "../crates/aegix-pipeline" }
 aegix-mobile = { path = "../crates/aegix-mobile" }
 aegix-sca = { path = "../crates/aegix-sca" }
 
@@ -60,6 +62,13 @@ bench = false
 [[bin]]
 name = "fuzz_openapi"
 path = "fuzz_targets/fuzz_openapi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_yaml"
+path = "fuzz_targets/fuzz_yaml.rs"
 test = false
 doc = false
 bench = false

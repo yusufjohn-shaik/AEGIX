@@ -368,3 +368,20 @@ fn test_non_regular_spec_file_is_rejected() {
         other => panic!("/dev/zero must be rejected as a non-regular file, got: {other:?}"),
     }
 }
+
+/// A small YAML document whose alias expansion is far larger than its text.
+fn alias_bomb(anchor_len: usize, alias_count: usize) -> String {
+    let anchor = format!("[{}]", vec!["\"x\""; anchor_len].join(","));
+    let aliases = format!("[{}]", vec!["*a"; alias_count].join(","));
+    format!("a: &a {anchor}\nb: {aliases}\n")
+}
+
+#[test]
+fn test_alias_bomb_is_rejected_by_budget() {
+    let bomb = alias_bomb(2_000, 2_000);
+    let error = parse_spec_str(&bomb, None).expect_err("alias bomb must be rejected");
+    assert!(
+        matches!(error, ApiError::YamlBudgetExceeded(_)),
+        "unexpected error: {error}"
+    );
+}

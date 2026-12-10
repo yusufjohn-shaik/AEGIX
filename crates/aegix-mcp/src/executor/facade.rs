@@ -8,6 +8,7 @@ use crate::protocol::{CallToolResult, Tool};
 use crate::traits::ToolExecutor;
 use aegix_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use aegix_core::baseline::AegixBaseline;
+use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
 use aegix_dist::{
     DefaultManifestEngine, DefaultPackageGenerator, PackageGenerator, PackageMetadata,
@@ -43,6 +44,9 @@ use std::path::{Component, Path, PathBuf};
 
 /// Default finding limit to protect LLM context windows.
 pub const DEFAULT_FINDINGS_LIMIT: usize = 50;
+
+/// Hard ceiling for SARIF and manifest files accepted through MCP tools.
+pub const MAX_MCP_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Aegix in-process multi-engine facade executing MCP tool calls.
 ///
@@ -1038,7 +1042,7 @@ USER appuser
 
         // If target is a SARIF/JSON file, load directly
         if path.is_file() {
-            if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(content) = read_to_string_bounded(&path, MAX_MCP_INPUT_BYTES) {
                 if let Ok(sarif) = serde_json::from_str::<SarifLog>(&content) {
                     let _ = ingester.ingest_sarif(&mut graph, &sarif);
                 }
@@ -1177,7 +1181,7 @@ USER appuser
                 .extension()
                 .is_some_and(|ext| ext == "json" || ext == "sarif")
         {
-            match std::fs::read_to_string(&canonical) {
+            match read_to_string_bounded(&canonical, MAX_MCP_INPUT_BYTES) {
                 Ok(content) => match serde_json::from_str::<SarifLog>(&content) {
                     Ok(sarif) => {
                         let parent = canonical.parent().unwrap_or(&canonical);
@@ -1284,7 +1288,7 @@ USER appuser
 
         let engine = FixEngine::new();
         let plan_res = if let Some(ref sp) = sarif_path {
-            match std::fs::read_to_string(sp) {
+            match read_to_string_bounded(sp, MAX_MCP_INPUT_BYTES) {
                 Ok(content) => match serde_json::from_str::<SarifLog>(&content) {
                     Ok(sarif) => engine.plan_sarif(&canonical, &sarif, &options).await,
                     Err(e) => {
@@ -1388,7 +1392,7 @@ USER appuser
         };
 
         let (sarif_log, target_str) = if let Some(ref sp) = sarif_path {
-            match std::fs::read_to_string(sp) {
+            match read_to_string_bounded(sp, MAX_MCP_INPUT_BYTES) {
                 Ok(content) => match serde_json::from_str::<SarifLog>(&content) {
                     Ok(sarif) => (sarif, sp.to_string_lossy().to_string()),
                     Err(e) => {
@@ -1404,7 +1408,7 @@ USER appuser
                 .extension()
                 .is_some_and(|ext| ext == "json" || ext == "sarif")
         {
-            match std::fs::read_to_string(&path) {
+            match read_to_string_bounded(&path, MAX_MCP_INPUT_BYTES) {
                 Ok(content) => match serde_json::from_str::<SarifLog>(&content) {
                     Ok(sarif) => (sarif, path.to_string_lossy().to_string()),
                     Err(e) => {
@@ -1511,15 +1515,16 @@ USER appuser
                         Ok(p) => p,
                         Err(fail) => return fail,
                     };
-                let manifest_content = match std::fs::read_to_string(&manifest_path) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        return CallToolResult::failure(format!(
-                            "Failed to read manifest file: {}",
-                            e
-                        ))
-                    }
-                };
+                let manifest_content =
+                    match read_to_string_bounded(&manifest_path, MAX_MCP_INPUT_BYTES) {
+                        Ok(c) => c,
+                        Err(e) => {
+                            return CallToolResult::failure(format!(
+                                "Failed to read manifest file: {}",
+                                e
+                            ))
+                        }
+                    };
                 let manifest: ReleaseManifest = match serde_json::from_str(&manifest_content) {
                     Ok(m) => m,
                     Err(e) => {

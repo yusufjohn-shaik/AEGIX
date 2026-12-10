@@ -9,6 +9,9 @@ pub enum IacError {
     #[error("YAML deserialization error: {0}")]
     YamlParse(#[from] serde_norway::Error),
 
+    #[error("YAML document exceeds the safe alias-expansion budget: {0}")]
+    YamlBudgetExceeded(String),
+
     #[error("JSON deserialization error: {0}")]
     JsonParse(#[from] serde_json::Error),
 

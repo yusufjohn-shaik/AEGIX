@@ -3,7 +3,6 @@ use crate::models::{
     IacDocument, IacFormat, IacResource, K8sManifest, TerraformLocal, TerraformResource,
     TerraformVariable,
 };
-use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -167,46 +166,37 @@ impl IacParser {
         let mut docs = Vec::new();
         let path_str = path_hint.display().to_string();
 
-        for (idx, document) in serde_norway::Deserializer::from_str(content).enumerate() {
-            if idx >= MAX_DOCUMENTS_PER_FILE {
-                return Err(IacError::DocumentCountExceeded {
-                    count: idx + 1,
-                    max_allowed: MAX_DOCUMENTS_PER_FILE,
-                });
-            }
-
-            let val: serde_norway::Value = match serde_norway::Value::deserialize(document) {
-                Ok(v) => v,
-                Err(e) => {
+        let values =
+            match aegix_core::yaml::parse_documents_bounded(content, MAX_DOCUMENTS_PER_FILE) {
+                Ok(values) => values,
+                Err(aegix_core::yaml::YamlError::TooManyDocuments { limit }) => {
+                    return Err(IacError::DocumentCountExceeded {
+                        count: limit + 1,
+                        max_allowed: MAX_DOCUMENTS_PER_FILE,
+                    })
+                }
+                Err(error @ aegix_core::yaml::YamlError::BudgetExceeded { .. }) => {
+                    return Err(IacError::YamlBudgetExceeded(error.to_string()))
+                }
+                Err(aegix_core::yaml::YamlError::Parse(cause)) => {
                     // Gracefully skip unrendered Helm Go-template documents
                     if content.contains("{{") && content.contains("}}") {
                         tracing::debug!(
                             "Skipping unrendered Helm template document in {}",
                             path_str
                         );
-                        continue;
+                        return Ok(docs);
                     }
-                    return Err(IacError::YamlParse(e));
+                    return Err(IacError::YamlParse(cause));
                 }
             };
 
+        for (idx, val) in values.into_iter().enumerate() {
             if val.is_null() {
                 continue;
             }
 
-            let json_str = match serde_json::to_string(&val) {
-                Ok(s) => s,
-                Err(e) => {
-                    if content.contains("{{") && content.contains("}}") {
-                        tracing::debug!(
-                            "Skipping unrendered Helm template document in {}",
-                            path_str
-                        );
-                        continue;
-                    }
-                    return Err(IacError::JsonParse(e));
-                }
-            };
+            let json_str = serde_json::to_string(&val).map_err(IacError::JsonParse)?;
             if let Ok(manifest) = serde_json::from_str::<K8sManifest>(&json_str) {
                 if !manifest.kind.is_empty() {
                     docs.push(IacDocument {

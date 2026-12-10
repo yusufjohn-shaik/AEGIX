@@ -10,6 +10,9 @@ pub enum ApiError {
     #[error("Failed to parse YAML specification: {0}")]
     YamlParse(#[from] serde_norway::Error),
 
+    #[error("YAML specification exceeds the safe alias-expansion budget: {0}")]
+    YamlBudgetExceeded(String),
+
     #[error("Failed to parse JSON specification: {0}")]
     JsonParse(#[from] serde_json::Error),
 

@@ -74,7 +74,10 @@ pub fn parse_spec_str(content: &str, spec_dir: Option<&Path>) -> Result<ApiSpec,
     let root: Value = if let Ok(val) = serde_json::from_str::<Value>(content) {
         val
     } else {
-        serde_norway::from_str::<Value>(content)?
+        aegix_core::yaml::parse_value_bounded(content).map_err(|error| match error {
+            aegix_core::yaml::YamlError::Parse(cause) => ApiError::YamlParse(cause),
+            other => ApiError::YamlBudgetExceeded(other.to_string()),
+        })?
     };
 
     let version = detect_version(&root)?;
@@ -709,7 +712,10 @@ fn resolve_pointer(
         let file_root: Value = if let Ok(val) = serde_json::from_str::<Value>(&file_content) {
             val
         } else {
-            serde_norway::from_str::<Value>(&file_content)?
+            aegix_core::yaml::parse_value_bounded(&file_content).map_err(|error| match error {
+                aegix_core::yaml::YamlError::Parse(cause) => ApiError::YamlParse(cause),
+                other => ApiError::YamlBudgetExceeded(other.to_string()),
+            })?
         };
 
         if let Some(frag) = fragment {

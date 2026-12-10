@@ -79,3 +79,23 @@ fn test_line_hint_calculation() {
     assert_eq!(step_line, 6);
     assert_eq!(step_col, 14);
 }
+
+/// A small YAML document whose alias expansion is far larger than its text.
+fn alias_bomb(anchor_len: usize, alias_count: usize) -> String {
+    let anchor = format!("[{}]", vec!["\"x\""; anchor_len].join(","));
+    let aliases = format!("[{}]", vec!["*a"; alias_count].join(","));
+    format!("a: &a {anchor}\nb: {aliases}\n")
+}
+
+#[test]
+fn test_alias_bomb_is_rejected_by_budget() {
+    use aegix_pipeline::error::PipelineError;
+
+    let bomb = alias_bomb(2_000, 2_000);
+    let error = PipelineParser::parse_str(&bomb, Path::new(".github/workflows/bomb.yml"))
+        .expect_err("alias bomb must be rejected");
+    assert!(
+        matches!(error, PipelineError::YamlBudgetExceeded(_)),
+        "unexpected error: {error}"
+    );
+}

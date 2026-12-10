@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aegix-api"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "aegix-dast",
@@ -32,8 +32,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegix-cloud"
+version = "1.1.0"
+dependencies = [
+ "aegix-core",
+ "async-trait",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
 name = "aegix-container"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -49,7 +66,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "figment",
  "libc",
@@ -64,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-dast"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "aegix-net",
@@ -88,16 +105,18 @@ name = "aegix-fuzz"
 version = "0.0.0"
 dependencies = [
  "aegix-api",
+ "aegix-cloud",
  "aegix-container",
  "aegix-iac",
  "aegix-mobile",
+ "aegix-pipeline",
  "aegix-sca",
  "libfuzzer-sys",
 ]
 
 [[package]]
 name = "aegix-iac"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "aegix-secret",
@@ -114,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-mobile"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "aegix-secret",
@@ -134,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-net"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "aegix-proc",
@@ -151,8 +170,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegix-pipeline"
+version = "1.1.0"
+dependencies = [
+ "aegix-core",
+ "async-trait",
+ "base64 0.23.1",
+ "regex",
+ "ring",
+ "serde",
+ "serde_json",
+ "serde_norway",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "walkdir",
+]
+
+[[package]]
 name = "aegix-proc"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "nix",
@@ -163,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-sca"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "async-trait",
@@ -180,7 +218,7 @@ dependencies = [
 
 [[package]]
 name = "aegix-secret"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "aegix-core",
  "async-trait",

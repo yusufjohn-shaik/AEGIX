@@ -13,6 +13,9 @@ pub enum CloudError {
     #[error("Failed to parse YAML cloud configuration: {0}")]
     YamlParse(#[from] serde_norway::Error),
 
+    #[error("YAML cloud configuration exceeds the safe alias-expansion budget: {0}")]
+    YamlBudgetExceeded(String),
+
     #[error(
         "File size limit exceeded: {size} bytes exceeds maximum allowed ({max_allowed} bytes)"
     )]

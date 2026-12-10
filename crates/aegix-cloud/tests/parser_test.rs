@@ -114,3 +114,24 @@ fn test_parse_directory_recursive() {
     assert!(config.resources.len() >= 4);
     assert!(config.policies.len() >= 2);
 }
+
+/// A small YAML document whose alias expansion is far larger than its text.
+fn alias_bomb(anchor_len: usize, alias_count: usize) -> String {
+    let anchor = format!("[{}]", vec!["\"x\""; anchor_len].join(","));
+    let aliases = format!("[{}]", vec!["*a"; alias_count].join(","));
+    format!("a: &a {anchor}\nb: {aliases}\n")
+}
+
+#[test]
+fn test_alias_bomb_is_rejected_by_budget() {
+    use aegix_cloud::error::CloudError;
+    use std::path::Path;
+
+    let bomb = alias_bomb(2_000, 2_000);
+    let error = CloudParser::parse_str(&bomb, Path::new("bomb.yaml"))
+        .expect_err("alias bomb must be rejected");
+    assert!(
+        matches!(error, CloudError::YamlBudgetExceeded(_)),
+        "unexpected error: {error}"
+    );
+}

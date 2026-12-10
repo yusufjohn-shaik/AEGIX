@@ -1,4 +1,6 @@
 target
-corpus
+corpus/*
+!corpus/fuzz_yaml/
+!corpus/fuzz_yaml/alias_bomb.yaml
 artifacts
 coverage

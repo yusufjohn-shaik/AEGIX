@@ -8,6 +8,9 @@ pub enum PipelineError {
     #[error("YAML deserialization error in workflow: {0}")]
     YamlParse(#[from] serde_norway::Error),
 
+    #[error("Workflow YAML exceeds the safe alias-expansion budget: {0}")]
+    YamlBudgetExceeded(String),
+
     #[error("JSON deserialization error in SLSA attestation: {0}")]
     JsonParse(#[from] serde_json::Error),
 

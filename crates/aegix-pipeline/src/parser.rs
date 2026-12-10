@@ -109,6 +109,10 @@ impl PipelineParser {
     }
 
     pub fn detect_format(content: &str, path_hint: &Path) -> Result<PipelineFormat, PipelineError> {
+        aegix_core::yaml::ensure_within_budget(content).map_err(|error| {
+            PipelineError::YamlBudgetExceeded(format!("{}: {}", path_hint.display(), error))
+        })?;
+
         let file_name = path_hint
             .file_name()
             .and_then(|n| n.to_str())
