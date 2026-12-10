@@ -224,7 +224,7 @@ Rerun evidence against the fixed binary:
 This remains a maintainer static review plus targeted proofs-of-concept, not an
 independent penetration test.
 
-### 3.6 Post-release risk fallback hardening (unreleased)
+### 3.6 Post-release review hardening (unreleased)
 
 The fresh review left two residual issues and one latent hardening note. All
 were fixed on `main` after the `v1.1.0` tag and are **not** part of the
@@ -320,10 +320,11 @@ and the publish job succeeded. Its artifacts, checksums, Cosign signatures,
 SBOM, provenance, installer, and container image were verified as recorded in
 section 3.3. Do not move the `v1.0.0` or `v1.0.1` tags.
 
-`v1.1.0` is prepared from the AEGIX-01 through AEGIX-19 fixes recorded in
-sections 3.4 and 3.5. Tag it only after the same four-platform build, signing,
-SBOM, provenance, installer, and container checks succeed, and publish the
-verification results with the release. Keep the release-gate rule in
+`v1.1.0` was tagged at `3b3d3dd` and published on 2026-12-10 after the
+four-platform build, signing, SBOM, provenance, installer, and container checks
+succeeded. AEGIX-20 through AEGIX-22 are fixed on `main` after that tag and are
+**not** part of the published `v1.1.0` artifacts; ship them in the next patch
+release only after the same gates pass. Keep the release-gate rule in
 `DECEMBER_PLAN.md`: if a new P0 is discovered, delay the release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.
