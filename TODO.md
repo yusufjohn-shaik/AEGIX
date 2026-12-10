@@ -189,6 +189,8 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - An auto-discovered `aegix.yaml` cannot set `reporting.output_file` or `general.workspace_dir`; explicit `--config` retains operator control. Configuration loading also runs the bounded YAML gate before Figment expands aliases, so a 414-byte alias bomb is ignored instead of aborting the CLI.
   - CLI and MCP SARIF, baseline, manifest, scope, and stdin reads are capped at 64 MiB; every report write refuses symlinks and non-regular files.
   - IPv4-compatible IPv6 addresses such as `::169.254.169.254` are canonicalized before bogon and CIDR checks.
+- [x] **v1.1.1 Risk Fallback Read Caps:** *(2026-12-10)*
+  - `aegix risk` reads root and member `Cargo.toml` plus `Cargo.lock` through the bounded, symlink-refusing reader (10 MiB manifests, 16 MiB lockfiles). A repository-forced fallback now returns a clear size-limit error instead of attempting a multi-gigabyte allocation. Regression tests cover oversized root manifests, member manifests, and lockfiles.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - [x] Replaced `chrono` with the maintained `time` crate (v1.1).
   - [x] Replaced `serde_yaml`/`unsafe-libyaml` with `serde_norway` (v1.1).

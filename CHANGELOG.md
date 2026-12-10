@@ -6,6 +6,13 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- `aegix risk` now reads workspace `Cargo.toml` files and `Cargo.lock`
+  through the bounded, symlink-refusing reader (10 MiB for manifests, 16 MiB
+  for lockfiles). A repository-forced pure-Rust fallback can no longer exhaust
+  memory with a multi-gigabyte manifest or lockfile.
+
 ## [1.1.0] - 2026-12-10
 
 ### Security

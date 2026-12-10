@@ -7,6 +7,7 @@ use crate::models::{
     DependencyNode, DependencyScope, MetadataSource, WorkspaceDependencyGraph, WorkspaceTargetRoot,
 };
 use crate::traits::DependencyGraphBuilder;
+use aegix_core::read_to_string_bounded;
 use aegix_proc::{execute_process, ProcessOptions};
 use aegix_sca::parsers::CargoLockParser;
 use aegix_sca::traits::LockfileParser;
@@ -18,6 +19,15 @@ use std::time::Duration;
 
 const CARGO_METADATA_TIMEOUT_SECS: u64 = 30;
 const CARGO_METADATA_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum size of a single workspace `Cargo.toml` read by the pure-Rust
+/// fallback. Real manifests are far smaller; the cap keeps a repository from
+/// forcing a large allocation before TOML parsing starts.
+const MAX_MANIFEST_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Maximum size of `Cargo.lock` read by the pure-Rust fallback, matching the
+/// SCA engine's existing lockfile ceiling.
+const MAX_LOCKFILE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Default, Clone)]
 pub struct CargoDependencyGraphBuilder;
@@ -279,7 +289,7 @@ impl CargoDependencyGraphBuilder {
         let mut workspace_dep_aliases: BTreeMap<String, String> = BTreeMap::new();
 
         if root_manifest.is_file() {
-            let content = std::fs::read_to_string(&root_manifest)?;
+            let content = read_to_string_bounded(&root_manifest, MAX_MANIFEST_BYTES)?;
             let parsed: toml::Value = toml::from_str(&content)?;
 
             if parsed.get("package").is_some() {
@@ -321,7 +331,7 @@ impl CargoDependencyGraphBuilder {
             if !manifest_path.is_file() {
                 continue;
             }
-            let content = std::fs::read_to_string(&manifest_path)?;
+            let content = read_to_string_bounded(&manifest_path, MAX_MANIFEST_BYTES)?;
             let parsed: toml::Value = toml::from_str(&content)?;
 
             let crate_name = parsed
@@ -441,7 +451,7 @@ impl CargoDependencyGraphBuilder {
         let mut parents: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         if lock_path.is_file() {
-            let lock_content = std::fs::read_to_string(&lock_path)?;
+            let lock_content = read_to_string_bounded(&lock_path, MAX_LOCKFILE_BYTES)?;
             let parser = CargoLockParser::new();
             if let Ok(pkgs) = parser.parse(&lock_path, &lock_content) {
                 for pkg in pkgs {
@@ -868,6 +878,80 @@ mod tests {
     fn allows_a_clean_repository() {
         let repo = temp_repo("clean");
         assert!(CargoDependencyGraphBuilder::has_untrusted_cargo_config(&repo).is_none());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    fn write_sparse(path: &Path, bytes: u64) {
+        let file = std::fs::File::create(path).expect("create sparse file");
+        file.set_len(bytes).expect("set sparse length");
+    }
+
+    fn minimal_manifest() -> &'static str {
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+    }
+
+    #[test]
+    fn rejects_oversized_root_manifest() {
+        let repo = temp_repo("oversized-root-manifest");
+        write_sparse(&repo.join("Cargo.toml"), MAX_MANIFEST_BYTES + 1);
+
+        let error = CargoDependencyGraphBuilder::build_pure_rust_fallback(&repo)
+            .expect_err("oversized root manifest must be rejected");
+        assert!(
+            matches!(error, RiskError::Io(_)),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.to_string().contains("exceeding"),
+            "unexpected error: {error}"
+        );
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn rejects_oversized_member_manifest() {
+        let repo = temp_repo("oversized-member-manifest");
+        std::fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"member\"]\n",
+        )
+        .expect("write workspace manifest");
+        let member = repo.join("member");
+        std::fs::create_dir_all(&member).expect("create member");
+        write_sparse(&member.join("Cargo.toml"), MAX_MANIFEST_BYTES + 1);
+
+        let error = CargoDependencyGraphBuilder::build_pure_rust_fallback(&repo)
+            .expect_err("oversized member manifest must be rejected");
+        assert!(
+            matches!(error, RiskError::Io(_)),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.to_string().contains("exceeding"),
+            "unexpected error: {error}"
+        );
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn rejects_oversized_lockfile() {
+        let repo = temp_repo("oversized-lockfile");
+        std::fs::write(repo.join("Cargo.toml"), minimal_manifest()).expect("write manifest");
+        write_sparse(&repo.join("Cargo.lock"), MAX_LOCKFILE_BYTES + 1);
+
+        let error = CargoDependencyGraphBuilder::build_pure_rust_fallback(&repo)
+            .expect_err("oversized lockfile must be rejected");
+        assert!(
+            matches!(error, RiskError::Io(_)),
+            "unexpected error: {error}"
+        );
+        assert!(
+            error.to_string().contains("exceeding"),
+            "unexpected error: {error}"
+        );
+
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

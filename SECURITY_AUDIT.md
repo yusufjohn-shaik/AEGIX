@@ -224,6 +224,25 @@ Rerun evidence against the fixed binary:
 This remains a maintainer static review plus targeted proofs-of-concept, not an
 independent penetration test.
 
+### 3.6 Post-release risk fallback hardening (unreleased)
+
+The fresh review left one Low-severity residual in the `aegix risk` pure-Rust
+fallback. It was fixed on `main` after the `v1.1.0` tag and is **not** part of
+the published `v1.1.0` artifacts.
+
+| ID | Finding | Resolution |
+| :--- | :--- | :--- |
+| AEGIX-20 | The pure-Rust dependency fallback read root/member `Cargo.toml` and `Cargo.lock` with unbounded `std::fs::read_to_string`. A repository can force this fallback with `.cargo/config`, and a multi-gigabyte lockfile could exhaust memory while `aegix risk` scanned an untrusted tree. | All three reads now use `aegix_core::read_to_string_bounded` with 10 MiB manifest and 16 MiB lockfile ceilings. The reader rejects symlinks and non-regular files before allocating. Regression tests cover oversized root manifests, member manifests, and lockfiles. |
+
+Rerun evidence against the fixed binary:
+
+- The 600 MB sparse `Cargo.lock` now fails immediately with
+  `file './Cargo.lock' is 629145600 bytes, exceeding the 16777216 byte limit`
+  and exit code 2. Before the fix the same input attempted the read and
+  reported an out-of-memory error under a 500 MB cap.
+- The same limit applies when `.cargo/config` forces the fallback without
+  `--no-cargo-metadata`.
+
 
 ---
 
