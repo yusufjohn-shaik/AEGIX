@@ -3,7 +3,7 @@
 **Planned release date:** 2026-12-10
 
 Aegix is a local-first security scanner written in Rust. This release closes a
-second whole-codebase review of all 21 crates, including six trust-boundary
+second whole-codebase review of all 21 crates, including seven trust-boundary
 issues found with targeted proofs-of-concept.
 
 This is a self-audited release, not a certified product. Read
@@ -23,6 +23,11 @@ This is a self-audited release, not a certified product. Read
   2,000,000-node expansion budget with a bounded multi-document stream. A
   14 KB document that previously caused a SIGABRT now fails with a clear budget
   error.
+- **A repository `aegix.yaml` cannot exhaust memory while loading.** The
+  configuration file is checked by the bounded YAML gate before Figment
+  expands aliases into its generic value layer. A 414-byte alias bomb that
+  previously aborted the CLI is ignored with a warning, and the scan continues
+  with defaults.
 - **A repository `aegix.yaml` cannot choose where the scanner writes.** When
   the configuration file is auto-discovered, `reporting.output_file` and
   `general.workspace_dir` are ignored with a warning. Passing the file through

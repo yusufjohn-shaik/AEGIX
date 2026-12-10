@@ -20,6 +20,10 @@ All notable changes to Aegix are documented here. The format follows
 - Untrusted YAML is parsed under a shared 2,000,000-node expansion budget with
   a bounded multi-document stream. Alias bombs that previously aborted the API,
   cloud, IaC, or pipeline engine now fail with a budget error.
+- Configuration loading applies the bounded YAML gate before Figment's generic
+  value layer. A 414-byte auto-discovered `aegix.yaml` alias bomb that
+  previously aborted the CLI with SIGABRT is ignored with a warning and the
+  scan continues with defaults.
 - An auto-discovered repository `aegix.yaml` can no longer choose
   `reporting.output_file` or `general.workspace_dir`; those keys are ignored
   with a warning unless the file is passed explicitly through `--config`.

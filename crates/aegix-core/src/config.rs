@@ -18,6 +18,17 @@ impl Format for YamlNg {
     const NAME: &'static str = "YAML";
 
     fn from_str<T: DeserializeOwned>(string: &str) -> Result<T, Self::Error> {
+        // Figment materializes YAML into its generic value layer before the
+        // typed extraction, so aliases expand even for keys this binary does
+        // not know. The bounded parse is therefore the gate: it must succeed
+        // before the generic Figment parse is allowed to run. Returning every
+        // error here (not just budget exhaustion) also stops `serde_norway`'s
+        // repetition-limit path from expanding aliases a second time.
+        if let Err(error) = crate::yaml::parse_value_bounded(string) {
+            return Err(<serde_norway::Error as serde::de::Error>::custom(
+                error.to_string(),
+            ));
+        }
         serde_norway::from_str(string)
     }
 }
@@ -260,6 +271,52 @@ mod tests {
         fs::write(&path, content).expect("write config");
         let error = AegixConfig::load_layered(Some(&path)).expect_err("must reject");
         assert!(matches!(error, ConfigError::ParseError(_)));
+        let _ = fs::remove_file(&path);
+    }
+
+    struct PanicOnDeserialize;
+
+    impl<'de> Deserialize<'de> for PanicOnDeserialize {
+        fn deserialize<D>(_deserializer: D) -> Result<Self, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            panic!("the generic YAML parse must not run after the bounded gate rejects the input");
+        }
+    }
+
+    #[test]
+    fn bounded_gate_rejects_before_the_generic_figment_parse() {
+        let mut document =
+            String::from("a0: &a0 [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]\n");
+        for level in 1..=8 {
+            let aliases = vec![format!("*a{}", level - 1); 9].join(",");
+            document.push_str(&format!("a{level}: &a{level} [{aliases}]\n"));
+        }
+
+        let result: Result<PanicOnDeserialize, _> = <YamlNg as Format>::from_str(&document);
+        assert!(result.is_err(), "the alias bomb must be rejected");
+    }
+
+    #[test]
+    fn rejects_alias_bomb_configuration() {
+        // 414 bytes that expand to 9^8 = 43,046,721 nodes. Before the bounded
+        // visitor was wired into the Figment provider this aborted the process
+        // instead of returning a configuration error.
+        let mut document =
+            String::from("a0: &a0 [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]\n");
+        for level in 1..=8 {
+            let aliases = vec![format!("*a{}", level - 1); 9].join(",");
+            document.push_str(&format!("a{level}: &a{level} [{aliases}]\n"));
+        }
+        assert!(document.len() < 1024, "test payload should stay tiny");
+
+        let path = temp_config("alias-bomb", &document);
+        let error = AegixConfig::load_layered(Some(&path)).expect_err("must reject alias bomb");
+        assert!(
+            error.to_string().contains("Configuration parsing failure"),
+            "unexpected error: {error}"
+        );
         let _ = fs::remove_file(&path);
     }
 }

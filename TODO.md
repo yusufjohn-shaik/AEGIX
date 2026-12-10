@@ -186,7 +186,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [x] **v1.1.0 Whole-Codebase Review Batch:** *(2026-12-10)*
   - `cargo metadata` is skipped when the scanned repository supplies any Cargo configuration between the manifest root and the repository boundary, closing tab-separated `build.rustc` execution; the child pins `RUSTUP_TOOLCHAIN` and disables `RUSTUP_AUTO_INSTALL`.
   - A shared bounded-YAML module rejects alias bombs in the API, cloud, IaC, and pipeline engines with a 2,000,000-node budget; a YAML fuzz target and corpus seed cover the path.
-  - An auto-discovered `aegix.yaml` cannot set `reporting.output_file` or `general.workspace_dir`; explicit `--config` retains operator control.
+  - An auto-discovered `aegix.yaml` cannot set `reporting.output_file` or `general.workspace_dir`; explicit `--config` retains operator control. Configuration loading also runs the bounded YAML gate before Figment expands aliases, so a 414-byte alias bomb is ignored instead of aborting the CLI.
   - CLI and MCP SARIF, baseline, manifest, scope, and stdin reads are capped at 64 MiB; every report write refuses symlinks and non-regular files.
   - IPv4-compatible IPv6 addresses such as `::169.254.169.254` are canonicalized before bogon and CIDR checks.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**

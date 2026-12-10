@@ -188,7 +188,7 @@ penetration test.
 ### 3.5 v1.1.0 whole-codebase review (unreleased)
 
 A second static review of all 21 crates (about 57,000 lines) on 2026-12-10
-confirmed five findings and one hardening note. Every item was fixed on `main`
+confirmed six findings and one hardening note. Every item was fixed on `main`
 and has a regression test; the original proofs-of-concept were rerun against
 the fixed binary.
 
@@ -200,6 +200,7 @@ the fixed binary.
 | AEGIX-16 | SARIF and stdin inputs were read without a size ceiling in several CLI and MCP paths. | All CLI SARIF, baseline, manifest, scope, and stdin reads go through a bounded reader (64 MiB ceiling); MCP SARIF and manifest reads use the same ceiling. |
 | AEGIX-17 | Several report paths wrote directly without refusing symlinks. | Every report-like write in the CLI now goes through one helper that rejects symlinks and non-regular files and creates only the parent directory. |
 | AEGIX-18 | Hardening note: IPv4-compatible IPv6 addresses such as `::169.254.169.254` bypassed the IPv4-mapped metadata and bogon checks. | Address canonicalization now collapses both `::ffff:a.b.c.d` and `::a.b.c.d` to IPv4 before bogon and CIDR checks, while `::` and `::1` retain their IPv6 unspecified and loopback meaning. |
+| AEGIX-19 | A 414-byte auto-discovered `aegix.yaml` with a 9-way alias tree expanded through Figment's generic value layer and aborted the CLI with SIGABRT under a 600 MB address-space cap, before any subcommand ran. Typed extraction alone did not protect the path because unknown keys are materialized first. | Configuration parsing now runs the bounded YAML gate first and treats every gate failure as final, so the generic Figment parse never expands a rejected document. Regression tests cover the bomb at the loader and CLI boundaries. |
 
 Rerun evidence against the fixed binary:
 
@@ -216,6 +217,9 @@ Rerun evidence against the fixed binary:
   being read into memory.
 - `::169.254.169.254` is now hard-blocked and matches `169.254.0.0/16`, while
   `::1` still matches `::1/128` and is not treated as `0.0.0.1`.
+- The 414-byte configuration alias bomb is rejected with a warning and the
+  scan continues with exit code 0 under a 600 MB address-space cap. Before the
+  fix the same input aborted with exit code 134 before the subcommand ran.
 
 This remains a maintainer static review plus targeted proofs-of-concept, not an
 independent penetration test.
@@ -289,7 +293,7 @@ and the publish job succeeded. Its artifacts, checksums, Cosign signatures,
 SBOM, provenance, installer, and container image were verified as recorded in
 section 3.3. Do not move the `v1.0.0` or `v1.0.1` tags.
 
-`v1.1.0` is prepared from the AEGIX-01 through AEGIX-18 fixes recorded in
+`v1.1.0` is prepared from the AEGIX-01 through AEGIX-19 fixes recorded in
 sections 3.4 and 3.5. Tag it only after the same four-platform build, signing,
 SBOM, provenance, installer, and container checks succeed, and publish the
 verification results with the release. Keep the release-gate rule in

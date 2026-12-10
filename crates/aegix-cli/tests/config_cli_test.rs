@@ -54,6 +54,46 @@ fn test_malformed_explicit_config_fails_loudly() {
 }
 
 #[test]
+fn test_auto_discovered_alias_bomb_fails_cleanly() {
+    let dir = unique_path("alias_bomb");
+    fs::create_dir_all(&dir).expect("create scan dir");
+    let mut document =
+        String::from("a0: &a0 [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]\n");
+    for level in 1..=8 {
+        let aliases = vec![format!("*a{}", level - 1); 9].join(",");
+        document.push_str(&format!("a{level}: &a{level} [{aliases}]\n"));
+    }
+    fs::write(dir.join("aegix.yaml"), document).expect("write alias bomb");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .current_dir(&dir)
+        .args(["scan", ".", "--no-container"])
+        .output()
+        .expect("aegix binary should run");
+
+    assert!(
+        output.status.code().is_some(),
+        "config parsing must return an error instead of aborting the process"
+    );
+    assert!(
+        output.status.success(),
+        "the scan should continue with defaults after ignoring the config: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("ignoring aegix.yaml"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("repetition limit exceeded") || stderr.contains("safety budget"),
+        "unexpected stderr: {stderr}"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn test_sarif_output_can_be_disabled_by_config() {
     let dir = unique_path("sarif_disabled");
     fs::create_dir_all(&dir).expect("create scan dir");
