@@ -191,6 +191,9 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - IPv4-compatible IPv6 addresses such as `::169.254.169.254` are canonicalized before bogon and CIDR checks.
 - [x] **v1.1.1 Risk Fallback Read Caps:** *(2026-12-10)*
   - `aegix risk` reads root and member `Cargo.toml` plus `Cargo.lock` through the bounded, symlink-refusing reader (10 MiB manifests, 16 MiB lockfiles). A repository-forced fallback now returns a clear size-limit error instead of attempting a multi-gigabyte allocation. Regression tests cover oversized root manifests, member manifests, and lockfiles.
+- [x] **v1.1.1 Fix Output & Reader Hardening:** *(2026-12-10)*
+  - `aegix fix` writes generated tests and patched sources through `write_file_no_follow`: existing parent components are checked for symlinks, missing directories are created component by component, destination symlinks are replaced rather than followed, and Unix opens use `O_NOFOLLOW`. Test-write failures are reported. Regression tests include the original symlink-file and symlink-directory PoCs.
+  - `--trusted-keyring` reads are bounded at 1 MiB and refuse symlinks; mobile secret masking is UTF-8 boundary-safe.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - [x] Replaced `chrono` with the maintained `time` crate (v1.1).
   - [x] Replaced `serde_yaml`/`unsafe-libyaml` with `serde_norway` (v1.1).

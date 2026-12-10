@@ -10,11 +10,10 @@ use crate::taint::DefaultTaintAnalyzer;
 use crate::test_gen::DefaultTestGenerator;
 use crate::traits::{AstParser, PatchSynthesizer, RemediationEngine, TaintAnalyzer, TestGenerator};
 use aegix_core::sarif::SarifLog;
-use aegix_core::{read_to_string_bounded, DEFAULT_MAX_FILE_BYTES};
+use aegix_core::{read_to_string_bounded, write_file_within, DEFAULT_MAX_FILE_BYTES};
 use aegix_sast::context::ScanContext;
 use aegix_sast::walker::collect_source_files;
 use async_trait::async_trait;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -255,6 +254,18 @@ impl RemediationEngine for FixEngine {
         plan: &RemediationPlan,
     ) -> Result<RemediationExecutionResult, FixError> {
         let start = Instant::now();
+        // Generated Rust tests live at the enclosing crate root, so the
+        // containment check allows the target's ancestors while rejecting any
+        // symlink that resolves outside that tree.
+        let write_root = if plan.target_path.is_dir() {
+            plan.target_path.clone()
+        } else {
+            plan.target_path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf()
+        };
         let mut applied_count = 0;
         let mut modified_files = Vec::new();
         let mut written_test_files = Vec::new();
@@ -282,7 +293,9 @@ impl RemediationEngine for FixEngine {
             let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
             match apply_patches_to_content(&lines, &mut patches, plan.language) {
                 Ok(new_content) => {
-                    if let Err(e) = fs::write(&file_path, new_content) {
+                    if let Err(e) =
+                        write_file_within(&write_root, &file_path, new_content.as_bytes())
+                    {
                         failed_patches.push(format!(
                             "Write failure for {}: {}",
                             file_path.display(),
@@ -303,13 +316,17 @@ impl RemediationEngine for FixEngine {
             }
         }
 
-        // Write generated tests if any
+        // Write generated tests if any. `write_file_within` refuses a symlink
+        // that resolves outside the scan target and replaces a link at the
+        // destination instead of writing through it.
         for test in &plan.tests {
-            if let Some(parent) = test.test_file_path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if fs::write(&test.test_file_path, &test.test_code).is_ok() {
-                written_test_files.push(test.test_file_path.clone());
+            match write_file_within(&write_root, &test.test_file_path, test.test_code.as_bytes()) {
+                Ok(()) => written_test_files.push(test.test_file_path.clone()),
+                Err(e) => failed_patches.push(format!(
+                    "Test write failure for {}: {}",
+                    test.test_file_path.display(),
+                    e
+                )),
             }
         }
 

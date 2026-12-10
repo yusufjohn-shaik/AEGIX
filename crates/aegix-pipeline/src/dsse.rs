@@ -9,6 +9,11 @@ use ring::signature::{self, UnparsedPublicKey};
 use serde::Deserialize;
 use std::path::Path;
 
+/// Maximum size of an operator-supplied keyring document. A keyring holds a
+/// handful of 32/65-byte public keys; 1 MiB leaves ample room for comments and
+/// formatting while refusing an unbounded read.
+pub const MAX_KEYRING_BYTES: u64 = 1024 * 1024;
+
 /// Signature algorithm used by a trusted builder key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -73,9 +78,9 @@ impl TrustedKeyRing {
         Ok(keyring)
     }
 
-    /// Load a keyring from a JSON file.
+    /// Load a keyring from a bounded, non-symlink JSON file.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, PipelineError> {
-        let content = std::fs::read_to_string(path)?;
+        let content = aegix_core::read_to_string_bounded(path.as_ref(), MAX_KEYRING_BYTES)?;
         Self::from_json_str(&content)
     }
 
@@ -157,4 +162,48 @@ pub fn pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     pae.push(b' ');
     pae.extend_from_slice(payload);
     pae
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("aegix-dsse-{name}-{nanos}.json"))
+    }
+
+    #[test]
+    fn rejects_keyring_over_size_limit() {
+        let path = temp_path("oversize");
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"{\"keys\":[]}").unwrap();
+        file.write_all(&vec![b' '; MAX_KEYRING_BYTES as usize])
+            .unwrap();
+        drop(file);
+
+        let err = TrustedKeyRing::from_file(&path).unwrap_err();
+        assert!(
+            matches!(err, PipelineError::Io(ref e) if e.kind() == std::io::ErrorKind::InvalidData),
+            "expected bounded-read error, got {err}"
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_keyring() {
+        let target = temp_path("target");
+        std::fs::write(&target, "{\"keys\":[]}").unwrap();
+        let link = temp_path("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        assert!(TrustedKeyRing::from_file(&link).is_err());
+        let _ = std::fs::remove_file(link);
+        let _ = std::fs::remove_file(target);
+    }
 }

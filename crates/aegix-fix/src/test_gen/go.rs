@@ -3,7 +3,7 @@ use crate::models::{EradicationTest, PatchCategory, SourceLanguage, SurgicalPatc
 use crate::synthesizer::quote_string;
 
 fn package_name(patch: &SurgicalPatch) -> String {
-    std::fs::read_to_string(&patch.file_path)
+    aegix_core::read_to_string_bounded(&patch.file_path, aegix_core::DEFAULT_MAX_FILE_BYTES)
         .ok()
         .and_then(|source| {
             source.lines().find_map(|line| {

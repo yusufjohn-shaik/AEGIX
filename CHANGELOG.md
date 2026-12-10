@@ -12,6 +12,14 @@ All notable changes to Aegix are documented here. The format follows
   through the bounded, symlink-refusing reader (10 MiB for manifests, 16 MiB
   for lockfiles). A repository-forced pure-Rust fallback can no longer exhaust
   memory with a multi-gigabyte manifest or lockfile.
+- `aegix fix` writes generated tests and patched sources through a
+  symlink-refusing writer. A repository-supplied `tests` symlink or
+  destination link can no longer redirect a write outside the scan target;
+  skipped test writes are reported instead of silently dropped.
+- Trusted SLSA keyrings passed with `--trusted-keyring` are read through the
+  bounded, symlink-refusing reader with a 1 MiB ceiling.
+- Mobile secret masking slices on character boundaries, removing a latent
+  panic on non-ASCII matches.
 
 ## [1.1.0] - 2026-12-10
 

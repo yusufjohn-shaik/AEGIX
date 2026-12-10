@@ -2621,6 +2621,9 @@ async fn main() -> anyhow::Result<()> {
                                 println!("   - Test: {}", t.display());
                             }
                         }
+                        for failure in &res.failed_patches {
+                            eprintln!("⚠️  {failure}");
+                        }
                     }
                     Err(e) => {
                         eprintln!("Failed to apply remediation patches: {}", e);

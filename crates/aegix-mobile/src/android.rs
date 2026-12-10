@@ -1,5 +1,7 @@
 use crate::error::MobileError;
-use crate::models::{AndroidManifest, AndroidNetworkSecurityConfig, MobileFinding, MobileRuleId};
+use crate::models::{
+    mask_secret, AndroidManifest, AndroidNetworkSecurityConfig, MobileFinding, MobileRuleId,
+};
 use crate::traits::AndroidAuditor;
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -66,14 +68,6 @@ impl DefaultAndroidAuditor {
         hasher.update(b":");
         hasher.update(description.as_bytes());
         aegix_core::hex_lower(hasher.finalize())
-    }
-
-    fn mask_secret(secret: &str) -> String {
-        if secret.len() <= 8 {
-            "****".to_string()
-        } else {
-            format!("{}***{}", &secret[..4], &secret[secret.len() - 4..])
-        }
     }
 }
 
@@ -328,7 +322,7 @@ impl DefaultAndroidAuditor {
         // AWS Key check
         for m in AWS_KEY_REGEX.find_iter(raw_content) {
             let secret = m.as_str();
-            let masked = Self::mask_secret(secret);
+            let masked = mask_secret(secret);
             let location = format!("/raw_content/match[@offset='{}']", m.start());
             let desc = format!("Hardcoded AWS Access Key identified: {}", masked);
             let fp = Self::calculate_fingerprint(rule.as_str(), file_path, &location, &desc);
@@ -351,7 +345,7 @@ impl DefaultAndroidAuditor {
         // Google API Key check
         for m in GOOGLE_API_KEY_REGEX.find_iter(raw_content) {
             let secret = m.as_str();
-            let masked = Self::mask_secret(secret);
+            let masked = mask_secret(secret);
             let location = format!("/raw_content/match[@offset='{}']", m.start());
             let desc = format!("Hardcoded Google API Key identified: {}", masked);
             let fp = Self::calculate_fingerprint(rule.as_str(), file_path, &location, &desc);
@@ -402,7 +396,7 @@ impl DefaultAndroidAuditor {
                 if val.starts_with("http") || val.contains("schemas.android.com") {
                     continue;
                 }
-                let masked = Self::mask_secret(val);
+                let masked = mask_secret(val);
                 let location = format!("/raw_content/match[@offset='{}']", secret_match.start());
                 let desc = format!("High-entropy generic credential/token embedded: {}", masked);
                 let fp = Self::calculate_fingerprint(rule.as_str(), file_path, &location, &desc);

@@ -89,3 +89,84 @@ fn test_aegix_fix_cli_dry_run_and_auto() {
     // Cleanup
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+fn vulnerable_python_source() -> &'static str {
+    "import sqlite3\n\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{user_id}'\")\n"
+}
+
+#[cfg(unix)]
+#[test]
+fn test_aegix_fix_auto_replaces_symlinked_test_destination() {
+    use std::os::unix::fs::symlink;
+
+    let dir = get_temp_dir("fix-cli-symlink-file");
+    let repo = dir.join("repo");
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    let vuln_file = repo.join("vuln.py");
+    fs::write(&vuln_file, vulnerable_python_source()).unwrap();
+
+    let victim = dir.join("victim.txt");
+    fs::write(&victim, "do not overwrite").unwrap();
+    let test_link = repo.join("tests/test_aegix_eradication_vuln.py");
+    symlink(&victim, &test_link).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .current_dir(&repo)
+        .args(["fix", ".", "--auto"])
+        .output()
+        .expect("Execute auto fix");
+
+    assert!(
+        output.status.success(),
+        "fix failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The generated test must replace the link itself, never write through it.
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "do not overwrite");
+    assert!(!fs::symlink_metadata(&test_link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let generated = fs::read_to_string(&test_link).unwrap();
+    assert!(generated.contains("SQL_CALLS"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_aegix_fix_auto_refuses_symlinked_tests_directory() {
+    use std::os::unix::fs::symlink;
+
+    let dir = get_temp_dir("fix-cli-symlink-dir");
+    let repo = dir.join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let external = dir.join("external");
+    fs::create_dir_all(&external).unwrap();
+    symlink(&external, repo.join("tests")).unwrap();
+
+    let vuln_file = repo.join("vuln.py");
+    fs::write(&vuln_file, vulnerable_python_source()).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .current_dir(&repo)
+        .args(["fix", ".", "--auto"])
+        .output()
+        .expect("Execute auto fix");
+
+    assert!(
+        output.status.success(),
+        "fix failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!external.join("test_aegix_eradication_vuln.py").exists());
+    assert!(fs::symlink_metadata(repo.join("tests"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    // The skipped test write must be reported, not silently discarded.
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Test write failure"));
+
+    let _ = fs::remove_dir_all(&dir);
+}

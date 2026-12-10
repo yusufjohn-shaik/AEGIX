@@ -306,6 +306,21 @@ pub struct IosUrlType {
     pub schemes: Vec<String>,
 }
 
+/// Mask a credential for reports without splitting a UTF-8 character boundary.
+///
+/// Secret regexes currently match ASCII only, but plist/manifest values are
+/// arbitrary Unicode and this helper must never panic on a crafted bundle.
+pub(crate) fn mask_secret(secret: &str) -> String {
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() <= 8 {
+        "****".to_string()
+    } else {
+        let prefix: String = chars[..4].iter().collect();
+        let suffix: String = chars[chars.len() - 4..].iter().collect();
+        format!("{prefix}***{suffix}")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IosEntitlement {
     pub get_task_allow: Option<bool>,
@@ -313,4 +328,31 @@ pub struct IosEntitlement {
     pub associated_domains: Vec<String>,
     pub app_sandbox: Option<bool>,
     pub raw_entitlements: HashMap<String, serde_json::Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_secret;
+
+    #[test]
+    fn mask_short_and_exact_boundary_values() {
+        assert_eq!(mask_secret(""), "****");
+        assert_eq!(mask_secret("12345678"), "****");
+    }
+
+    #[test]
+    fn mask_keeps_four_char_edges() {
+        assert_eq!(mask_secret("123456789"), "1234***6789");
+        assert_eq!(mask_secret("AKIAIOSFODNN7EXAMPLE"), "AKIA***MPLE");
+    }
+
+    #[test]
+    fn mask_does_not_split_multibyte_characters() {
+        // Nine 3-byte characters: byte offsets 4 and len-4 fall inside a code
+        // point, which the old byte-slice implementation panicked on.
+        let secret = "€".repeat(9);
+        assert_eq!(mask_secret(&secret), "€€€€***€€€€");
+        let cyrillic = "ключ-ключ-ключ";
+        assert_eq!(mask_secret(cyrillic), "ключ***ключ");
+    }
 }

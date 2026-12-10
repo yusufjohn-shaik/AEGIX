@@ -226,13 +226,15 @@ independent penetration test.
 
 ### 3.6 Post-release risk fallback hardening (unreleased)
 
-The fresh review left one Low-severity residual in the `aegix risk` pure-Rust
-fallback. It was fixed on `main` after the `v1.1.0` tag and is **not** part of
-the published `v1.1.0` artifacts.
+The fresh review left two residual issues and one latent hardening note. All
+were fixed on `main` after the `v1.1.0` tag and are **not** part of the
+published `v1.1.0` artifacts.
 
 | ID | Finding | Resolution |
 | :--- | :--- | :--- |
 | AEGIX-20 | The pure-Rust dependency fallback read root/member `Cargo.toml` and `Cargo.lock` with unbounded `std::fs::read_to_string`. A repository can force this fallback with `.cargo/config`, and a multi-gigabyte lockfile could exhaust memory while `aegix risk` scanned an untrusted tree. | All three reads now use `aegix_core::read_to_string_bounded` with 10 MiB manifest and 16 MiB lockfile ceilings. The reader rejects symlinks and non-regular files before allocating. Regression tests cover oversized root manifests, member manifests, and lockfiles. |
+| AEGIX-21 | `aegix fix --auto` wrote generated test files with `fs::write` after `create_dir_all`, following symlinks in an untrusted repository. A repository containing `tests/test_aegix_eradication_<stem>.py -> /outside/victim` overwrote the victim with generated test code; a symlinked `tests` directory redirected the whole write. Source-patch writes used the same follow-on-write primitive. | Every fix output now goes through `aegix_core::write_file_within`. It resolves the deepest existing ancestor, refuses a resolution that leaves the scan target's tree, creates missing directories one component at a time without reusing an entry, unlinks a destination symlink instead of following it, and uses `O_NOFOLLOW` for the final open on Unix. System aliases above the operator-supplied root (for example macOS `/tmp`) remain usable. Skipped test writes are reported instead of silently discarded. Regression tests cover a symlinked destination file, a symlinked `tests` directory outside the root, a symlinked intermediate component, a non-file destination, a root reached through an alias, and crate-root test output above the target. |
+| AEGIX-22 | Hardening note: `TrustedKeyRing::from_file` read the operator's `--trusted-keyring` file with an unbounded, symlink-following `read_to_string`; mobile `mask_secret` sliced report strings at fixed byte offsets, which would panic on a non-ASCII match. | The keyring uses the bounded reader with a 1 MiB ceiling and rejects symlinks. Secret masking now slices on character boundaries; the current matching regexes are ASCII-only, so the panic was latent rather than reachable. |
 
 Rerun evidence against the fixed binary:
 
@@ -242,6 +244,12 @@ Rerun evidence against the fixed binary:
   reported an out-of-memory error under a 500 MB cap.
 - The same limit applies when `.cargo/config` forces the fallback without
   `--no-cargo-metadata`.
+- The original symlink PoC previously grew the victim from 36 to 4,563 bytes.
+  After the fix the victim still contains `ORIGINAL VICTIM`, the destination
+  is a 4,553-byte regular file, and the run exits 0.
+- A repository with `tests -> external` now prints
+  `refusing to create output directory through symlink: tests`, leaves the
+  external directory empty, and still applies the source patch.
 
 
 ---
