@@ -43,6 +43,7 @@ These items address core credibility, developer adoption primitives, parser robu
     - `fuzz_hcl`: Terraform HCL block parser and nesting bound.
     - `fuzz_plist`: XML/binary plist and entitlements depth guard.
     - `fuzz_openapi`: OpenAPI 3.0/3.1 and Swagger 2.0 spec parser.
+    - `fuzz_yaml`: bounded YAML parsing across the API, cloud, IaC, and pipeline engines, including alias bombs.
 - [ ] **Paired Regression Test Fixtures:**
   - Ensure every security rule in SAST, Secret, Container, and DAST has paired **known-bad (true positive)** and **known-good (true negative)** test fixtures.
 
@@ -182,6 +183,12 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - **Status:** Closed. SARIF `cvss`, `epss`, `path_risk`, and `reachability` properties are ignored for scoring and suppression; scores come from external bundles, embedded advisories, CWE priors, or severity defaults. Call-graph resolution prefers unambiguous same-file callees and falls back conservatively. Graph traversal keeps a top-K candidate set and ranks the complete set; exceeding `MAX_TRAVERSAL_STEPS` returns an error instead of silently truncating. Regression tests cover untrusted SARIF score properties and traversal ranking.
 - [x] **v1.0.1 Correctness Batch:** *(2026-12-07)*
   - SCA SARIF findings reference the lockfile that produced them; dashboard rows keep a uniform 80-column width with ANSI colors; the unimplemented `aegix mcp --port` was removed; explicit `--config` failures abort instead of silently using defaults; `general.log_level` and `general.workspace_dir` are honored; `serde_json` was bumped to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+- [x] **v1.1.0 Whole-Codebase Review Batch:** *(2026-12-10)*
+  - `cargo metadata` is skipped when the scanned repository supplies any Cargo configuration between the manifest root and the repository boundary, closing tab-separated `build.rustc` execution; the child pins `RUSTUP_TOOLCHAIN` and disables `RUSTUP_AUTO_INSTALL`.
+  - A shared bounded-YAML module rejects alias bombs in the API, cloud, IaC, and pipeline engines with a 2,000,000-node budget; a YAML fuzz target and corpus seed cover the path.
+  - An auto-discovered `aegix.yaml` cannot set `reporting.output_file` or `general.workspace_dir`; explicit `--config` retains operator control.
+  - CLI and MCP SARIF, baseline, manifest, scope, and stdin reads are capped at 64 MiB; every report write refuses symlinks and non-regular files.
+  - IPv4-compatible IPv6 addresses such as `::169.254.169.254` are canonicalized before bogon and CIDR checks.
 - [ ] **Stubs, Gaps & Dead Code (P2 product depth):**
   - [x] Replaced `chrono` with the maintained `time` crate (v1.1).
   - [x] Replaced `serde_yaml`/`unsafe-libyaml` with `serde_norway` (v1.1).
@@ -384,7 +391,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
   - DAST headers: 7/7 header rules in `tests/fixtures/rule-matrix/dast/headers`; exposure and reflection checks keep their paired mock-server positive/negative tests.
   - P0/P1 fixes keep their dedicated regression suites (scope gates, `$ref` containment, bogon filtering, MCP confinement, DSSE, archive caps, subprocess environment, HTML escaping, baseline/symlink/transport/sanitizer hardening).
 - [x] Add `cargo-fuzz` smoke targets for Cargo.lock, npm lock, Dockerfile, and OCI tar parsing.
-  - `fuzz/` contains seven `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`, `fuzz_hcl`, `fuzz_plist`, `fuzz_openapi`).
+  - `fuzz/` contains eight `libfuzzer-sys` targets (`fuzz_cargo_lock`, `fuzz_npm_lock`, `fuzz_dockerfile`, `fuzz_oci_tar`, `fuzz_hcl`, `fuzz_plist`, `fuzz_openapi`, `fuzz_yaml`).
   - `.github/workflows/fuzz-smoke.yml` runs each target for 60 seconds on pushes, pull requests, and manual dispatch.
   - The fuzz crate is checked on stable locally; the CI job installs nightly and `cargo-fuzz` before running the smoke pass.
 - [x] Run `cargo audit` and `cargo deny` in CI; add license audit.

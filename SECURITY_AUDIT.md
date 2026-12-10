@@ -1,7 +1,7 @@
 # Aegix Self-Audit — December 2026
 
-**Status:** pre-1.0 self-assessment  
-**Date:** 2026-12-04  
+**Status:** pre-1.1 self-assessment  
+**Date:** 2026-12-10  
 **Scope:** the Rust workspace in this repository, including the `aegix` CLI, the
 MCP server, all scanning engines, parsers, report generators, and CI workflows.
 
@@ -20,8 +20,9 @@ The audit combined five kinds of evidence:
    files, mobile archives, and remote HTTP responses.
 2. **Adversarial regression tests** for each finding, including paired
    known-bad / known-good fixtures under `tests/fixtures/rule-matrix/`.
-3. **Parser fuzz smoke targets** for Cargo.lock, npm lockfiles, Dockerfiles, and
-   OCI tar streams (`fuzz/`).
+3. **Parser fuzz smoke targets** for Cargo.lock, npm lockfiles, Dockerfiles,
+   OCI tar streams, Terraform HCL, plist/entitlements, OpenAPI, and the four
+   YAML-consuming engines (`fuzz/`).
 4. **Supply-chain checks** with `cargo-audit` and `cargo-deny`, plus a license
    and source policy in `deny.toml`.
 5. **Dogfooding**: Aegix scans its own production source in CI and uploads SARIF
@@ -79,13 +80,13 @@ for known-bad inputs and zero findings for known-good inputs.
 
 ## 3. Verification results
 
-Run from the repository root on 2026-12-05:
+Run from the repository root on 2026-12-10:
 
 | Check | Command | Result |
 | :--- | :--- | :--- |
 | Formatting | `cargo fmt --all --check` | pass |
 | Lints | `cargo clippy --workspace --all-targets -- -D warnings` | pass |
-| Tests | `cargo test --workspace` | 439 passed, 0 failed |
+| Tests | `cargo test --workspace` | 506 passed, 0 failed, 2 ignored |
 | Advisories / licenses / bans / sources | `cargo deny check` | pass |
 | RustSec audit | `cargo audit` | no vulnerabilities or unmaintained-dependency notices |
 | Rule fixtures | `cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast --test fixture_matrix_test` | pass |
@@ -184,6 +185,42 @@ made GitHub reject every upload containing findings) was also fixed. This
 remains a self-review plus targeted proofs-of-concept, not an independent
 penetration test.
 
+### 3.5 v1.1.0 whole-codebase review (unreleased)
+
+A second static review of all 21 crates (about 57,000 lines) on 2026-12-10
+confirmed five findings and one hardening note. Every item was fixed on `main`
+and has a regression test; the original proofs-of-concept were rerun against
+the fixed binary.
+
+| ID | Finding | Resolution |
+| :--- | :--- | :--- |
+| AEGIX-13 | A repository-supplied `.cargo/config.toml` could redirect `build.rustc` and execute code during `cargo metadata`; the old guard matched substrings and missed tab-separated keys. | `cargo metadata` is skipped whenever `.cargo/config` or `.cargo/config.toml` exists from the manifest root up to the repository boundary (first `.git`). `RUSTUP_TOOLCHAIN` and `RUSTUP_AUTO_INSTALL` are pinned for the child, and the pure-Rust fallback is used. |
+| AEGIX-14 | Unbounded YAML alias expansion aborted the API, cloud, IaC, and pipeline engines (SIGABRT) on a small input. | A shared bounded-YAML module charges every expanded scalar, sequence, and mapping node against a 2,000,000-node budget and bounds multi-document streams. All four engines route untrusted YAML through it; a fuzz target and corpus seed cover the path. |
+| AEGIX-15 | An auto-discovered repository `aegix.yaml` could set `reporting.output_file` and overwrite an arbitrary file during a machine-format scan. | Auto-discovered configuration is untrusted: `reporting.output_file` and `general.workspace_dir` are ignored with warnings. An explicit `--config` keeps full operator control. Config reads are also limited to small regular files. |
+| AEGIX-16 | SARIF and stdin inputs were read without a size ceiling in several CLI and MCP paths. | All CLI SARIF, baseline, manifest, scope, and stdin reads go through a bounded reader (64 MiB ceiling); MCP SARIF and manifest reads use the same ceiling. |
+| AEGIX-17 | Several report paths wrote directly without refusing symlinks. | Every report-like write in the CLI now goes through one helper that rejects symlinks and non-regular files and creates only the parent directory. |
+| AEGIX-18 | Hardening note: IPv4-compatible IPv6 addresses such as `::169.254.169.254` bypassed the IPv4-mapped metadata and bogon checks. | Address canonicalization now collapses both `::ffff:a.b.c.d` and `::a.b.c.d` to IPv4 before bogon and CIDR checks, while `::` and `::1` retain their IPv6 unspecified and loopback meaning. |
+
+Rerun evidence against the fixed binary:
+
+- The tab-separated `build.rustc` proof-of-concept no longer creates its marker
+  file; the scan reports `metadata_source: pure_rust_fallback` and warns about
+  the repository Cargo configuration.
+- A 14 KB YAML document expanding to about 4,000,000 nodes is rejected by the
+  `api`, `cloud`, `iac`, and `pipeline` commands with a budget error and exit
+  code 1, instead of aborting.
+- An auto-discovered `aegix.yaml` no longer writes its configured output file;
+  passing the same file with `--config` does. A report write through a symlink
+  is refused and the link target is unchanged.
+- A 65 MiB SARIF file is rejected with the configured size limit rather than
+  being read into memory.
+- `::169.254.169.254` is now hard-blocked and matches `169.254.0.0/16`, while
+  `::1` still matches `::1/128` and is not treated as `0.0.0.1`.
+
+This remains a maintainer static review plus targeted proofs-of-concept, not an
+independent penetration test.
+
+
 ---
 
 ## 4. Open risks and accepted limitations
@@ -250,8 +287,13 @@ verified as recorded in section 3.1.
 `v1.0.1` was tagged and published on 2026-12-07 after all four platform builds
 and the publish job succeeded. Its artifacts, checksums, Cosign signatures,
 SBOM, provenance, installer, and container image were verified as recorded in
-section 3.3. Do not move the `v1.0.0` tag. Keep the release-gate rule in
-`DECEMBER_PLAN.md`: if a new P0 is discovered, delay the next release. Do not
+section 3.3. Do not move the `v1.0.0` or `v1.0.1` tags.
+
+`v1.1.0` is prepared from the AEGIX-01 through AEGIX-18 fixes recorded in
+sections 3.4 and 3.5. Tag it only after the same four-platform build, signing,
+SBOM, provenance, installer, and container checks succeed, and publish the
+verification results with the release. Keep the release-gate rule in
+`DECEMBER_PLAN.md`: if a new P0 is discovered, delay the release. Do not
 describe this self-audit as an independent audit, and do not claim SOC 2 or ISO
 certification.
 

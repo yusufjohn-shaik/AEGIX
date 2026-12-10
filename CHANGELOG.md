@@ -6,10 +6,29 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-10
+
 ### Security
 
 - Updated the yanked `serde`, `serde_core`, and `serde_derive` 1.0.229
   releases to 1.0.230.
+- `cargo metadata` is skipped whenever a scanned repository supplies a Cargo
+  configuration file anywhere between the manifest root and the repository
+  boundary. A repo-supplied `build.rustc` can execute arbitrary code; the old
+  substring check also missed tab-separated keys. The child now pins
+  `RUSTUP_TOOLCHAIN` and disables `RUSTUP_AUTO_INSTALL`.
+- Untrusted YAML is parsed under a shared 2,000,000-node expansion budget with
+  a bounded multi-document stream. Alias bombs that previously aborted the API,
+  cloud, IaC, or pipeline engine now fail with a budget error.
+- An auto-discovered repository `aegix.yaml` can no longer choose
+  `reporting.output_file` or `general.workspace_dir`; those keys are ignored
+  with a warning unless the file is passed explicitly through `--config`.
+- SARIF, baseline, manifest, scope, and stdin reads in the CLI, plus SARIF and
+  manifest reads in the MCP server, are capped at 64 MiB. Report writes refuse
+  symlinks and non-regular files.
+- IPv4-compatible IPv6 addresses (`::a.b.c.d`) are canonicalized before bogon
+  and CIDR checks, so `::169.254.169.254` is treated as the link-local metadata
+  address while `::` and `::1` keep their IPv6 meaning.
 
 ### Fixed
 
@@ -35,6 +54,8 @@ All notable changes to Aegix are documented here. The format follows
 - Fuzz targets for the Terraform HCL parser, XML/binary plist and
   entitlements depth guard, and the OpenAPI/Swagger spec parser, added to the
   CI fuzz-smoke matrix.
+- A YAML fuzz target covering the API, cloud, IaC, and pipeline engines, with
+  an alias-bomb corpus seed.
 - SCA now parses pinned pip `requirements*.txt` files (`name==version`),
   including extras, environment markers, `--hash` options, comments, line
   continuations, and `requirements/*.txt` layouts, and matches them against the
@@ -152,6 +173,7 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
+[1.1.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.0
 [1.0.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1
 [1.0.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.0
 [0.9.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v0.9.0
