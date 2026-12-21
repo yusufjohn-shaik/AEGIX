@@ -304,22 +304,37 @@ impl UpdateManager for AtomicUpdateEngine {
         let active_binary_path = std::env::current_exe()?;
         Self::check_managed_environment(&active_binary_path)?;
 
-        let parent_dir = active_binary_path
-            .parent()
-            .ok_or_else(|| DistError::NotFound(active_binary_path.clone()))?;
+        // Windows keeps a running executable image locked: it cannot be renamed
+        // or deleted by the process that is executing it. Fail clearly instead
+        // of letting the swap fail halfway with a sharing violation.
+        #[cfg(windows)]
+        {
+            let _ = active_binary_path;
+            Err(DistError::Io(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "self-update cannot replace the running aegix.exe in place on Windows; close Aegix and run install.ps1 or replace the binary from outside the process",
+            )))
+        }
 
-        let pid = std::process::id();
-        let backup_binary_path = parent_dir.join(format!(".aegix.bak.{}", pid));
+        #[cfg(not(windows))]
+        {
+            let parent_dir = active_binary_path
+                .parent()
+                .ok_or_else(|| DistError::NotFound(active_binary_path.clone()))?;
 
-        Ok(UpdatePlan {
-            current_version: current_version.to_string(),
-            target_version: manifest.platform_version.clone(),
-            target_triple,
-            staged_binary_path: staged_binary.to_path_buf(),
-            active_binary_path,
-            backup_binary_path,
-            expected_sha256: asset.sha256.clone(),
-        })
+            let pid = std::process::id();
+            let backup_binary_path = parent_dir.join(format!(".aegix.bak.{}", pid));
+
+            Ok(UpdatePlan {
+                current_version: current_version.to_string(),
+                target_version: manifest.platform_version.clone(),
+                target_triple,
+                staged_binary_path: staged_binary.to_path_buf(),
+                active_binary_path,
+                backup_binary_path,
+                expected_sha256: asset.sha256.clone(),
+            })
+        }
     }
 
     fn apply_atomic_update(&self, plan: &UpdatePlan) -> Result<UpdateResult, DistError> {
