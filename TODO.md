@@ -470,7 +470,7 @@ Aegix is a local security tool processing untrusted input. An attacker does not 
 - [ ] Publish a launch blog post and a technical deep-dive.
 - [ ] Submit talks to BSides/OWASP/security meetups.
 - [ ] Create a contributor ladder: contributor → reviewer → maintainer.
-- [ ] Add a "security research" section for responsible disclosure and safe harbor.
+- [x] Add a vulnerability-research and coordinated-disclosure policy (project policy; no statutory safe harbor). See `SECURITY.md`.
 - [ ] Add a public roadmap with voting, without promising dates you cannot keep.
 - [ ] Target 3 external contributors by 2026-12-31 (stretch).
 
@@ -575,7 +575,7 @@ No feature is "done" because it compiles. Every feature must ship as a vertical 
 - [ ] Add Stripe billing, annual invoicing, purchase orders, and reseller support.
 - [ ] Add signed license keys for self-hosted/air-gapped deployments; no phone-home requirement.
 - [ ] Keep the open-source core genuinely useful; charge for governance, audit, compliance, air-gap, and support.
-- [ ] Add a trademark policy so forks cannot use the Aegix brand.
+- [x] Add a trademark and fork-branding policy (project policy only; no registered-mark claim). See `TRADEMARK.md`.
 
 ### 4.3 Trust & Enterprise Readiness
 
