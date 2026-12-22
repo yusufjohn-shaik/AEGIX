@@ -100,6 +100,7 @@ jobs:
             --triple "${{ matrix.target }}" \
             --output "dist/aegix-${{ matrix.target }}.tar.gz" \
             --include LICENSE \
+            --include THIRD_PARTY_LICENSES.md \
             --include README.md \
             --include CHANGELOG.md
 

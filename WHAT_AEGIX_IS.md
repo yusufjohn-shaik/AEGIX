@@ -59,7 +59,11 @@ does.
   (spawn suspended, assign, then resume) and filesystem confinement refuses
   symlink/reparse-point traversal. Static cross-compilation is not a substitute
   for the native Windows test run.
-- **Not a hosted service in v1.0.x.** There is no dashboard, SSO, RBAC, or team
+- **Not a compliance certification tool.** The executive scorecard maps findings
+  to OWASP, CIS, and MITRE ATT&CK labels heuristically. It is not an audit, a
+  SOC 2/ISO 27001 assessment, or a CIS Benchmark assessment, and it does not
+  establish legal or regulatory compliance.
+- **Not a hosted service in v1.2.x.** There is no dashboard, SSO, RBAC, or team
   control plane in this release.
 
 ## Claims Aegix does not make

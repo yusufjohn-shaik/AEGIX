@@ -17,7 +17,7 @@ These items address core credibility, developer adoption primitives, parser robu
 - [x] **CI Dogfooding (`.github/workflows/dco_and_lint.yml`):** Run Aegix on itself in GitHub Actions CI:
   - Build `aegix` release binary.
   - Run `aegix scan .` (SAST) on the workspace itself and verify SARIF telemetry export.
-- [x] **Project Renaming Decision & Refactor:** Migrated away from the generic/trademark-conflicted name *"Aegix"* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests.
+- [x] **Project Renaming Decision & Refactor:** Migrated from the earlier working name *CyberGuard* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests. Formal trademark clearance for the Aegix name has not been completed; see [TRADEMARK.md](TRADEMARK.md).
 
 ### Phase 1.2: Core Adoption Primitives (In-Engine Mechanics - Completed ✅)
 - [x] **Baseline File Support (`--baseline <FILE>`):**

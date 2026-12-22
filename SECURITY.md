@@ -10,8 +10,8 @@ We provide security patches, updates, and vulnerability disclosures for the foll
 
 | Version | Supported | Security Patch Window |
 | :--- | :---: | :--- |
-| `v0.9.x` (Current Main) | ✅ | Active - 24h triage target, 30-day fix target |
-| `< v0.9.0` (Development) | ❌ | Superseded by `v0.9.x` |
+| `v1.2.x` (Current) | ✅ | Active - 24h triage target, 30-day fix target |
+| `< v1.2.0` | ❌ | Superseded by `v1.2.x` |
 
 The current maintainer self-assessment, including accepted risks and open
 limitations, is published in [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
@@ -49,12 +49,17 @@ Aegix is currently maintained by one person. The following are best-effort targe
 
 ---
 
-## 4. Safe Harbor for Security Researchers
+## 4. Vulnerability Research Safe Harbor (Project Policy)
 
 When conducting good-faith security research against Aegix:
-- We will not pursue civil or criminal action against you for activities conducted in accordance with this policy.
+- The Aegix project and its maintainers will not pursue civil or criminal action against you for activities conducted in accordance with this policy.
 - We will work cooperatively with you to understand and resolve the vulnerability quickly.
 - We will publicly credit your contribution in our Security Advisories and Hall of Fame (unless you wish to remain anonymous).
+
+This statement describes the Aegix project's own intentions. It is not legal
+advice, does not bind other parties or authorities, and does not create
+statutory immunity or a legal safe harbor. Good-faith research must still
+comply with applicable law and any third-party rules or authorizations.
 
 ### Scope:
 - **In Scope:** The Aegix Rust core CLI, MCP agent protocol server, SARIF parser, attack graph engine, and official GitHub action workflows.

@@ -101,6 +101,11 @@ fi
 mkdir -p "$INSTALL_DIR"
 tar -xzf "$TMP_DIR/$ARCHIVE" -C "$TMP_DIR"
 install -m 0755 "$TMP_DIR/aegix" "$INSTALL_DIR/aegix"
+for doc in LICENSE THIRD_PARTY_LICENSES.md; do
+    if [ -f "$TMP_DIR/$doc" ]; then
+        install -m 0644 "$TMP_DIR/$doc" "$INSTALL_DIR/$doc"
+    fi
+done
 
 say "Installed Aegix to $INSTALL_DIR/aegix"
 "$INSTALL_DIR/aegix" --version

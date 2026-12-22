@@ -43,7 +43,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
-| **Legal & Safe Harbor** | Module 01 | **IMPLEMENTED ✅** | Apache 2.0, Statutory Safe Harbor, DCO Gate, OpenSSF Scorecard workflow |
+| **Legal & Acceptable Use** | Module 01 | **IMPLEMENTED ✅** | Apache-2.0 license, acceptable-use & legal notice, DCO gate, OpenSSF Scorecard workflow |
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
 | **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
 | **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
@@ -57,7 +57,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **IaC Security** | Module 12 | **IMPLEMENTED ✅** | `aegix-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (`aegix iac`) |
 | **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ✅** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE/Ed25519 & ECDSA signature verification, trusted keyring & SLSA check |
 | **Mobile Application Security** | Module 14 | **IMPLEMENTED ✅** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor with bounded allocations (`aegix mobile`) |
-| **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
+| **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK® Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
 | **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
 | **Attack Path Graph** | Module 17 | **IMPLEMENTED ✅** | `aegix-graph`, evidence-grounded directed graph correlating entrypoints to impacts from SARIF code flows, shared locations/endpoints, and explicit asset references; unverified edges pruned (`aegix trace`, Mermaid/SARIF/JSON) |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
@@ -164,10 +164,10 @@ not running.
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/yusufjohn-shaik/aegix:latest scan .
 ```
 
-The image is distroless, runs as `nonroot`, and contains only the static
-`aegix` binary. Because it runs as UID 65532, the mounted workspace must be
-readable by that user; on SELinux hosts add `:z` to the mount, for example
-`-v "$PWD:/work:ro,z"`.
+The image is distroless, runs as `nonroot`, and contains the static `aegix`
+binary plus its license notices under `/usr/share/doc/aegix`. Because it runs
+as UID 65532, the mounted workspace must be readable by that user; on SELinux
+hosts add `:z` to the mount, for example `-v "$PWD:/work:ro,z"`.
 
 ### Initialize a repository
 
@@ -376,7 +376,7 @@ Beyond the top-level quickstart demo ([`assets/demo.gif`](assets/demo.gif)), eac
 
 ### 1. Supply-Chain Lockfile Audit (SCA) & Executive Security Report
 
-Parses Cargo, npm, Poetry, uv, Pipfile.lock, and Go module lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability, attaches lockfile line hints to terminal/SARIF/risk output, scores with CVSS × EPSS, and compiles an executive OWASP / CIS / MITRE compliance scorecard:
+Parses Cargo, npm, Poetry, uv, Pipfile.lock, and Go module lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability, attaches lockfile line hints to terminal/SARIF/risk output, scores with CVSS × EPSS, and compiles an executive OWASP / CIS / MITRE ATT&CK mapping scorecard (a heuristic summary, not a certification or CIS Benchmark assessment):
 
 ```bash
 ./target/release/aegix audit tests/fixtures/vulnerable-supply-chain
@@ -415,9 +415,9 @@ Audits AWS S3 bucket exposure & unencrypted storage, untrusted SLSA builder iden
   <img src="assets/working-cloud-iac.gif" alt="Aegix Working Workflow 2 — Multi-Cloud CSPM, SLSA Pipeline, and Terraform IaC Security" width="860" />
 </p>
 
-### 3. MITRE ATT&CK / STRIDE Threat Modeling & Tri-Factor CI Risk Gate
+### 3. MITRE ATT&CK® / STRIDE Threat Modeling & Tri-Factor CI Risk Gate
 
-Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques (`T1068`, `T1190`, `T1499`, `T1552`, `T1611`), then enforces a Tri-Factor (`CVSS × EPSS × Reachability`) quality gate exiting non-zero on threshold violations:
+Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK® techniques (`T1068`, `T1190`, `T1499`, `T1552`, `T1611`), then enforces a Tri-Factor (`CVSS × EPSS × Reachability`) quality gate exiting non-zero on threshold violations:
 
 ```bash
 ./target/release/aegix threat tests/fixtures/threat/sarif_multi_domain.json
@@ -456,15 +456,16 @@ Aegix is developed in the open and welcomes contributions of all sizes — from 
 
 ---
 
-## ⚖️ Legal Safe Harbor & Ethical Research
+## ⚖️ Legal Notice & Ethical Use
 
-Aegix is built **strictly for defensive security auditing, authorized vulnerability research, and continuous remediation**.
+Aegix is built for defensive security auditing, authorized vulnerability research, and remediation.
 
-- Review our [Legal Safe Harbor Agreement](LEGAL_SAFE_HARBOR.md) covering safe-harbor protections under the US CFAA, UK Computer Misuse Act, and Indian IT Act.
+- Only scan systems you own or have explicit written authorization to test. Aegix does not grant permission to access any system and does not create a legal safe harbor or immunity.
+- Read our [Legal Notice & Acceptable Use Policy](LEGAL_SAFE_HARBOR.md) for authorization requirements and general legal context for the US, UK, EU, and India. It is not legal advice.
 - Vulnerabilities within Aegix should be reported privately via [GitHub Security Advisories](https://github.com/yusufjohn-shaik/AEGIX/security/advisories) as detailed in our [Security Policy](SECURITY.md).
 
 ---
 
 ## 📄 License
 
-Aegix is open-source software licensed under the **[Apache License, Version 2.0](LICENSE)**.
+Aegix is open-source software licensed under the **[Apache License, Version 2.0](LICENSE)**. Third-party dependency licenses and notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

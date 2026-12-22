@@ -125,6 +125,12 @@ try {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     $Destination = Join-Path $InstallDir 'aegix.exe'
     Copy-Item -LiteralPath $Extracted -Destination $Destination -Force
+    foreach ($Doc in @('LICENSE', 'THIRD_PARTY_LICENSES.md')) {
+        $DocSource = Join-Path $TmpDir $Doc
+        if (Test-Path -LiteralPath $DocSource -PathType Leaf) {
+            Copy-Item -LiteralPath $DocSource -Destination (Join-Path $InstallDir $Doc) -Force
+        }
+    }
 
     Write-Host "Installed Aegix to $Destination"
     & $Destination --version

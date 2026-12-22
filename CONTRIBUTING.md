@@ -12,7 +12,7 @@ Whether you are reporting a parser bug, closing a security hardening task, addin
 2. [Local Development Setup](#2-local-development-setup)
 3. [Repository Architecture Map](#3-repository-architecture-map)
 4. [Adding Detection Rules & Paired Fixtures](#4-adding-detection-rules--paired-fixtures)
-5. [Engineering, Safety & Clean-Room Standards](#5-engineering-safety--clean-room-standards)
+5. [Engineering, Safety & License Hygiene](#5-engineering-safety--license-hygiene)
 6. [Commit Hygiene & Developer Certificate of Origin (DCO)](#6-commit-hygiene--developer-certificate-of-origin-dco)
 7. [Pull Request & Review Process](#7-pull-request--review-process)
 8. [Reporting Security Vulnerabilities](#8-reporting-security-vulnerabilities)
@@ -109,17 +109,19 @@ Never commit live credentials, active exploit payloads, or weaponized shellcode 
 
 ---
 
-## 5. Engineering, Safety & Clean-Room Standards
+## 5. Engineering, Safety & License Hygiene
 
 All contributions must satisfy these core invariants:
 
 1. **Zero `unsafe` Rust:** Workspace crates enforce `#![deny(unsafe_code)]`. Do not introduce `unsafe` blocks or FFI dependencies requiring C toolchains unless explicitly approved through an architectural issue.
-2. **Clean-Room & License Compatibility (Apache 2.0):**
-   - Never copy source code from GPLv2, GPLv3, AGPLv3, or SSPL repositories into Aegix.
+2. **License Compatibility & Originality (Apache 2.0):**
+   - Only contribute code, tests, fixtures, documentation, and assets you wrote or have the right to submit under the Apache-2.0 license, and sign off every commit under the DCO.
+   - Never copy source code from GPLv2, GPLv3, AGPLv3, SSPL, or other license-incompatible repositories into Aegix.
    - Never statically link or vendor copyleft crates into Aegix binaries.
-   - External tools with incompatible licenses may only run via isolated subprocess adapters (`crates/aegix-proc`) with scrubbed environments and strict scope enforcement.
+   - External tools with incompatible licenses may only run via isolated subprocess adapters (`crates/aegix-proc`) with scrubbed environments and strict scope enforcement; do not bundle them in Aegix release archives.
+   - New or updated dependencies must pass the `deny.toml` license/source policy. When `Cargo.lock` changes, run `python3 scripts/generate_third_party_licenses.py` and include the updated `THIRD_PARTY_LICENSES.md`.
 3. **Bounded Resource Handling:** Untrusted inputs (archives, YAML/JSON specs, SARIF files, HTTP responses) must enforce explicit allocation, recursion, and byte limits to prevent OOM or ReDoS hangs.
-4. **Ethical Research Boundary:** All code must comply with [LEGAL_SAFE_HARBOR.md](LEGAL_SAFE_HARBOR.md) and our [Code of Conduct](CODE_OF_CONDUCT.md).
+4. **Ethical Research Boundary:** All code must comply with our [Legal Notice & Acceptable Use Policy](LEGAL_SAFE_HARBOR.md) and [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ---
 

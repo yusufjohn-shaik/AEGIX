@@ -6,6 +6,22 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+### Legal and documentation
+
+- Added generated `THIRD_PARTY_LICENSES.md` and
+  `scripts/generate_third_party_licenses.py`, and bundled the notice file in
+  release archives, the container image, and installer documentation copies.
+  The file reproduces third-party license and notice texts, including
+  `COPYRIGHT` and `NOTICES` files, plus notices for MITRE ATT&CK, CWE, OWASP,
+  and CIS names.
+- Revised `LEGAL_SAFE_HARBOR.md`, `TRADEMARK.md`, `SECURITY.md`, `README.md`,
+  `CONTRIBUTING.md`, and `WHAT_AEGIX_IS.md` to remove safe-harbor, trademark,
+  and clean-room overstatements, and to clarify that the compliance scorecard
+  is a heuristic mapping rather than a certification or CIS Benchmark
+  assessment.
+- Restored full Contributor Covenant v2.1 attribution, license link, and change
+  note in `CODE_OF_CONDUCT.md`.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added
