@@ -3,10 +3,11 @@
 #![deny(unsafe_code)]
 
 use aegix_dist::{
-    ArchivePackager, AtomicUpdateEngine, DefaultManifestEngine, DeterministicTarGzPackager,
-    DistError, ManifestBuilder, ReleaseAsset, ReleaseVerifier, TargetTriple, UpdateManager,
-    UpdatePlan,
+    ArchivePackager, DefaultManifestEngine, DeterministicTarGzPackager, DistError, ManifestBuilder,
+    ReleaseAsset, ReleaseVerifier, TargetTriple,
 };
+#[cfg(unix)]
+use aegix_dist::{AtomicUpdateEngine, UpdateManager, UpdatePlan};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::fs;
