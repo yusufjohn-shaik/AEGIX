@@ -48,6 +48,79 @@ jobs:
             exit 1
           fi
 
+  windows-quality-gate:
+    name: Windows Test, Clippy & Format
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+
+      - name: Verify Code Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy Linter
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Workspace Tests
+        shell: pwsh
+        run: |
+          $output = & cargo test --workspace --no-fail-fast --verbose 2>&1
+          $code = $LASTEXITCODE
+          $lines = $output | ForEach-Object { "$_" }
+          $lines | ForEach-Object { Write-Host $_ }
+          if ($code -ne 0) {
+            $interesting = $lines | Where-Object {
+              $_ -match '^test .* FAILED$' -or
+              $_ -match '^test result: FAILED' -or
+              $_ -match '^---- .* stdout ----$' -or
+              $_ -match '^failures:$' -or
+              $_ -match 'panicked at|assertion|Error:|error\['
+            }
+            $interesting | Select-Object -First 100 | ForEach-Object { Write-Host "::error title=Windows test failure::$($_ -replace '%','%25' -replace '\r','%0D' -replace '\n','%0A')" }
+            exit 1
+          }
+
+      - name: Build Aegix Release Binary
+        run: cargo build --release -p aegix-cli
+
+      - name: Test Windows Installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & .\target\release\aegix.exe dist build `
+            --binary .\target\release\aegix.exe `
+            --triple x86_64-pc-windows-msvc `
+            --output .\dist\aegix-x86_64-pc-windows-msvc.tar.gz `
+            --include LICENSE `
+            --include README.md `
+            --include CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw 'dist build failed' }
+
+          $Archive = (Resolve-Path .\dist\aegix-x86_64-pc-windows-msvc.tar.gz).Path
+          $Hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Archive).Hash.ToLowerInvariant()
+          "$Hash  aegix-x86_64-pc-windows-msvc.tar.gz" |
+            Set-Content -Encoding ascii .\dist\SHA256SUMS.txt
+
+          $env:AEGIX_LOCAL_ARCHIVE = $Archive
+          $env:AEGIX_LOCAL_SUMS = (Resolve-Path .\dist\SHA256SUMS.txt).Path
+          $env:AEGIX_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'aegix-installer-smoke'
+          $env:AEGIX_NO_VERIFY = '1'
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
+
+          $Installed = Join-Path $env:AEGIX_INSTALL_DIR 'aegix.exe'
+          if (-not (Test-Path -LiteralPath $Installed -PathType Leaf)) {
+            throw 'install.ps1 did not install aegix.exe'
+          }
+          & $Installed --version
+          if ($LASTEXITCODE -ne 0) { throw 'installed aegix.exe did not run' }
+
   rust-quality-gate:
     name: Rust Workspace Test, Clippy & Format
     runs-on: ubuntu-latest

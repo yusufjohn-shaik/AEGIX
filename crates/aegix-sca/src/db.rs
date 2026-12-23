@@ -1,4 +1,4 @@
-use crate::models::{Ecosystem, Package, Vulnerability};
+use crate::models::{normalize_package_name, Ecosystem, Package, Vulnerability};
 use semver::{Version, VersionReq};
 
 #[derive(Debug, Clone)]
@@ -14,6 +14,12 @@ impl VulnerabilityDatabase {
     /// Returns a slice of all advisories loaded in this database.
     pub fn advisories(&self) -> &[Vulnerability] {
         &self.advisories
+    }
+
+    /// Build a database from already-validated advisories (for example a
+    /// signed content bundle decoded by [`crate::bundle::parse_advisory_bundle`]).
+    pub fn from_advisories(advisories: Vec<Vulnerability>) -> Self {
+        Self { advisories }
     }
 
     /// Initializes the embedded catalog of known high-severity open-source vulnerabilities.
@@ -169,9 +175,7 @@ impl VulnerabilityDatabase {
 
     /// Evaluates if a given package version matches known security advisories.
     pub fn find_vulnerabilities(&self, package: &Package) -> Vec<Vulnerability> {
-        let Some(pkg_semver) = parse_package_version(package.ecosystem, &package.version) else {
-            return Vec::new();
-        };
+        let pkg_semver = parse_package_version(package.ecosystem, &package.version);
         let target_name = normalize_package_name(package.ecosystem, &package.name);
 
         let mut matches = Vec::new();
@@ -179,36 +183,17 @@ impl VulnerabilityDatabase {
         for advisory in &self.advisories {
             if advisory.ecosystem == package.ecosystem
                 && normalize_package_name(advisory.ecosystem, &advisory.package_name) == target_name
-                && matches_affected_range(&advisory.affected_range, &pkg_semver)
+                && advisory_matches(
+                    &advisory.affected_range,
+                    &package.version,
+                    pkg_semver.as_ref(),
+                )
             {
                 matches.push(advisory.clone());
             }
         }
 
         matches
-    }
-}
-
-fn normalize_package_name(ecosystem: Ecosystem, name: &str) -> String {
-    let lower = name.trim().to_ascii_lowercase();
-    if ecosystem == Ecosystem::PyPi {
-        // PEP 503 normalization collapses runs of '-', '_', and '.' into '-'.
-        let mut out = String::with_capacity(lower.len());
-        let mut prev_dash = false;
-        for ch in lower.chars() {
-            if matches!(ch, '-' | '_' | '.') {
-                if !prev_dash {
-                    out.push('-');
-                    prev_dash = true;
-                }
-            } else {
-                out.push(ch);
-                prev_dash = false;
-            }
-        }
-        out
-    } else {
-        lower
     }
 }
 
@@ -348,4 +333,21 @@ fn parse_comparator(clause: &str) -> Option<(&'static str, Version)> {
         }
     }
     None
+}
+
+fn advisory_matches(range: &str, package_version: &str, pkg_semver: Option<&Version>) -> bool {
+    if let Some(version) = pkg_semver {
+        if matches_affected_range(range, version) {
+            return true;
+        }
+    }
+    // Live OSV entries are cached per exact coordinate and carry an `=version`
+    // range. Allow exact string matching too so non-semver versions (for
+    // example Go pseudo-versions) still match their own live advisories.
+    let Some(exact) = range.strip_prefix('=') else {
+        return false;
+    };
+    let exact = exact.trim();
+    let candidate = package_version.trim();
+    exact == candidate || exact.trim_start_matches('v') == candidate.trim_start_matches('v')
 }

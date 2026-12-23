@@ -20,3 +20,5 @@ walkdir = { workspace = true }
 tracing = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }

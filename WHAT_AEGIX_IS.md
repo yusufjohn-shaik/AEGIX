@@ -28,9 +28,16 @@ does.
   is a self-audit.
 - **Not a replacement for human review.** A clean scan does not prove an
   application is secure. A finding does not prove it is exploitable.
-- **Not a live advisory feed.** The SCA engine uses an embedded advisory
-  database and currently parses Cargo and npm lockfiles plus pinned pip
-  requirements. It does not sync OSV or GHSA live.
+- **Not an automatic advisory feed.** The SCA engine ships with an embedded
+  advisory database, can install signed, versioned advisory bundles with
+  `aegix db update` (offline `--bundle` or `--url`), and supports explicit
+  opt-in OSV.dev queries with `aegix audit --osv` plus a timestamped local
+  cache (`--osv-offline` for cache-only runs). Queries send package names and
+  versions to the configured OSV endpoint; there is no live GitHub Security
+  Advisories sync or automatic background polling, and only the advisory
+  bundle kind has a content schema validator today. It parses Cargo, npm,
+  Poetry, uv, Pipfile.lock, and Go module lockfiles plus pinned pip
+  requirements.
 - **Not a full taint tracker.** The SAST engine uses line-scoped pattern
   matching with bounded automata. It does not claim whole-program data-flow
   analysis.
@@ -41,9 +48,22 @@ does.
   professional assessment.
 - **Not an auto-fix button.** `aegix fix` is dry-run by default. `--auto` writes
   patches that still need review and tests. It refuses shapes it cannot prove.
-- **Not a Windows release yet.** v1.0.x targets Linux x86_64/aarch64 and macOS
-  x86_64/aarch64. Windows is not a tested release target.
-- **Not a hosted service in v1.0.x.** There is no dashboard, SSO, RBAC, or team
+- **Windows support is x86_64 and covered by CI, with limits.** Aegix ships a
+  Windows x86_64 (`x86_64-pc-windows-msvc`) archive containing `aegix.exe`,
+  built and tested on GitHub-hosted `windows-latest` runners, with the installer
+  smoke-tested in CI. Windows binaries are unsigned unless Authenticode signing
+  secrets are configured. On Windows, `aegix update` stages the verified
+  replacement and schedules a detached helper to swap it in after the running
+  process exits, verify the new binary, and roll back on failure; the result is
+  logged beside the executable. Subprocess isolation uses Windows Job Objects
+  (spawn suspended, assign, then resume) and filesystem confinement refuses
+  symlink/reparse-point traversal. Static cross-compilation is not a substitute
+  for the native Windows test run.
+- **Not a compliance certification tool.** The executive scorecard maps findings
+  to OWASP, CIS, and MITRE ATT&CK labels heuristically. It is not an audit, a
+  SOC 2/ISO 27001 assessment, or a CIS Benchmark assessment, and it does not
+  establish legal or regulatory compliance.
+- **Not a hosted service in v1.2.x.** There is no dashboard, SSO, RBAC, or team
   control plane in this release.
 
 ## Claims Aegix does not make

@@ -17,7 +17,11 @@ async fn test_tcp_scanner_detects_open_and_closed_ports() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let local_addr = listener.local_addr().unwrap();
     let open_port = local_addr.port();
-    let closed_port = open_port + 1; // Unbound port
+    // Reserve a second ephemeral port, then drop the listener so the port is
+    // unbound without assuming that open_port + 1 happens to be free.
+    let closed_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_port = closed_listener.local_addr().unwrap().port();
+    drop(closed_listener);
 
     // Accept connections in background task
     tokio::spawn(async move {

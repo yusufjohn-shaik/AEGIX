@@ -39,15 +39,15 @@
 All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server. “Implemented” means the module is wired and tested; the supported scope and the coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
 
 > [!IMPORTANT]
-> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5`–`H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published. `v1.1.1` is the published patch release and closes the post-release hardening findings (AEGIX-20 through AEGIX-22): bounded Cargo graph reads, symlink-safe `aegix fix` writes, bounded trusted-keyring reads, and UTF-8-safe secret masking. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
+> **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5–H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published for Linux and macOS. `v1.2.0` is the current release and adds native Windows x86_64 support (Job Object process isolation, reparse-point-safe filesystem checks, deferred self-update, and `install.ps1`), while retaining the `v1.1.1` post-release hardening. Windows binaries are unsigned unless Authenticode signing secrets are configured. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
 
 | Capability | Module | Status | Deliverables & Interfaces |
 | :--- | :--- | :---: | :--- |
-| **Legal & Safe Harbor** | Module 01 | **IMPLEMENTED ✅** | Apache 2.0, Statutory Safe Harbor, DCO Gate, OpenSSF Scorecard workflow |
+| **Legal & Acceptable Use** | Module 01 | **IMPLEMENTED ✅** | Apache-2.0 license, acceptable-use & legal notice, DCO gate, OpenSSF Scorecard workflow |
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
 | **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
 | **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
-| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm lockfile and PyPI requirements parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine |
+| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm/Poetry/uv/Pipfile.lock/Go module lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine, opt-in OSV.dev sync with offline cache, signed versioned advisory bundles (`aegix db`) |
 | **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
 | **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `aegix-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
 | **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ✅** | `aegix-net`, HMAC Proof-of-Authorization, fail-closed DNS `PinnedTarget`, per-port scope validation, async TCP scanner, banner grabber, Nmap adapter |
@@ -57,7 +57,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **IaC Security** | Module 12 | **IMPLEMENTED ✅** | `aegix-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (`aegix iac`) |
 | **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ✅** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE/Ed25519 & ECDSA signature verification, trusted keyring & SLSA check |
 | **Mobile Application Security** | Module 14 | **IMPLEMENTED ✅** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor with bounded allocations (`aegix mobile`) |
-| **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
+| **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK® Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
 | **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
 | **Attack Path Graph** | Module 17 | **IMPLEMENTED ✅** | `aegix-graph`, evidence-grounded directed graph correlating entrypoints to impacts from SARIF code flows, shared locations/endpoints, and explicit asset references; unverified edges pruned (`aegix trace`, Mermaid/SARIF/JSON) |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
@@ -91,7 +91,7 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
 ┌────────────────────────────────────────────────────────────────────────┐
 │             INTELLIGENCE ENGINE & ATTACK SURFACE DISCOVERY             │
 │   - Application Architecture & Endpoint Detector                       │
-│   - Semantic Taint Analyzer (Sources ➔ Sanitizers ➔ Sinks)             │
+│   - Semantic Taint Analyzer (Sources ➔ Sanitizers ➔ Sinks)            │
 │   - Modern API & Dynamic Security Validator                            │
 │   - Universal SARIF v2.1.0 & OCSF Security Bus                         │
 └───────────────────────────────────┬────────────────────────────────────┘
@@ -99,9 +99,9 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
 │            CORRELATION ENGINE & ATTACK PATH GRAPH (DAG)                │
-│   - In-Memory Graph Engine (Code ➔ Cloud ➔ Network ➔ Identity)         │
+│   - In-Memory Graph Engine (Code ➔ Cloud ➔ Network ➔ Identity)        │
 │   - Reachability Checker (Call Graph Call-Path Verifier)               │
-│   - Tri-Factor Prioritizer: CVSS × EPSS (Threat Intel) × Reachability │
+│   - Tri-Factor Prioritizer: CVSS × EPSS (Threat Intel) × Reachability  │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │ Prioritized, Verified Exploit Paths
                                     ▼
@@ -128,16 +128,46 @@ SHA-256 checksum, and verifies the keyless Cosign signature when `cosign` is
 installed. Set `AEGIX_VERSION` to pin a release or `AEGIX_INSTALL_DIR` to change
 the destination.
 
+### PowerShell install (Windows x86_64)
+
+```powershell
+irm https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/main/install.ps1 | iex
+```
+
+The Windows installer downloads the `x86_64-pc-windows-msvc` release archive,
+verifies it against `SHA256SUMS.txt`, and verifies the keyless Cosign signature
+when `cosign` is on `PATH` (set `AEGIX_NO_VERIFY=1` to skip that optional
+signature check). It installs `aegix.exe` to
+`%LOCALAPPDATA%\Programs\aegix\bin` by default; set `AEGIX_VERSION` to pin a
+release or `AEGIX_INSTALL_DIR` to change the destination. Add that directory to
+`PATH` if it is not already there. Windows 10 1803+ or Windows Server 2019+ is
+required for the built-in `tar.exe` used to unpack the archive. For offline or
+air-gapped installs, set `AEGIX_LOCAL_ARCHIVE` and `AEGIX_LOCAL_SUMS` to a
+local archive and its checksum file.
+
+Windows binaries are unsigned by default because no Authenticode certificate
+is provisioned. Checksums, Cosign signatures and GitHub build provenance attest
+the release artifact's origin, not a Windows publisher certificate. To enable
+optional Authenticode signing, configure repository secrets
+`WINDOWS_PFX_BASE64` (base64-encoded PFX) and `WINDOWS_PFX_PASSWORD`; the
+release workflow then signs `aegix.exe` with the Windows SDK `signtool.exe`
+and a DigiCert timestamp before packaging. On Windows,
+`aegix update` stages the verified replacement and schedules a hidden helper
+that swaps it in after the running process exits, smoke-tests the new binary,
+and rolls back on failure; the result is logged beside the executable. You can
+also upgrade by re-running the installer or replacing the binary while Aegix is
+not running.
+
 ### Container image
 
 ```bash
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/yusufjohn-shaik/aegix:latest scan .
 ```
 
-The image is distroless, runs as `nonroot`, and contains only the static
-`aegix` binary. Because it runs as UID 65532, the mounted workspace must be
-readable by that user; on SELinux hosts add `:z` to the mount, for example
-`-v "$PWD:/work:ro,z"`.
+The image is distroless, runs as `nonroot`, and contains the static `aegix`
+binary plus its license notices under `/usr/share/doc/aegix`. Because it runs
+as UID 65532, the mounted workspace must be readable by that user; on SELinux
+hosts add `:z` to the mount, for example `-v "$PWD:/work:ro,z"`.
 
 ### Initialize a repository
 
@@ -245,7 +275,7 @@ Aegix includes a test fixture application so you can test vulnerability discover
 
 **Terminal Output:**
 ```text
-🛡️  Aegix Scanner v1.1.1
+🛡️  Aegix Scanner v1.2.0
 Target: tests/fixtures/vulnerable-app
 --------------------------------------------------------------------------------
 Found 6 security alert(s):
@@ -349,11 +379,25 @@ Beyond the top-level quickstart demo ([`assets/demo.gif`](assets/demo.gif)), eac
 
 ### 1. Supply-Chain Lockfile Audit (SCA) & Executive Security Report
 
-Parses Cargo and npm lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability with CVSS × EPSS scoring, and compiles an executive OWASP / CIS / MITRE compliance scorecard:
+Parses Cargo, npm, Poetry, uv, Pipfile.lock, and Go module lockfiles plus pip `requirements*.txt` (`RUSTSEC` / `GHSA`), separates direct vs. transitive reachability, attaches lockfile line hints to terminal/SARIF/risk output, scores with CVSS × EPSS, and compiles an executive OWASP / CIS / MITRE ATT&CK mapping scorecard (a heuristic summary, not a certification or CIS Benchmark assessment):
 
 ```bash
 ./target/release/aegix audit tests/fixtures/vulnerable-supply-chain
 ./target/release/aegix report tests/fixtures/vulnerable-app
+
+# Opt-in live OSV.dev sync; sends package names/versions to OSV. Cache entries
+# are reused for 24h; stale entries remain a warned offline fallback.
+./target/release/aegix audit . --osv
+./target/release/aegix audit . --osv --osv-offline --osv-cache ~/.aegix/osv-cache.json
+```
+
+Signed, versioned advisory bundles can be verified and installed without rebuilding Aegix. `aegix audit` uses the verified installed bundle when present and falls back to the embedded catalog:
+
+```bash
+./target/release/aegix db verify --bundle advisories-v2.dsse.json
+./target/release/aegix db update --bundle advisories-v2.dsse.json   # offline import
+./target/release/aegix db update --url https://mirror.example/advisories-v2.dsse.json
+./target/release/aegix db status
 ```
 
 <p align="center">
@@ -374,9 +418,9 @@ Audits AWS S3 bucket exposure & unencrypted storage, untrusted SLSA builder iden
   <img src="assets/working-cloud-iac.gif" alt="Aegix Working Workflow 2 — Multi-Cloud CSPM, SLSA Pipeline, and Terraform IaC Security" width="860" />
 </p>
 
-### 3. MITRE ATT&CK / STRIDE Threat Modeling & Tri-Factor CI Risk Gate
+### 3. MITRE ATT&CK® / STRIDE Threat Modeling & Tri-Factor CI Risk Gate
 
-Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK techniques (`T1068`, `T1190`, `T1499`, `T1552`, `T1611`), then enforces a Tri-Factor (`CVSS × EPSS × Reachability`) quality gate exiting non-zero on threshold violations:
+Maps SARIF findings onto STRIDE security properties and MITRE ATT&CK® techniques (`T1068`, `T1190`, `T1499`, `T1552`, `T1611`), then enforces a Tri-Factor (`CVSS × EPSS × Reachability`) quality gate exiting non-zero on threshold violations:
 
 ```bash
 ./target/release/aegix threat tests/fixtures/threat/sarif_multi_domain.json
@@ -415,15 +459,16 @@ Aegix is developed in the open and welcomes contributions of all sizes — from 
 
 ---
 
-## ⚖️ Legal Safe Harbor & Ethical Research
+## ⚖️ Legal Notice & Ethical Use
 
-Aegix is built **strictly for defensive security auditing, authorized vulnerability research, and continuous remediation**.
+Aegix is built for defensive security auditing, authorized vulnerability research, and remediation.
 
-- Review our [Legal Safe Harbor Agreement](LEGAL_SAFE_HARBOR.md) covering safe-harbor protections under the US CFAA, UK Computer Misuse Act, and Indian IT Act.
+- Only scan systems you own or have explicit written authorization to test. Aegix does not grant permission to access any system and does not create a legal safe harbor or immunity.
+- Read our [Legal Notice & Acceptable Use Policy](LEGAL_SAFE_HARBOR.md) for authorization requirements and general legal context for the US, UK, EU, and India. It is not legal advice.
 - Vulnerabilities within Aegix should be reported privately via [GitHub Security Advisories](https://github.com/yusufjohn-shaik/AEGIX/security/advisories) as detailed in our [Security Policy](SECURITY.md).
 
 ---
 
 ## 📄 License
 
-Aegix is open-source software licensed under the **[Apache License, Version 2.0](LICENSE)**.
+Aegix is open-source software licensed under the **[Apache License, Version 2.0](LICENSE)**. Third-party dependency licenses and notices are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

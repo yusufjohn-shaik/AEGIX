@@ -6,8 +6,50 @@ All notable changes to Aegix are documented here. The format follows
 
 ## [Unreleased]
 
+### Legal and documentation
+
+- Added generated `THIRD_PARTY_LICENSES.md` and
+  `scripts/generate_third_party_licenses.py`, and bundled the notice file in
+  release archives, the container image, and installer documentation copies.
+  The file reproduces third-party license and notice texts, including
+  `COPYRIGHT` and `NOTICES` files, plus notices for MITRE ATT&CK, CWE, OWASP,
+  and CIS names.
+- Revised `LEGAL_SAFE_HARBOR.md`, `TRADEMARK.md`, `SECURITY.md`, `README.md`,
+  `CONTRIBUTING.md`, and `WHAT_AEGIX_IS.md` to remove safe-harbor, trademark,
+  and clean-room overstatements, and to clarify that the compliance scorecard
+  is a heuristic mapping rather than a certification or CIS Benchmark
+  assessment.
+- Restored full Contributor Covenant v2.1 attribution, license link, and change
+  note in `CODE_OF_CONDUCT.md`.
+
+## [1.2.0] - 2026-12-20
+
 ### Added
 
+- Native Windows x86_64 (`x86_64-pc-windows-msvc`) support:
+  - Subprocess supervision on Windows uses a Job Object with
+    `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` through `process-wrap`. Children are
+    spawned suspended, assigned to the job, then resumed, so a descendant
+    cannot escape before assignment; timeout, cancellation, or drop terminates
+    the whole process tree.
+  - Bounded file reads and remediation writes on Windows open with
+    `FILE_FLAG_OPEN_REPARSE_POINT` instead of following symlinks/reparse
+    points, keeping confinement atomic against link swaps.
+  - The self-updater copies the verified staged binary next to the active
+    executable before swapping, avoiding cross-volume renames, and handles
+    Windows rename replacement and rollback fallbacks. On Windows, where a
+    running executable image is locked, `aegix update` stages the verified
+    candidate and schedules a detached PowerShell helper that applies the
+    swap after the process exits, smoke-tests the new `aegix.exe`, rolls back
+    on failure, and records the outcome in `.aegix-update.<pid>.log` beside
+    the executable.
+  - Added `install.ps1` with local-archive mode for offline/test installs, a
+    `windows-latest` quality-gate CI job that also packages and smoke-tests
+    the installer, a `x86_64-pc-windows-msvc` release archive (`aegix.exe`),
+    Windows-safe archive validation tests that no longer shell out to `tar`,
+    and an optional Authenticode signing step when PFX secrets are provided.
+    Windows binaries remain unsigned unless a trusted code-signing
+    certificate is provisioned.
 - `aegix scan --staged` scans only blobs staged in the git index for
   pre-commit use. Staged content is read as raw bytes from the git object
   database by object id (with `--no-replace-objects` and `GIT_INDEX_FILE` /
@@ -52,6 +94,71 @@ All notable changes to Aegix are documented here. The format follows
   bounded, symlink-refusing reader with a 1 MiB ceiling.
 - Mobile secret masking slices on character boundaries, removing a latent
   panic on non-ASCII matches.
+- Content bundle verification authenticates the DSSE/Ed25519 envelope before
+  parsing the signed document, verifies the content SHA-256 hash, rejects
+  expired or future-dated bundles, enforces the minimum Aegix version, and
+  caps envelope, payload, content, signature, and JSON schema sizes.
+- `aegix db update` rejects tampered, untrusted, expired, rollback/replay, and
+  correctly signed but schema-invalid bundles before changing the store. The
+  store refuses symlinked inputs/store paths, writes atomically, and retains
+  the previous bundle as a last-known-good copy.
+
+### Added
+
+- Signed, versioned content bundle foundation (`aegix-bundle`) for shipping
+  advisory and rule data without a binary release. Bundles use a DSSE v1
+  Ed25519 envelope with `application/vnd.aegix.content-bundle+json`, a pinned
+  compiled root key (`aegix-bundle-root-2026a`), strict schema/versioning,
+  creation and expiry timestamps, a minimum Aegix SemVer requirement, content
+  SHA-256 verification, and per-kind monotonic versions with anti-rollback
+  enforcement. Key rotation, validity windows, and explicit revocation are
+  supported through the trust store; it is independent of the pipeline/SLSA
+  `--trusted-keyring` trust root. An explicit `--keyring FILE` or
+  `AEGIX_BUNDLE_KEYRING` replaces the compiled roots for private mirrors and
+  tests.
+- CLI commands `aegix db update [--bundle FILE] [--url HTTPS_URL]`,
+  `aegix db status`, and `aegix db verify --bundle FILE`. Local `--bundle`
+  import supports offline/air-gapped workflows; `--url` requires HTTPS,
+  rejects embedded credentials and redirects, and enforces the same byte
+  limit. `AEGIX_DB_DIR`, `AEGIX_BUNDLE_KEYRING`, and `AEGIX_BUNDLE_URL` provide
+  non-flag overrides.
+- Strict `aegix-sca` advisory bundle schema validation (`schema_version: 1`,
+  deny unknown fields, bounded advisory/string counts, SemVer range and fixed
+  version parsing, CVE/package/severity validation, CVSS and EPSS bounds) with
+  validated records converted into the SCA `VulnerabilityDatabase`. Only the
+  `advisories` kind has a content validator in this build; other kinds fail
+  closed.
+- `aegix audit` now consumes the verified installed advisory bundle when one
+  is present, and falls back to the embedded 9-advisory catalog when none is
+  installed. An expired signed bundle is still usable as last-known-good data
+  during scans with a warning to run `aegix db update`; expired bundles are
+  rejected by `db update` and `db verify`.
+
+- Added opt-in live OSV.dev synchronization to `aegix audit`:
+  `--osv` queries `https://api.osv.dev/v1/query` per scanned package
+  coordinate and merges findings with the local catalog; `--osv-offline` uses
+  cached data only; `--osv-cache`, `--osv-url`, `AEGIX_OSV_CACHE`, and
+  `AEGIX_OSV_URL` override paths and endpoints. Cache entries are keyed by exact
+  coordinate with RFC 3339 timestamps, a 24-hour freshness window, bounded
+  size/entries, strict validation, atomic `0600` writes, and stale
+  last-known-good fallback with explicit warnings. The client requires HTTPS
+  outside loopback hosts, rejects credentials/redirects/query strings, and caps
+  responses and advisory text. Live findings retain a neutral `MEDIUM` / 5.5
+  assessment when OSV provides no recognized severity, and keep EPSS at `0.0`
+  because the OSV API does not supply it.
+- Added SCA lockfile parsers for Poetry `poetry.lock` (with sibling
+  `pyproject.toml` direct-dependency resolution), `uv.lock` (workspace-aware
+  direct dependencies and checksums), Pipenv `Pipfile.lock` (sibling `Pipfile`
+  direct classification), and Go `go.mod`/`go.sum` (direct vs `// indirect`,
+  sibling checksum attachment, `go.sum` standalone fallback, and same-directory
+  `go.sum` deduplication). Added a `Go` ecosystem (PURL type `golang`, OSV
+  ecosystem `Go`), PEP 503 PyPI name normalization, exact-coordinate matching
+  for non-SemVer versions such as Go pseudo-versions, and one-based lockfile
+  line hints propagated through findings, SARIF, terminal output, and
+  `aegix risk` (including per-finding lockfile attribution).
+- Cargo and npm parsers now derive direct dependencies from workspace/root
+  dependency edges instead of approximating them from top-level layout, and all
+  parsers attach package line hints where the lockfile format allows.
 
 ## [1.1.0] - 2026-12-10
 
@@ -224,6 +331,7 @@ All notable changes to Aegix are documented here. The format follows
 - Mandatory HMAC scope gates for network and dynamic scanning.
 - Apache-2.0 license, DCO enforcement, code of conduct, and security policy.
 
+[1.2.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.2.0
 [1.1.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.1
 [1.1.0]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.1.0
 [1.0.1]: https://github.com/yusufjohn-shaik/AEGIX/releases/tag/v1.0.1

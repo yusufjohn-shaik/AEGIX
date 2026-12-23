@@ -22,6 +22,7 @@ LABEL org.opencontainers.image.title="Aegix" \
       org.opencontainers.image.licenses="Apache-2.0"
 
 COPY --from=builder /src/target/x86_64-unknown-linux-musl/release/aegix /usr/local/bin/aegix
+COPY LICENSE THIRD_PARTY_LICENSES.md /usr/share/doc/aegix/
 USER nonroot:nonroot
 ENTRYPOINT ["/usr/local/bin/aegix"]
 CMD ["--help"]
