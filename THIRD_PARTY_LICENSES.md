@@ -190,7 +190,7 @@ organizations.
 | time-macros | 0.2.32 | MIT OR Apache-2.0 | https://github.com/time-rs/time |
 | tinystr | 0.8.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | tinyvec | 1.13.3 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/tinyvec |
-| tokio | 1.54.1 | MIT | https://github.com/tokio-rs/tokio |
+| tokio | 1.54.2 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-macros | 2.7.2 | MIT | https://github.com/tokio-rs/tokio |
 | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | https://github.com/rustls/tokio-rustls |
 | tokio-util | 0.7.20 | MIT | https://github.com/tokio-rs/tokio |
@@ -202,12 +202,12 @@ organizations.
 | tower-http | 0.6.11 | MIT | https://github.com/tower-rs/tower-http |
 | tower-layer | 0.3.3 | MIT | https://github.com/tower-rs/tower |
 | tower-service | 0.3.3 | MIT | https://github.com/tower-rs/tower |
-| tracing | 0.1.44 | MIT | https://github.com/tokio-rs/tracing |
-| tracing-attributes | 0.1.31 | MIT | https://github.com/tokio-rs/tracing |
+| tracing | 0.1.45 | MIT | https://github.com/tokio-rs/tracing |
+| tracing-attributes | 0.1.32 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-core | 0.1.36 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-log | 0.2.0 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-serde | 0.2.0 | MIT | https://github.com/tokio-rs/tracing |
-| tracing-subscriber | 0.3.23 | MIT | https://github.com/tokio-rs/tracing |
+| tracing-subscriber | 0.3.24 | MIT | https://github.com/tokio-rs/tracing |
 | try-lock | 0.2.5 | MIT | https://github.com/seanmonstar/try-lock |
 | typenum | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | uncased | 0.9.10 | MIT OR Apache-2.0 | https://github.com/SergioBenitez/uncased |
@@ -2094,7 +2094,7 @@ Applies to: `miniz_oxide 0.9.1`, `num-conv 0.2.2`, `pin-project-lite 0.2.19`, `s
 
 ### License text 15
 
-Applies to: `tracing 0.1.44`, `tracing-attributes 0.1.31`, `tracing-core 0.1.36`, `tracing-log 0.2.0`, `tracing-serde 0.2.0`, `tracing-subscriber 0.3.23`
+Applies to: `tracing 0.1.45`, `tracing-attributes 0.1.32`, `tracing-core 0.1.36`, `tracing-log 0.2.0`, `tracing-serde 0.2.0`, `tracing-subscriber 0.3.24`
 
 ```text
 Copyright (c) 2019 Tokio Contributors
@@ -3676,7 +3676,7 @@ THE SOFTWARE.
 
 ### License text 41
 
-Applies to: `tokio 1.54.1`, `tokio-util 0.7.20`
+Applies to: `tokio 1.54.2`, `tokio-util 0.7.20`
 
 ```text
 MIT License
