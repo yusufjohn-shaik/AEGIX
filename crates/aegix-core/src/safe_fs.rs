@@ -291,10 +291,14 @@ pub fn write_file_nofollow(path: &Path, contents: &[u8]) -> io::Result<()> {
 
     // Refuse symlinked parent components in the existing prefix.
     if path.is_absolute() {
+        use std::path::Component;
         let mut cursor = PathBuf::new();
         for component in base.components() {
             cursor.push(component.as_os_str());
-            if cursor == Path::new("/") {
+            // A Windows verbatim prefix (`\\?\C:`) is not a valid path on its
+            // own, and the filesystem root itself is never a symlink. Only
+            // probe completed paths below the root.
+            if matches!(component, Component::Prefix(_) | Component::RootDir) {
                 continue;
             }
             #[cfg(target_os = "macos")]
@@ -313,10 +317,17 @@ pub fn write_file_nofollow(path: &Path, contents: &[u8]) -> io::Result<()> {
             }
         }
     } else if base != Path::new(".") {
+        use std::path::Component;
         let mut cursor = PathBuf::new();
         for component in base.components() {
             cursor.push(component.as_os_str());
-            if cursor == Path::new(".") || cursor == Path::new("..") {
+            if matches!(
+                component,
+                Component::Prefix(_)
+                    | Component::RootDir
+                    | Component::CurDir
+                    | Component::ParentDir
+            ) {
                 continue;
             }
             let meta = std::fs::symlink_metadata(&cursor)?;
@@ -588,6 +599,18 @@ mod tests {
         write_file_within(&dir, &path, b"generated").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "generated");
         assert!(is_regular_file_no_follow(&path));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_file_nofollow_accepts_canonical_absolute_path() {
+        // On Windows `canonicalize` returns a verbatim `\\?\C:\...` path;
+        // probing its prefix component alone must not be treated as an error.
+        let dir = temp_dir("nofollow-canonical");
+        let root = std::fs::canonicalize(&dir).unwrap();
+        let path = root.join("nested/report.json");
+        write_file_nofollow(&path, b"data").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"data");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
