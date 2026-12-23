@@ -18,17 +18,37 @@ pub async fn evaluate_rules(
     rules: &[DastRule],
     scope: &ScopeGate,
 ) -> Result<Vec<DastFinding>, DastError> {
+    let empty_headers = std::collections::HashMap::new();
+    evaluate_rules_with_headers(client, base_url, rules, &empty_headers, scope, None).await
+}
+
+pub async fn evaluate_rules_with_headers(
+    client: &DastClient,
+    base_url: &Url,
+    rules: &[DastRule],
+    target_headers: &std::collections::HashMap<String, String>,
+    scope: &ScopeGate,
+    rate_delay: Option<std::time::Duration>,
+) -> Result<Vec<DastFinding>, DastError> {
     let mut findings = Vec::new();
 
     for rule in rules {
+        if let Some(delay) = rate_delay {
+            tokio::time::sleep(delay).await;
+        }
         let method = Method::from_str(&rule.request.method).unwrap_or(Method::GET);
         let probe_url = match base_url.join(&rule.request.path) {
             Ok(u) => u,
             Err(_) => continue,
         };
 
+        let mut merged_headers = target_headers.clone();
+        for (k, v) in &rule.request.headers {
+            merged_headers.insert(k.clone(), v.clone());
+        }
+
         if let Ok((status, headers, body)) = client
-            .send_request(method, &probe_url, Some(&rule.request.headers), scope)
+            .send_request(method, &probe_url, Some(&merged_headers), scope)
             .await
         {
             let matched = evaluate_matchers(

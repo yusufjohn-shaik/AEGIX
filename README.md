@@ -188,13 +188,16 @@ as a pre-commit hook to check what is actually about to be committed without
 scanning the whole repository:
 
 ```bash
-aegix scan . --staged --secrets-only
+aegix scan . --staged --secrets-only --fail-on error
 ```
 
 `--staged` works with the SAST and secret engines (the container engine is not
 run in this mode; combining it with `--container-only` is rejected). Deleted
-files are skipped, symlink and submodule entries are not scanned, and `--exclude`
-applies as in a normal scan. `git` must be available on `PATH`.
+files are skipped, symlink and submodule entries are not scanned, typechanges
+from symlinks to regular files are scanned, and `--exclude` applies as in a
+normal scan. Pass `--fail-on <any|note|warning|error>` to exit with status `1`
+when matching findings remain after baseline filtering (default exits `0` for
+SARIF upload compatibility). `git` must be available on `PATH`.
 
 ### Verify a release
 

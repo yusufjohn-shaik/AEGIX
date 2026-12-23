@@ -138,7 +138,9 @@ impl IacParser {
                     return Ok(IacFormat::TerraformJson);
                 }
             }
-            return Ok(IacFormat::KubernetesJson);
+            return Err(IacError::UnrecognizedFormat(
+                path_hint.display().to_string(),
+            ));
         }
 
         if ext == "yaml" || ext == "yml" {
@@ -175,9 +177,10 @@ impl IacParser {
                         max_allowed: MAX_DOCUMENTS_PER_FILE,
                     })
                 }
-                Err(error @ aegix_core::yaml::YamlError::BudgetExceeded { .. }) => {
-                    return Err(IacError::YamlBudgetExceeded(error.to_string()))
-                }
+                Err(
+                    error @ (aegix_core::yaml::YamlError::BudgetExceeded { .. }
+                    | aegix_core::yaml::YamlError::ByteBudgetExceeded { .. }),
+                ) => return Err(IacError::YamlBudgetExceeded(error.to_string())),
                 Err(aegix_core::yaml::YamlError::Parse(cause)) => {
                     // Gracefully skip unrendered Helm Go-template documents
                     if content.contains("{{") && content.contains("}}") {
@@ -191,6 +194,7 @@ impl IacParser {
                 }
             };
 
+        let doc_count = values.len();
         for (idx, val) in values.into_iter().enumerate() {
             if val.is_null() {
                 continue;
@@ -199,12 +203,18 @@ impl IacParser {
             let json_str = serde_json::to_string(&val).map_err(IacError::JsonParse)?;
             if let Ok(manifest) = serde_json::from_str::<K8sManifest>(&json_str) {
                 if !manifest.kind.is_empty() {
+                    // Avoid cloning the entire multi-document file for every document (O(N^2) blowup).
+                    let doc_raw = if doc_count == 1 {
+                        content.to_string()
+                    } else {
+                        json_str
+                    };
                     docs.push(IacDocument {
                         document_index: idx,
                         format: IacFormat::KubernetesYaml,
                         file_path: path_str.clone(),
                         resources: vec![IacResource::Kubernetes(Box::new(manifest))],
-                        raw_content: content.to_string(),
+                        raw_content: doc_raw,
                     });
                 }
             }
@@ -418,10 +428,25 @@ impl IacParser {
                 continue;
             }
 
-            // Key-value attribute: key = value
+            // Key-value attribute: key = value (strip inline comments & collect multiline arrays)
             if let Some((key, val_str)) = trimmed.split_once('=') {
                 let k = key.trim().to_string();
-                let v_clean = val_str.trim().trim_matches('"');
+                let mut combined = Self::strip_hcl_inline_comment(val_str).trim().to_string();
+                if combined.starts_with('[') && !combined.ends_with(']') {
+                    while idx + 1 < lines.len() {
+                        idx += 1;
+                        let cont = Self::strip_hcl_inline_comment(&lines[idx]).trim();
+                        if cont.is_empty() {
+                            continue;
+                        }
+                        combined.push(' ');
+                        combined.push_str(cont);
+                        if cont.ends_with(']') {
+                            break;
+                        }
+                    }
+                }
+                let v_clean = combined.trim().trim_matches('"');
 
                 if v_clean == "true" {
                     map.insert(k, serde_json::Value::Bool(true));
@@ -475,17 +500,18 @@ impl IacParser {
             }
         }
 
-        // Terraform Plan JSON syntax: planned_values.root_module.resources or resource_changes
+        // Terraform Plan JSON syntax: resource_changes (including replacements ["delete", "create"])
+        // or fallback to planned_values.root_module.resources.
         if let Some(res_changes) = val.get("resource_changes").and_then(|r| r.as_array()) {
             for rc in res_changes {
                 let actions = rc
                     .get("change")
                     .and_then(|c| c.get("actions"))
                     .and_then(|a| a.as_array());
-                let is_delete = actions
-                    .map(|arr| arr.iter().any(|v| v.as_str() == Some("delete")))
+                let is_pure_delete = actions
+                    .map(|arr| !arr.is_empty() && arr.iter().all(|v| v.as_str() == Some("delete")))
                     .unwrap_or(false);
-                if is_delete {
+                if is_pure_delete {
                     continue;
                 }
 
@@ -506,6 +532,26 @@ impl IacParser {
                     line_end: 1,
                 })));
             }
+        } else if let Some(planned_res) = val
+            .pointer("/planned_values/root_module/resources")
+            .and_then(|r| r.as_array())
+        {
+            for pr in planned_res {
+                let r_type = pr.get("type").and_then(|t| t.as_str()).unwrap_or("unknown");
+                let r_name = pr.get("name").and_then(|n| n.as_str()).unwrap_or("unknown");
+                let values_props = pr
+                    .get("values")
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.clone().into_iter().collect())
+                    .unwrap_or_default();
+                resources.push(IacResource::Terraform(Box::new(TerraformResource {
+                    resource_type: r_type.to_string(),
+                    resource_name: r_name.to_string(),
+                    properties: values_props,
+                    line_start: 1,
+                    line_end: 1,
+                })));
+            }
         }
 
         Ok(vec![IacDocument {
@@ -515,6 +561,32 @@ impl IacParser {
             resources,
             raw_content: content.to_string(),
         }])
+    }
+
+    /// Strip trailing `#` or `//` inline comments outside quoted HCL strings.
+    fn strip_hcl_inline_comment(s: &str) -> &str {
+        let bytes = s.as_bytes();
+        let mut in_quote = false;
+        let mut escaped = false;
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_quote {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_quote = false;
+                }
+            } else if b == b'"' {
+                in_quote = true;
+            } else if b == b'#' || (b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/') {
+                return &s[..i];
+            }
+            i += 1;
+        }
+        s
     }
 
     /// Scans raw text to match token key and calculate 1-based line and column.

@@ -82,7 +82,7 @@ impl EpssCatalog {
 
     /// Loads an optional offline JSON EPSS override map (`{ "CVE-2024-...": { "epss": 0.91, "cvss": 9.8 } }`).
     pub fn load_external_json(&mut self, path: &Path) -> Result<usize, RiskError> {
-        let content = std::fs::read_to_string(path)?;
+        let content = aegix_core::read_to_string_bounded(path, 16 * 1024 * 1024)?;
         let raw: BTreeMap<String, ExternalEpssRecord> = serde_json::from_str(&content)?;
         let mut count = 0;
 

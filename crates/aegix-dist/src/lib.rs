@@ -15,7 +15,8 @@ pub use archive::DeterministicTarGzPackager;
 pub use error::DistError;
 pub use manifest::DefaultManifestEngine;
 pub use models::{
-    PackageMetadata, ReleaseAsset, ReleaseManifest, TargetTriple, UpdatePlan, UpdateResult,
+    ManifestSignature, PackageMetadata, ReleaseAsset, ReleaseManifest, TargetTriple, UpdatePlan,
+    UpdateResult,
 };
 pub use package::DefaultPackageGenerator;
 pub use traits::{

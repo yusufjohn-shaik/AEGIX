@@ -141,7 +141,9 @@ name = "aegix-dist"
 version = "1.1.1"
 dependencies = [
  "aegix-core",
+ "base64 0.23.1",
  "flate2",
+ "ring",
  "semver",
  "serde",
  "serde_json",
@@ -207,13 +209,17 @@ dependencies = [
 name = "aegix-mcp"
 version = "1.1.1"
 dependencies = [
+ "aegix-api",
+ "aegix-cloud",
  "aegix-container",
  "aegix-core",
+ "aegix-dast",
  "aegix-dist",
  "aegix-fix",
  "aegix-graph",
  "aegix-iac",
  "aegix-mobile",
+ "aegix-net",
  "aegix-pipeline",
  "aegix-risk",
  "aegix-sast",
@@ -228,6 +234,7 @@ dependencies = [
  "time",
  "tokio",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -340,6 +347,7 @@ version = "1.1.1"
 dependencies = [
  "aegix-core",
  "async-trait",
+ "base64 0.23.1",
  "semver",
  "serde",
  "serde_json",

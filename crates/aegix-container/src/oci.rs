@@ -21,6 +21,9 @@ use std::io::Read;
 
 const BLOCK_SIZE: usize = 512;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024; // 16 MB max
+const MAX_NESTED_LAYER_BYTES: u64 = 64 * 1024 * 1024; // 64 MB per nested layer tarball
+const MAX_NESTED_LAYERS_TOTAL_BYTES: u64 = 256 * 1024 * 1024; // 256 MB total buffered nested layers
+const MAX_LAYER_DEPTH: usize = 2;
 /// Total decompressed tar payload bytes accepted from one archive. Bounds
 /// gzip bombs and absurd tar size fields while allowing real image layers.
 const MAX_TOTAL_TAR_DATA_BYTES: u64 = 4 * 1024 * 1024 * 1024; // 4 GiB
@@ -146,9 +149,21 @@ impl OciInspector {
     }
 
     /// Inspects an uncompressed or gzip-compressed tar archive stream without writing to disk.
+    ///
+    /// Supports both direct rootfs tarballs and nested `docker save` / OCI image layout archives
+    /// containing `manifest.json`, `index.json`, `layer.tar`, or `blobs/sha256/*` layers.
     pub fn inspect_tar_stream<R: Read>(
         &self,
+        reader: R,
+    ) -> Result<Vec<ContainerPackage>, ContainerError> {
+        self.inspect_tar_stream_at_depth(reader, 0, None)
+    }
+
+    fn inspect_tar_stream_at_depth<R: Read>(
+        &self,
         mut reader: R,
+        depth: usize,
+        layer_id: Option<&str>,
     ) -> Result<Vec<ContainerPackage>, ContainerError> {
         let mut magic = [0u8; 2];
         let bytes_read = reader.read(&mut magic)?;
@@ -157,14 +172,12 @@ impl OciInspector {
         }
 
         if bytes_read == 2 && magic == [0x1F, 0x8B] {
-            // Gzip compressed
             let chained = (&magic[..]).chain(reader);
             let decoder = GzDecoder::new(chained);
-            self.inspect_raw_tar_stream(decoder)
+            self.inspect_raw_tar_stream(decoder, depth, layer_id)
         } else {
-            // Uncompressed tar
             let chained = (&magic[..bytes_read]).chain(reader);
-            self.inspect_raw_tar_stream(chained)
+            self.inspect_raw_tar_stream(chained, depth, layer_id)
         }
     }
 
@@ -172,10 +185,17 @@ impl OciInspector {
     fn inspect_raw_tar_stream<R: Read>(
         &self,
         mut reader: R,
+        depth: usize,
+        layer_id: Option<&str>,
     ) -> Result<Vec<ContainerPackage>, ContainerError> {
         let mut packages = Vec::new();
         let mut header = [0u8; BLOCK_SIZE];
         let mut total_data_bytes: u64 = 0;
+        let mut nested_buffered_bytes: u64 = 0;
+        let mut declared_layers: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut candidate_layers: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut is_image_archive = false;
 
         loop {
             let bytes_read = match reader.read_exact(&mut header) {
@@ -185,7 +205,6 @@ impl OciInspector {
             };
 
             if bytes_read == 0 || header.iter().all(|&b| b == 0) {
-                // Two consecutive zero blocks or end of file
                 break;
             }
 
@@ -239,32 +258,67 @@ impl OciInspector {
             }
 
             let norm_path = full_path.trim_start_matches("./");
+            let is_regular = typeflag == b'0' || typeflag == 0;
 
             let is_apk =
                 norm_path == "lib/apk/db/installed" || norm_path.ends_with("/lib/apk/db/installed");
             let is_dpkg =
                 norm_path == "var/lib/dpkg/status" || norm_path.ends_with("/var/lib/dpkg/status");
+            let is_manifest = depth == 0 && norm_path == "manifest.json";
+            let is_index = depth == 0 && norm_path == "index.json";
+            let is_nested_tar = depth < MAX_LAYER_DEPTH
+                && (norm_path.ends_with(".tar")
+                    || norm_path.ends_with(".tar.gz")
+                    || norm_path.ends_with(".tgz")
+                    || norm_path.starts_with("blobs/sha256/"));
 
-            if (is_apk || is_dpkg)
-                && (typeflag == b'0' || typeflag == 0)
-                && size <= MAX_MANIFEST_BYTES as u64
-            {
-                let mut data_buf = vec![0u8; size as usize];
-                reader.read_exact(&mut data_buf)?;
-
-                let padding = (data_blocks_len - size) as usize;
-                if padding > 0 {
-                    let mut pad_buf = vec![0u8; padding];
-                    reader.read_exact(&mut pad_buf)?;
-                }
-
+            if (is_apk || is_dpkg) && is_regular && size <= MAX_MANIFEST_BYTES as u64 {
+                let data_buf = Self::read_entry_with_padding(&mut reader, size, data_blocks_len)?;
                 if let Ok(content_str) = std::str::from_utf8(&data_buf) {
                     if is_apk {
-                        packages.extend(Self::parse_apk_db(content_str, None));
-                    } else if is_dpkg {
-                        packages.extend(Self::parse_dpkg_status(content_str, None));
+                        packages.extend(Self::parse_apk_db(content_str, layer_id));
+                    } else {
+                        packages.extend(Self::parse_dpkg_status(content_str, layer_id));
                     }
                 }
+            } else if (is_manifest || is_index) && is_regular && size <= MAX_MANIFEST_BYTES as u64 {
+                is_image_archive = true;
+                let data_buf = Self::read_entry_with_padding(&mut reader, size, data_blocks_len)?;
+                if let Ok(val) = serde_json::from_slice::<serde_json::Value>(&data_buf) {
+                    if is_manifest {
+                        if let Some(arr) = val.as_array() {
+                            for item in arr {
+                                if let Some(layers) = item.get("Layers").and_then(|l| l.as_array())
+                                {
+                                    for l in layers {
+                                        if let Some(lp) = l.as_str() {
+                                            declared_layers
+                                                .insert(lp.trim_start_matches("./").to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if let Some(manifests) = val.get("manifests").and_then(|m| m.as_array())
+                    {
+                        for m in manifests {
+                            if let Some(digest) = m.get("digest").and_then(|d| d.as_str()) {
+                                if let Some(hex) = digest.strip_prefix("sha256:") {
+                                    declared_layers.insert(format!("blobs/sha256/{hex}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if is_nested_tar
+                && is_regular
+                && size > 0
+                && size <= MAX_NESTED_LAYER_BYTES
+                && nested_buffered_bytes.saturating_add(size) <= MAX_NESTED_LAYERS_TOTAL_BYTES
+            {
+                let data_buf = Self::read_entry_with_padding(&mut reader, size, data_blocks_len)?;
+                nested_buffered_bytes += size;
+                candidate_layers.push((norm_path.to_string(), data_buf));
             } else {
                 // Discard data blocks without storing in memory
                 let mut discarded: u64 = 0;
@@ -277,6 +331,61 @@ impl OciInspector {
             }
         }
 
+        // First expand any OCI manifest blobs discovered via index.json to learn layer digests.
+        if depth == 0 && !candidate_layers.is_empty() {
+            for (path, data) in &candidate_layers {
+                if declared_layers.contains(path) && data.starts_with(b"{") {
+                    if let Ok(val) = serde_json::from_slice::<serde_json::Value>(data) {
+                        if let Some(layers) = val.get("layers").and_then(|l| l.as_array()) {
+                            for l in layers {
+                                if let Some(digest) = l.get("digest").and_then(|d| d.as_str()) {
+                                    if let Some(hex) = digest.strip_prefix("sha256:") {
+                                        declared_layers.insert(format!("blobs/sha256/{hex}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inspect nested layer tarballs (either explicitly referenced in manifest/index,
+        // or any `.tar`/`.tar.gz`/`.tgz` layer archive when no index was present).
+        for (path, data) in candidate_layers {
+            let is_tar_or_gz = path.ends_with(".tar")
+                || path.ends_with(".tar.gz")
+                || path.ends_with(".tgz")
+                || (data.len() >= 2 && data[..2] == [0x1F, 0x8B])
+                || (data.len() >= 262 && &data[257..262] == b"ustar");
+            if !is_tar_or_gz {
+                continue;
+            }
+            if is_image_archive && !declared_layers.is_empty() && !declared_layers.contains(&path) {
+                continue;
+            }
+            if let Ok(layer_pkgs) =
+                self.inspect_tar_stream_at_depth(std::io::Cursor::new(data), depth + 1, Some(&path))
+            {
+                packages.extend(layer_pkgs);
+            }
+        }
+
         Ok(packages)
+    }
+
+    fn read_entry_with_padding<R: Read>(
+        reader: &mut R,
+        size: u64,
+        data_blocks_len: u64,
+    ) -> Result<Vec<u8>, ContainerError> {
+        let mut data_buf = vec![0u8; size as usize];
+        reader.read_exact(&mut data_buf)?;
+        let padding = (data_blocks_len - size) as usize;
+        if padding > 0 {
+            let mut pad_buf = vec![0u8; padding];
+            reader.read_exact(&mut pad_buf)?;
+        }
+        Ok(data_buf)
     }
 }

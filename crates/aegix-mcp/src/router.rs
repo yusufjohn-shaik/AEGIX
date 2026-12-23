@@ -52,10 +52,23 @@ impl McpRouter {
         }
     }
 
-    /// Handles the MCP lifecycle `initialize` method.
-    fn handle_initialize(&self, id: Option<RequestId>) -> JsonRpcResponse {
+    /// Handles the MCP lifecycle `initialize` method with version negotiation.
+    fn handle_initialize(
+        &self,
+        id: Option<RequestId>,
+        params: Option<serde_json::Value>,
+    ) -> JsonRpcResponse {
+        let requested_version = params
+            .as_ref()
+            .and_then(|p| p.get("protocolVersion"))
+            .and_then(|v| v.as_str());
+        let negotiated_version = match requested_version {
+            Some(ver) if SUPPORTED_PROTOCOL_VERSIONS.contains(&ver) => ver,
+            _ => MCP_PROTOCOL_VERSION,
+        };
+
         let result = InitializeResult {
-            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
+            protocol_version: negotiated_version.to_string(),
             capabilities: ServerCapabilities {
                 tools: ToolsCapability { list_changed: false },
                 resources: ResourcesCapability {
@@ -69,7 +82,7 @@ impl McpRouter {
                 version: env!("CARGO_PKG_VERSION").to_string(),
             },
             instructions: Some(
-                "Aegix Autonomous Security Intelligence MCP Server. Provides static analysis, secret leak discovery, SCA, IaC auditing, CI/CD pipeline verification, and MITRE ATT&CK threat modeling.".to_string(),
+                "Aegix Autonomous Security Intelligence MCP Server. Provides static analysis, secret leak discovery, SCA, cloud posture, API contract linting, container auditing, IaC auditing, CI/CD pipeline verification, scope-gated DAST/network recon, and MITRE ATT&CK threat modeling.".to_string(),
             ),
         };
 
@@ -234,7 +247,7 @@ impl McpHandler for McpRouter {
 
         // 2. Route standard requests
         let response = match method {
-            "initialize" => self.handle_initialize(id),
+            "initialize" => self.handle_initialize(id, request.params),
             "ping" => JsonRpcResponse::success(id, json!({})),
             "tools/list" => self.handle_tools_list(id),
             "tools/call" => self.handle_tools_call(id, request.params).await,

@@ -23,6 +23,19 @@ pub enum DistError {
         actual: String,
     },
 
+    #[error("Size mismatch for asset '{asset}': expected {expected} bytes, found {actual} bytes")]
+    SizeMismatch {
+        asset: String,
+        expected: u64,
+        actual: u64,
+    },
+
+    #[error("Release manifest is missing a cryptographic signature")]
+    MissingSignature,
+
+    #[error("Release manifest signature verification failed: {0}")]
+    InvalidSignature(String),
+
     #[error(
         "Semver downgrade rejection: active version {current} is >= target version {proposed}"
     )]

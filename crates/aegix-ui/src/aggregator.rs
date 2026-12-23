@@ -42,18 +42,30 @@ impl DefaultMetricsAggregator {
     }
 
     fn detect_engine(rule_id: &str, driver_name: &str) -> &'static str {
-        if rule_id.starts_with("CG-SEC") {
+        if rule_id.starts_with("CG-SEC-") || rule_id.starts_with("CG-SECR-") {
             "Secrets"
-        } else if rule_id.starts_with("IAC") {
+        } else if rule_id.starts_with("CG-IAC-") || rule_id.starts_with("IAC") {
             "IaC Security"
-        } else if rule_id.starts_with("PIPELINE") {
+        } else if rule_id.starts_with("CG-CLOUD-") {
+            "Cloud Posture"
+        } else if rule_id.starts_with("CG-PIPE-") || rule_id.starts_with("PIPELINE") {
             "CI/CD Pipeline"
-        } else if rule_id.starts_with("MOB") {
+        } else if rule_id.starts_with("CG-MOB-") || rule_id.starts_with("MOB") {
             "Mobile App"
-        } else if rule_id.starts_with("CG-DOCKER") || rule_id.starts_with("CG-CONT") {
+        } else if rule_id.starts_with("CG-DOCKER") || rule_id.starts_with("CG-CONT-") {
             "Container"
-        } else if rule_id.starts_with("API-") {
+        } else if rule_id.starts_with("CG-API-") || rule_id.starts_with("API-") {
             "API Contract"
+        } else if rule_id.starts_with("CG-DAST-") {
+            "DAST"
+        } else if rule_id.starts_with("CG-NET-") {
+            "Network"
+        } else if rule_id.starts_with("RUSTSEC-")
+            || rule_id.starts_with("GHSA-")
+            || rule_id.starts_with("CVE-")
+            || rule_id.starts_with("CG-SCA-")
+        {
+            "SCA"
         } else if rule_id.starts_with("CG-") {
             "SAST"
         } else if !driver_name.is_empty() {
@@ -90,50 +102,88 @@ impl DefaultMetricsAggregator {
         }
     }
 
+    fn has_cwe(props: Option<&serde_json::Value>, ids: &[u64]) -> bool {
+        let Some(props) = props else {
+            return false;
+        };
+        if let Some(cwe) = props.get("cwe") {
+            if let Some(n) = cwe.as_u64() {
+                if ids.contains(&n) {
+                    return true;
+                }
+            } else if let Some(s) = cwe.as_str() {
+                if ids
+                    .iter()
+                    .any(|id| s.eq_ignore_ascii_case(&format!("CWE-{id}")) || s == id.to_string())
+                {
+                    return true;
+                }
+            }
+        }
+        if let Some(cwes) = props.get("cwes").and_then(|v| v.as_array()) {
+            for entry in cwes {
+                if let Some(n) = entry.as_u64() {
+                    if ids.contains(&n) {
+                        return true;
+                    }
+                } else if let Some(s) = entry.as_str() {
+                    if ids.iter().any(|id| {
+                        s.eq_ignore_ascii_case(&format!("CWE-{id}")) || s == id.to_string()
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     fn generate_compliance_scorecard(
-        results_count: usize,
-        severities: &SeverityCount,
+        injection_count: usize,
+        auth_count: usize,
+        hardening_count: usize,
+        t1190_count: usize,
     ) -> Vec<ComplianceCategory> {
         vec![
             ComplianceCategory {
                 framework: "OWASP Top 10 (2021)".to_string(),
-                requirement: "A03:2021 - Injection (SQLi, CMDI)".to_string(),
-                status: if severities.critical == 0 {
+                requirement: "A03:2021 - Injection (SQLi, CMDI, XSS)".to_string(),
+                status: if injection_count == 0 {
                     "Passed".to_string()
                 } else {
                     "Action Required".to_string()
                 },
-                finding_count: severities.critical,
+                finding_count: injection_count,
             },
             ComplianceCategory {
                 framework: "OWASP Top 10 (2021)".to_string(),
                 requirement: "A07:2021 - Identification & Authentication Failures".to_string(),
-                status: if severities.high == 0 {
+                status: if auth_count == 0 {
                     "Passed".to_string()
                 } else {
                     "Review Needed".to_string()
                 },
-                finding_count: severities.high,
+                finding_count: auth_count,
             },
             ComplianceCategory {
                 framework: "CIS Benchmarks".to_string(),
                 requirement: "Hardening & Least Privilege Access".to_string(),
-                status: if severities.medium <= 2 {
+                status: if hardening_count == 0 {
                     "Compliant".to_string()
                 } else {
                     "Non-Compliant".to_string()
                 },
-                finding_count: severities.medium,
+                finding_count: hardening_count,
             },
             ComplianceCategory {
                 framework: "MITRE ATT&CK".to_string(),
                 requirement: "T1190 - Exploit Public-Facing Application".to_string(),
-                status: if results_count == 0 {
+                status: if t1190_count == 0 {
                     "Clean".to_string()
                 } else {
                     "Exposed".to_string()
                 },
-                finding_count: results_count,
+                finding_count: t1190_count,
             },
         ]
     }
@@ -148,13 +198,76 @@ impl ReportAggregator for DefaultMetricsAggregator {
         let mut severities = SeverityCount::default();
         let mut engine_map: HashMap<String, usize> = HashMap::new();
         let mut top_findings = Vec::new();
+        let mut injection_count = 0usize;
+        let mut auth_count = 0usize;
+        let mut hardening_count = 0usize;
+        let mut t1190_count = 0usize;
+        let mut attack_choke_points = 0usize;
 
         for run in &sarif.runs {
             let driver_name = run.tool.driver.name.as_str();
 
             for res in &run.results {
                 let rule_id = res.rule_id.as_str();
+                let props = res.properties.as_ref();
                 let severity_str = Self::classify_severity(rule_id, &res.level);
+
+                if rule_id.contains("SQLI")
+                    || rule_id.contains("CMDI")
+                    || rule_id.contains("XSS")
+                    || rule_id.contains("INJ")
+                    || Self::has_cwe(props, &[78, 79, 89, 94, 95])
+                {
+                    injection_count += 1;
+                }
+                if rule_id.contains("AUTH")
+                    || rule_id.starts_with("CG-SEC-")
+                    || rule_id.starts_with("CG-SECR-")
+                    || rule_id == "CG-MOB-010"
+                    || rule_id == "CG-API-001"
+                    || rule_id.contains("KEY")
+                    || rule_id.contains("JWT")
+                    || Self::has_cwe(props, &[287, 306, 522, 798])
+                {
+                    auth_count += 1;
+                }
+                if rule_id.starts_with("CG-IAC-")
+                    || rule_id.starts_with("CG-CONT-")
+                    || rule_id.starts_with("CG-CLOUD-")
+                    || rule_id.starts_with("CG-PIPE-")
+                    || matches!(
+                        rule_id,
+                        "CG-MOB-001" | "CG-MOB-002" | "CG-MOB-005" | "CG-MOB-009"
+                    )
+                    || Self::has_cwe(props, &[250, 269, 732])
+                {
+                    hardening_count += 1;
+                }
+                let has_t1190_prop = props
+                    .and_then(|p| p.get("mitreTechniques"))
+                    .and_then(|v| v.as_array())
+                    .is_some_and(|arr| arr.iter().any(|t| t.as_str() == Some("T1190")));
+                if has_t1190_prop
+                    || rule_id.starts_with("CG-API-")
+                    || rule_id.starts_with("CG-DAST-")
+                    || rule_id.starts_with("CG-SQLI-")
+                    || rule_id.starts_with("CG-XSS-")
+                    || rule_id.starts_with("CG-PATH-")
+                    || rule_id.starts_with("CG-DESER-")
+                    || rule_id.starts_with("RUSTSEC-")
+                    || rule_id.starts_with("GHSA-")
+                    || rule_id.starts_with("CVE-")
+                    || Self::has_cwe(props, &[22, 79, 89, 502, 918, 1395])
+                {
+                    t1190_count += 1;
+                }
+                if props
+                    .and_then(|p| p.get("chokePoint").or_else(|| p.get("isChokePoint")))
+                    .and_then(|v| v.as_bool())
+                    == Some(true)
+                {
+                    attack_choke_points += 1;
+                }
 
                 match severity_str {
                     "Critical" => severities.critical += 1,
@@ -212,12 +325,12 @@ impl ReportAggregator for DefaultMetricsAggregator {
 
         let total_findings = severities.total();
         let posture = Self::calculate_posture_score(&severities);
-        let compliance = Self::generate_compliance_scorecard(total_findings, &severities);
-        let attack_choke_points = if severities.critical > 0 {
-            std::cmp::max(1, severities.critical / 2)
-        } else {
-            0
-        };
+        let compliance = Self::generate_compliance_scorecard(
+            injection_count,
+            auth_count,
+            hardening_count,
+            t1190_count,
+        );
 
         Ok(ExecutiveReport {
             title: format!("Aegix Executive Security Report - {}", target_name),

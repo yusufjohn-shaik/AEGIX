@@ -97,3 +97,53 @@ async fn test_probe_banner_active_http() {
 
     assert!(banner.contains("HTTP/1.1") || banner.contains("TestHTTP"));
 }
+
+#[test]
+fn test_sanitize_banner_preserves_utf8_strips_osc_dcs_and_caps_len() {
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"\x1b]0;evil-title\x07");
+    raw.extend_from_slice(b"\x1bP1$rhidden\x1b\\");
+    raw.extend_from_slice("café 🚀 ".as_bytes());
+    raw.extend(std::iter::repeat_n(b'A', 1500));
+
+    let clean = sanitize_banner(&raw);
+    assert!(
+        clean.starts_with("café 🚀 "),
+        "UTF-8 banner content must be preserved after stripping OSC/DCS: {clean:?}"
+    );
+    assert!(!clean.contains("evil-title"));
+    assert!(!clean.contains("hidden"));
+    assert!(
+        clean.len() <= 1024,
+        "sanitized banner must be capped at 1024 bytes, got {}",
+        clean.len()
+    );
+}
+
+#[tokio::test]
+async fn test_tcp_scanner_zero_concurrency_does_not_deadlock() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((mut socket, _)) = listener.accept().await {
+            let _ = socket.write_all(b"READY\r\n").await;
+        }
+    });
+
+    let target = PinnedTarget::new("localhost", addr.ip(), addr.port());
+    let scanner = TcpScanner {
+        concurrency: 0,
+        timeout: Duration::from_millis(300),
+    };
+
+    let findings = tokio::time::timeout(
+        Duration::from_secs(2),
+        scanner.scan_ports(&target, &[addr.port()]),
+    )
+    .await
+    .expect("zero concurrency must clamp to 1 instead of deadlocking")
+    .expect("scan succeeds");
+
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].status, PortStatus::Open);
+}

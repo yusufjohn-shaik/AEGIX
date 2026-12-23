@@ -12,6 +12,10 @@ aegix-sast = { workspace = true }
 aegix-sca = { workspace = true }
 aegix-secret = { workspace = true }
 aegix-container = { workspace = true }
+aegix-cloud = { workspace = true }
+aegix-api = { workspace = true }
+aegix-dast = { workspace = true }
+aegix-net = { workspace = true }
 aegix-iac = { workspace = true }
 aegix-pipeline = { workspace = true }
 aegix-mobile = { workspace = true }
@@ -29,3 +33,4 @@ async-trait = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 time = { workspace = true }
+url = { workspace = true }

@@ -1,4 +1,4 @@
-use aegix_proc::{execute_process, ProcessOptions};
+use aegix_proc::{execute_process, execute_process_raw, ProcessOptions};
 use std::time::Duration;
 
 #[tokio::test]
@@ -143,4 +143,89 @@ async fn test_ambient_secrets_are_not_inherited() {
         "ambient secrets leaked into subprocess: {}",
         output.stdout
     );
+}
+
+#[tokio::test]
+async fn test_raw_output_preserves_invalid_utf8_bytes() {
+    let options = ProcessOptions::new(
+        "sh",
+        vec![
+            "-c".to_string(),
+            "printf '\\377\\376\\375\\374'".to_string(),
+        ],
+    )
+    .with_max_output(4);
+
+    let output = execute_process_raw(options)
+        .await
+        .expect("Raw execution failed");
+
+    assert_eq!(output.exit_code, Some(0));
+    assert!(!output.truncated);
+    assert_eq!(output.stdout, vec![0xff, 0xfe, 0xfd, 0xfc]);
+}
+
+#[tokio::test]
+async fn test_os_env_var_passed_to_child() {
+    let options = ProcessOptions::new(
+        "sh",
+        vec![
+            "-c".to_string(),
+            "printf '%s' \"$AEGIX_OS_ENV\"".to_string(),
+        ],
+    )
+    .with_env_os("AEGIX_OS_ENV", "os-env-value");
+
+    let output = execute_process_raw(options)
+        .await
+        .expect("Raw execution failed");
+
+    assert_eq!(output.exit_code, Some(0));
+    assert_eq!(output.stdout, b"os-env-value");
+}
+
+#[tokio::test]
+async fn test_child_stdin_is_dev_null() {
+    let options = ProcessOptions::new("cat", vec![]).with_timeout(Duration::from_secs(2));
+    let output = execute_process(options).await.expect("cat should see EOF");
+    assert_eq!(output.exit_code, Some(0));
+    assert!(output.stdout.is_empty());
+}
+
+#[tokio::test]
+async fn test_combined_stdout_stderr_respects_max_output_bytes() {
+    let options = ProcessOptions::new(
+        "sh",
+        vec![
+            "-c".to_string(),
+            "head -c 500 /dev/zero | tr '\\0' a; head -c 500 /dev/zero | tr '\\0' b >&2"
+                .to_string(),
+        ],
+    )
+    .with_max_output(200);
+
+    let output = execute_process_raw(options)
+        .await
+        .expect("combined cap execution");
+    assert!(output.truncated);
+    assert!(
+        output.stdout.len() + output.stderr.len() <= 200,
+        "combined output exceeded cap: {} + {}",
+        output.stdout.len(),
+        output.stderr.len()
+    );
+}
+
+#[tokio::test]
+async fn test_subsecond_timeout_reports_one_second() {
+    let options = ProcessOptions::new("sleep", vec!["10".to_string()])
+        .with_timeout(Duration::from_millis(200));
+
+    match execute_process(options).await {
+        Err(aegix_core::AegixError::Process(aegix_core::ProcessError::Timeout {
+            duration_secs,
+            ..
+        })) => assert_eq!(duration_secs, 1),
+        other => panic!("Expected Timeout(1), got: {other:?}"),
+    }
 }

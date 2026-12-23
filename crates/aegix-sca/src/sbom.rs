@@ -1,5 +1,7 @@
 use crate::error::ScaError;
 use crate::models::Package;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use serde::Serialize;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -47,14 +49,51 @@ struct CycloneDxComponent<'a> {
     version: &'a str,
     purl: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    hashes: Vec<CycloneDxHash<'a>>,
+    hashes: Vec<CycloneDxHash>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct CycloneDxHash<'a> {
+struct CycloneDxHash {
     alg: &'static str,
-    content: &'a str,
+    content: String,
+}
+
+fn format_cyclonedx_hash(raw: &str) -> Option<CycloneDxHash> {
+    let trimmed = raw.trim();
+    if let Some(b64) = trimmed.strip_prefix("sha512-") {
+        let bytes = BASE64.decode(b64.trim()).ok()?;
+        if bytes.len() == 64 {
+            return Some(CycloneDxHash {
+                alg: "SHA-512",
+                content: aegix_core::hex_lower(bytes),
+            });
+        }
+        return None;
+    }
+    if let Some(b64) = trimmed.strip_prefix("sha256-") {
+        let bytes = BASE64.decode(b64.trim()).ok()?;
+        if bytes.len() == 32 {
+            return Some(CycloneDxHash {
+                alg: "SHA-256",
+                content: aegix_core::hex_lower(bytes),
+            });
+        }
+        return None;
+    }
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(CycloneDxHash {
+            alg: "SHA-256",
+            content: trimmed.to_ascii_lowercase(),
+        });
+    }
+    if trimmed.len() == 128 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(CycloneDxHash {
+            alg: "SHA-512",
+            content: trimmed.to_ascii_lowercase(),
+        });
+    }
+    None
 }
 
 pub fn generate_cyclonedx_json(
@@ -66,12 +105,9 @@ pub fn generate_cyclonedx_json(
     for pkg in packages {
         let mut hashes = Vec::new();
         if let Some(chk) = &pkg.checksum {
-            let alg = if chk.starts_with("sha512-") || chk.len() == 128 {
-                "SHA-512"
-            } else {
-                "SHA-256"
-            };
-            hashes.push(CycloneDxHash { alg, content: chk });
+            if let Some(h) = format_cyclonedx_hash(chk) {
+                hashes.push(h);
+            }
         }
 
         components.push(CycloneDxComponent {
@@ -109,6 +145,21 @@ pub fn generate_cyclonedx_json(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct SpdxCreationInfo {
+    created: String,
+    creators: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpdxRelationship {
+    spdx_element_id: &'static str,
+    relationship_type: &'static str,
+    related_spdx_element: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SpdxDocument<'a> {
     spdx_version: &'static str,
     data_license: &'static str,
@@ -116,7 +167,9 @@ struct SpdxDocument<'a> {
     spdx_id: &'static str,
     name: &'a str,
     document_namespace: String,
+    creation_info: SpdxCreationInfo,
     packages: Vec<SpdxPackage<'a>>,
+    relationships: Vec<SpdxRelationship>,
 }
 
 #[derive(Serialize)]
@@ -141,10 +194,16 @@ struct SpdxExternalRef<'a> {
 
 pub fn generate_spdx_json(project_name: &str, packages: &[Package]) -> Result<String, ScaError> {
     let mut spdx_packages = Vec::with_capacity(packages.len());
+    let mut relationships = Vec::with_capacity(packages.len());
 
     for (idx, pkg) in packages.iter().enumerate() {
         let clean_name = pkg.name.replace('@', "").replace('/', "-");
         let spdx_id = format!("SPDXRef-Package-{}-{}", clean_name, idx);
+        relationships.push(SpdxRelationship {
+            spdx_element_id: "SPDXRef-DOCUMENT",
+            relationship_type: "DESCRIBES",
+            related_spdx_element: spdx_id.clone(),
+        });
 
         spdx_packages.push(SpdxPackage {
             spdx_id,
@@ -166,7 +225,14 @@ pub fn generate_spdx_json(project_name: &str, packages: &[Package]) -> Result<St
         spdx_id: "SPDXRef-DOCUMENT",
         name: project_name,
         document_namespace: format!("https://aegix.dev/spdx/{}", project_name),
+        creation_info: SpdxCreationInfo {
+            created: OffsetDateTime::now_utc()
+                .format(&Rfc3339)
+                .unwrap_or_default(),
+            creators: vec![format!("Tool: aegix-sca-{}", env!("CARGO_PKG_VERSION"))],
+        },
         packages: spdx_packages,
+        relationships,
     };
 
     serde_json::to_string_pretty(&doc).map_err(ScaError::from)

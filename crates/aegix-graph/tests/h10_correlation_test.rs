@@ -602,3 +602,61 @@ fn test_unverified_edges_are_pruned() {
     assert_eq!(graph.prune_unverified_edges(), 0);
     assert_eq!(graph.edge_count(), 1);
 }
+
+#[test]
+fn test_unrelated_privilege_does_not_suppress_asset_to_impact() {
+    let correlator = StandardGraphCorrelator::new();
+    let mut graph = AttackGraph::new();
+
+    // Chain A has an unrelated privilege node elsewhere in the graph.
+    graph.add_node(
+        AttackNode::new(
+            "priv-other",
+            NodeKind::Privilege,
+            "Other Admin",
+            "Unrelated privilege",
+            0.8,
+            "test",
+        )
+        .with_location(NodeLocation {
+            file_path: Some("other/iam.tf".to_string()),
+            ..Default::default()
+        }),
+    );
+
+    // Chain B has asset -> impact in the same file, with no privilege in that file.
+    graph.add_node(
+        AttackNode::new(
+            "asset-b",
+            NodeKind::Asset,
+            "Customer Bucket",
+            "Public bucket",
+            0.9,
+            "test",
+        )
+        .with_location(NodeLocation {
+            file_path: Some("prod/storage.tf".to_string()),
+            ..Default::default()
+        }),
+    );
+    graph.add_node(
+        AttackNode::new(
+            "impact-b",
+            NodeKind::Impact,
+            "Data Exfiltration",
+            "Bulk leak",
+            1.0,
+            "test",
+        )
+        .with_location(NodeLocation {
+            file_path: Some("prod/storage.tf".to_string()),
+            ..Default::default()
+        }),
+    );
+
+    correlator.correlate(&mut graph).unwrap();
+    let out = graph.out_edges(&NodeId::from("asset-b"));
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].target, NodeId::from("impact-b"));
+    assert_eq!(out[0].kind, EdgeKind::ResultsIn);
+}

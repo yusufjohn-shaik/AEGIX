@@ -25,7 +25,7 @@ pub fn default_rules() -> Vec<SastRule> {
             "CG-SQLI-001",
             "SQL Injection via Unsanitized Formatting",
             SarifLevel::Error,
-            r#"(?i)(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z0-9_.`"]+\s+SET|DELETE\s+FROM)\s+.*(\+|%s|\{\}|\{[A-Za-z_][^}]*\}|\$|#\{|\.format\()"#,
+            r#"(?i)(SELECT\s+.+\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z0-9_.`"]+\s+SET|DELETE\s+FROM)\s+.*(\+|%s\s*%\s*|\{\}|\{[A-Za-z_][^}]*\}|\$[A-Za-z_{]|#\{|\.format\()"#,
             "Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements.",
             "https://cwe.mitre.org/data/definitions/89.html",
             "CWE-89",
@@ -35,7 +35,7 @@ pub fn default_rules() -> Vec<SastRule> {
             "CG-CMDI-001",
             "OS Command Injection via Shell Invocation",
             SarifLevel::Error,
-            r"(?i)(system|exec|spawn|popen)\s*\(\s*[^)]*(\+|%s|\{\}|\{[A-Za-z_][^}]*\}|\$|\.format\()",
+            r"(?i)(system|exec|spawn|popen)\s*\(\s*[^)]*(\+|%s|\{\}|\{[A-Za-z_][^}]*\}|\$[A-Za-z_{]|\.format\()",
             "Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs.",
             "https://cwe.mitre.org/data/definitions/78.html",
             "CWE-78",
@@ -45,7 +45,7 @@ pub fn default_rules() -> Vec<SastRule> {
             "CG-SECR-001",
             "Hardcoded Cryptographic Secret or API Token",
             SarifLevel::Error,
-            r"(?i)(AKIA[0-9A-Z]{16}|ghp_[0-9a-zA-Z]{36}|-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----)",
+            r"(?i)(AKIA[0-9A-Z]{16}|ghp_[0-9a-zA-Z]{36}|-----BEGIN (?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----)",
             "Hardcoded cryptographic secret or API token detected in source code. Store secrets in environment variables or a secret vault.",
             "https://cwe.mitre.org/data/definitions/798.html",
             "CWE-798",
@@ -70,5 +70,35 @@ pub fn default_rules() -> Vec<SastRule> {
             "https://cwe.mitre.org/data/definitions/327.html",
             "CWE-327",
         ).expect("Valid CRYP rule regex").with_confidence(Confidence::Medium),
+
+        SastRule::new(
+            "CG-XSS-001",
+            "Potential Cross-Site Scripting Sink",
+            SarifLevel::Warning,
+            r"(?i)(?:\.innerHTML\s*=|\.outerHTML\s*=|document\.write\s*\(|dangerouslySetInnerHTML)",
+            "Potential DOM-based XSS via unsafe HTML sink assignment. Prefer textContent or sanitize untrusted markup.",
+            "https://cwe.mitre.org/data/definitions/79.html",
+            "CWE-79",
+        ).expect("Valid XSS rule regex").with_confidence(Confidence::Medium),
+
+        SastRule::new(
+            "CG-DESER-001",
+            "Insecure Deserialization Primitive",
+            SarifLevel::Error,
+            r"(?i)(?:pickle\.loads?\s*\(|ObjectInputStream|BinaryFormatter|yaml\.unsafe_load\s*\()",
+            "Insecure deserialization may allow arbitrary code execution on untrusted input. Use safe structured parsers.",
+            "https://cwe.mitre.org/data/definitions/502.html",
+            "CWE-502",
+        ).expect("Valid DESER rule regex").with_confidence(Confidence::High),
+
+        SastRule::new(
+            "CG-CRYP-002",
+            "Weak Symmetric Cipher or ECB Mode",
+            SarifLevel::Warning,
+            r#"(?i)(?:AES\.MODE_ECB|\bDES\.new\b|\bARC4\.new\b|createCipher\(['"](?:des|rc4))"#,
+            "Weak symmetric cipher (DES/RC4) or deterministic ECB mode detected. Use AEAD ciphers (AES-256-GCM or ChaCha20-Poly1305).",
+            "https://cwe.mitre.org/data/definitions/327.html",
+            "CWE-327",
+        ).expect("Valid CRYP-002 rule regex").with_confidence(Confidence::Medium),
     ]
 }

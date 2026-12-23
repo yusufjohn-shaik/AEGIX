@@ -7,6 +7,7 @@ use aegix_threat::catalog::StaticThreatCatalog;
 use aegix_threat::mapper::ThreatMapper;
 use aegix_threat::models::{MitreTactic, StrideCategory};
 use aegix_threat::scorer::ThreatScorer;
+use aegix_threat::traits::AttackMapper;
 use serde_json::json;
 
 #[test]
@@ -112,4 +113,58 @@ fn test_scorer_aggregation() {
     let tech_scores = scorer.aggregate_technique_scores(&findings);
     assert!(tech_scores.contains_key("T1552"));
     assert!(tech_scores.contains_key("T1499"));
+}
+
+#[test]
+fn test_mapper_reads_singular_cwe_and_rule_name_and_navigator_defaults() {
+    use aegix_threat::models::MitreMatrixDomain;
+    use aegix_threat::navigator::NavigatorGenerator;
+
+    let catalog = StaticThreatCatalog::new();
+    let mapper = ThreatMapper::new(&catalog, &catalog);
+
+    let mut r = SarifResult::new("CG-SQLI-001", SarifLevel::Error, "SQL injection");
+    r.properties = Some(json!({
+        "ruleName": "SQL Injection via String Formatting",
+        "cwe": "CWE-89"
+    }));
+    let finding = mapper.map_sarif_result(&r);
+    assert_eq!(finding.title, "SQL Injection via String Formatting");
+    assert!(finding.cwe_ids.contains(&89));
+    assert!(finding.techniques.contains(&"T1190".to_string()));
+    assert!(finding
+        .stride_categories
+        .contains(&StrideCategory::Tampering));
+
+    // Cloud and Container domains must serialize to official Navigator domain enterprise-attack
+    assert_eq!(MitreMatrixDomain::CloudAttack.as_str(), "enterprise-attack");
+    assert_eq!(
+        MitreMatrixDomain::ContainerAttack.as_str(),
+        "enterprise-attack"
+    );
+    assert_eq!(MitreMatrixDomain::MobileAttack.as_str(), "mobile-attack");
+
+    // Empty tactics must fall back to a valid tactic slug, not a domain string
+    let mut no_tactic = finding.clone();
+    no_tactic.tactics.clear();
+    let layer = NavigatorGenerator::default().generate_layer(
+        "Test",
+        MitreMatrixDomain::CloudAttack,
+        &[no_tactic],
+    );
+    assert_eq!(layer.domain, "enterprise-attack");
+    assert_eq!(layer.techniques[0].tactic, "initial-access");
+
+    // Real SCA and mobile rule IDs map accurately
+    let (sca_tactics, sca_techs) = catalog.map_finding_to_techniques("RUSTSEC-2023-0001", &[]);
+    assert!(sca_tactics.contains(&MitreTactic::InitialAccess));
+    assert!(sca_techs.contains(&"T1195".to_string()));
+
+    let (mob_tactics, mob_techs) = catalog.map_finding_to_techniques("CG-MOB-001", &[]);
+    assert!(mob_tactics.contains(&MitreTactic::DefenseEvasion));
+    assert!(mob_techs.contains(&"T1562".to_string()));
+
+    let (mob4_tactics, mob4_techs) = catalog.map_finding_to_techniques("CG-MOB-004", &[]);
+    assert!(mob4_tactics.contains(&MitreTactic::PrivilegeEscalation));
+    assert!(mob4_techs.contains(&"T1068".to_string()));
 }

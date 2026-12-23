@@ -78,11 +78,14 @@ impl SecretEngine {
         Ok(self.scan_bytes(path, &bytes))
     }
 
-    /// Scan raw bytes, skipping binary-looking content.
+    /// Scan raw bytes, decoding UTF-16LE/BE text files and skipping binary blobs.
     ///
     /// Used for targets whose content comes from something other than the
     /// working tree, such as blobs read from the git index in `--staged` mode.
     pub fn scan_bytes(&self, path: &Path, bytes: &[u8]) -> Vec<SecretFinding> {
+        if let Some(decoded) = decode_utf16_with_bom(bytes) {
+            return self.scan_file_content(path, &decoded);
+        }
         if Self::looks_binary(bytes) {
             return Vec::new();
         }
@@ -95,6 +98,68 @@ impl SecretEngine {
     /// Scans a single text file's contents for secret patterns and high entropy tokens.
     pub fn scan_content(&self, path: &Path, content: &str) -> Vec<SecretFinding> {
         self.scan_file_content(path, content)
+    }
+
+    /// Replaces detected secret values in `text` with `[REDACTED:<RULE_ID>]`
+    /// markers so credentials cannot leak into LLM contexts or logs.
+    pub fn redact_text(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for segment in text.split_inclusive('\n') {
+            let (line, newline) = match segment.strip_suffix('\n') {
+                Some(stripped) => (stripped, "\n"),
+                None => (segment, ""),
+            };
+            out.push_str(&self.redact_line(line));
+            out.push_str(newline);
+        }
+        out
+    }
+
+    fn redact_line(&self, line: &str) -> String {
+        let mut spans: Vec<(usize, usize, &str)> = Vec::new();
+        for rule in &self.rules {
+            for caps in rule.pattern.captures_iter(line) {
+                let Some(mat) = caps.get(1).or_else(|| caps.get(0)) else {
+                    continue;
+                };
+                if let Some(min_ent) = rule.min_entropy {
+                    if calculate_shannon_entropy(mat.as_str()) < min_ent {
+                        continue;
+                    }
+                }
+                spans.push((mat.start(), mat.end(), rule.id.as_str()));
+            }
+        }
+        if spans.is_empty() {
+            return line.to_string();
+        }
+
+        spans.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+
+        let mut merged: Vec<(usize, usize, &str)> = Vec::with_capacity(spans.len());
+        for (start, end, rule_id) in spans {
+            if let Some(last) = merged.last_mut() {
+                if start <= last.1 {
+                    if end > last.1 {
+                        last.1 = end;
+                    }
+                    continue;
+                }
+            }
+            merged.push((start, end, rule_id));
+        }
+
+        let mut redacted = String::with_capacity(line.len());
+        let mut cursor = 0;
+        for (start, end, rule_id) in merged {
+            redacted.push_str(&line[cursor..start]);
+            redacted.push_str("[REDACTED:");
+            redacted.push_str(rule_id);
+            redacted.push(']');
+            cursor = end;
+        }
+        redacted.push_str(&line[cursor..]);
+        redacted
     }
 
     /// Scans a single text file's contents for secret patterns and high entropy tokens.
@@ -184,6 +249,10 @@ impl SecretScanner for SecretEngine {
             .follow_links(false)
             .into_iter()
             .filter_entry(|entry| {
+                // Never exclude the scan root or ancestors above it.
+                if entry.depth() == 0 {
+                    return true;
+                }
                 let file_name = entry.file_name().to_string_lossy();
                 if matches!(
                     file_name.as_ref(),
@@ -192,12 +261,9 @@ impl SecretScanner for SecretEngine {
                     return false;
                 }
 
-                let path = entry.path().to_string_lossy();
-                !excluded_paths.iter().any(|pattern| {
-                    file_name == pattern.as_str()
-                        || path.contains(&format!("/{pattern}/"))
-                        || path.ends_with(&format!("/{pattern}"))
-                })
+                !excluded_paths
+                    .iter()
+                    .any(|pattern| file_name == pattern.as_str())
             });
 
         for entry in walker {
@@ -236,5 +302,50 @@ impl SecretScanner for SecretEngine {
                 res
             })
             .collect()
+    }
+}
+
+/// Decode UTF-16LE/BE text when a BOM is present so `.env` files saved by
+/// Windows editors are not silently dropped as binary blobs.
+fn decode_utf16_with_bom(bytes: &[u8]) -> Option<String> {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[lo, hi]| u16::from_le_bytes([lo, hi]))
+            .collect();
+        return Some(String::from_utf16_lossy(&units));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[hi, lo]| u16::from_be_bytes([hi, lo]))
+            .collect();
+        return Some(String::from_utf16_lossy(&units));
+    }
+    None
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::SecretEngine;
+
+    #[test]
+    fn redact_text_replaces_credentials_and_preserves_layout() {
+        let engine = SecretEngine::default();
+        let aws = "AKIAIOSFODNN7EXAMPLE";
+        let ghp = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let input = format!("AWS_ACCESS_KEY_ID={aws}\nTOKEN={ghp}\nSAFE=hello");
+
+        let redacted = engine.redact_text(&input);
+
+        assert!(!redacted.contains(aws), "AWS key leaked: {redacted}");
+        assert!(!redacted.contains(ghp), "GitHub token leaked: {redacted}");
+        assert!(redacted.contains("[REDACTED:CG-SEC-AWS-001]"));
+        assert!(redacted.contains("[REDACTED:CG-SEC-GITHUB-001]"));
+        assert!(redacted.ends_with("\nSAFE=hello"));
     }
 }

@@ -310,11 +310,22 @@ impl ReportGenerator for DefaultHtmlReportGenerator {
       justify-content: space-between;
     }}
     @media print {{
-      body {{ background: #ffffff !important; color: #000000 !important; padding: 0; }}
-      .card {{ background: #ffffff !important; border: 1px solid #ccc !important; }}
-      th {{ background: #f0f0f0 !important; color: #333 !important; }}
-      td {{ border-bottom: 1px solid #ddd !important; }}
-      .badge {{ border: 1px solid #000 !important; color: #000 !important; background: transparent !important; }}
+      :root {{
+        --bg: #ffffff;
+        --card-bg: #ffffff;
+        --border: #cbd5e1;
+        --text-main: #0f172a;
+        --text-muted: #475569;
+      }}
+      body {{ background: #ffffff !important; color: #0f172a !important; padding: 0; }}
+      header {{ border-bottom-color: #cbd5e1 !important; }}
+      .card {{ background: #ffffff !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; }}
+      .kpi-stat, .card-title, .gauge-info h2, .gauge-info p, .meta, footer {{ color: #0f172a !important; }}
+      .remediation {{ color: #0369a1 !important; }}
+      .engine-tag {{ background: #f1f5f9 !important; color: #0f172a !important; border: 1px solid #cbd5e1 !important; }}
+      th {{ background: #f1f5f9 !important; color: #0f172a !important; }}
+      td {{ color: #0f172a !important; border-bottom: 1px solid #cbd5e1 !important; }}
+      .badge {{ border: 1px solid #0f172a !important; color: #0f172a !important; background: transparent !important; }}
     }}
   </style>
 </head>

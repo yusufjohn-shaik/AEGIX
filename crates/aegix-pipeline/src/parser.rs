@@ -1,8 +1,8 @@
 use crate::dsse::TrustedKeyRing;
 use crate::error::PipelineError;
 use crate::models::{
-    DsseEnvelope, PipelineDocument, PipelineFormat, ProvenanceVerification, SlsaStatement,
-    WorkflowDefinition,
+    DsseEnvelope, GitLabCiDefinition, PipelineDocument, PipelineFormat, ProvenanceVerification,
+    SlsaStatement, WorkflowDefinition,
 };
 use base64::prelude::*;
 use std::path::Path;
@@ -43,17 +43,18 @@ impl PipelineParser {
                     format,
                     file_path: path_hint.display().to_string(),
                     workflow: Some(workflow),
+                    gitlab_ci: None,
                     slsa: None,
                     raw_content: content.to_string(),
                 })
             }
             PipelineFormat::GitLabCi => {
-                // GitLab CI definitions normalize into WorkflowDefinition
-                let workflow: WorkflowDefinition = serde_norway::from_str(content)?;
+                let gitlab_ci: GitLabCiDefinition = serde_norway::from_str(content)?;
                 Ok(PipelineDocument {
                     format,
                     file_path: path_hint.display().to_string(),
-                    workflow: Some(workflow),
+                    workflow: None,
+                    gitlab_ci: Some(gitlab_ci),
                     slsa: None,
                     raw_content: content.to_string(),
                 })
@@ -64,6 +65,7 @@ impl PipelineParser {
                     format,
                     file_path: path_hint.display().to_string(),
                     workflow: None,
+                    gitlab_ci: None,
                     slsa: Some(slsa),
                     raw_content: content.to_string(),
                 })
@@ -159,6 +161,9 @@ impl PipelineParser {
 
     /// Finds 1-based line and column for token occurrence.
     pub fn calculate_line_hint(content: &str, token: &str) -> (usize, usize) {
+        if token.is_empty() {
+            return (1, 1);
+        }
         let lower_token = token.to_ascii_lowercase();
         for (i, line) in content.lines().enumerate() {
             if let Some(col) = line.find(token) {

@@ -7,9 +7,24 @@ use std::str::FromStr;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
-use crate::cidr::{is_bogon_or_metadata, is_hard_block_bogon, Cidr};
+use crate::cidr::{canonicalize_ipv4_forms, is_bogon_or_metadata, is_hard_block_bogon, Cidr};
 use crate::error::NetError;
 use crate::models::{PinnedTarget, SecurityScope};
+
+/// Maximum size of a `.security-scope.yaml` file accepted from disk.
+const MAX_SCOPE_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Strip surrounding brackets from a valid IPv6 literal (`"[::1]"` -> `"::1"`).
+///
+/// Non-IPv6 bracketed strings are returned unchanged so bracketed hostnames
+/// cannot bypass domain checks.
+#[must_use]
+pub fn strip_ipv6_brackets(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .filter(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok())
+        .unwrap_or(host)
+}
 
 /// Authorization state of a [`ScopeGate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,9 +97,10 @@ impl ScopeGate {
     /// The returned gate is unverified until [`ScopeGate::verify_hmac`] succeeds.
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, NetError> {
         let path = path.as_ref();
-        let content = std::fs::read_to_string(path).map_err(|e| {
-            NetError::ScopeParseError(format!("Failed to read {}: {e}", path.display()))
-        })?;
+        let content =
+            aegix_core::read_to_string_bounded(path, MAX_SCOPE_FILE_BYTES).map_err(|e| {
+                NetError::ScopeParseError(format!("Failed to read {}: {e}", path.display()))
+            })?;
         Self::from_str(&content)
     }
 
@@ -97,21 +113,14 @@ impl ScopeGate {
 
     /// Parse a `.security-scope.yaml` YAML string.
     pub fn from_yaml_str(yaml_str: &str) -> Result<Self, NetError> {
+        aegix_core::yaml::ensure_within_budget(yaml_str)
+            .map_err(|e| NetError::ScopeParseError(format!("Invalid YAML scope: {e}")))?;
         let scope: SecurityScope = serde_norway::from_str(yaml_str)
             .map_err(|e| NetError::ScopeParseError(format!("Invalid YAML syntax: {e}")))?;
 
-        // Reject malformed CIDRs instead of silently dropping them.
-        for cidr in scope
-            .authorized_cidrs
-            .iter()
-            .chain(scope.excluded_cidrs.iter())
-        {
-            Cidr::parse(cidr).map_err(|e| {
-                NetError::ScopeParseError(format!("Invalid CIDR '{cidr}' in scope: {e}"))
-            })?;
-        }
-
         let gate = Self::new(scope);
+        // Reject malformed CIDRs instead of silently dropping them.
+        gate.validate_cidrs()?;
         gate.validate_domain_patterns()?;
         gate.validate_time_window()?;
         if gate.has_default_route() {
@@ -121,6 +130,21 @@ impl ScopeGate {
             ));
         }
         Ok(gate)
+    }
+
+    /// Reject malformed entries in `authorized_cidrs` and `excluded_cidrs`.
+    fn validate_cidrs(&self) -> Result<(), NetError> {
+        for cidr in self
+            .scope
+            .authorized_cidrs
+            .iter()
+            .chain(self.scope.excluded_cidrs.iter())
+        {
+            Cidr::parse(cidr).map_err(|e| {
+                NetError::ScopeParseError(format!("Invalid CIDR '{cidr}' in scope: {e}"))
+            })?;
+        }
+        Ok(())
     }
 
     /// Reject malformed `authorized_domains` entries before any scan starts.
@@ -135,6 +159,16 @@ impl ScopeGate {
                 return Err(NetError::ScopeParseError(
                     "authorized_domains contains an empty pattern".to_string(),
                 ));
+            }
+            if trimmed.contains(',') {
+                return Err(NetError::ScopeParseError(format!(
+                    "Invalid domain pattern '{pattern}': commas are not permitted"
+                )));
+            }
+            if trimmed.contains("..") {
+                return Err(NetError::ScopeParseError(format!(
+                    "Invalid domain pattern '{pattern}': empty DNS labels ('..') are not permitted"
+                )));
             }
             if let Some(suffix) = trimmed.strip_prefix("*.") {
                 if suffix.is_empty() || suffix.contains('*') {
@@ -159,6 +193,7 @@ impl ScopeGate {
 
     /// Verify the scope HMAC and mark the gate authorized.
     pub fn verify_hmac(&mut self, secret_key: &[u8]) -> Result<(), NetError> {
+        self.validate_cidrs()?;
         self.validate_domain_patterns()?;
         self.validate_time_window()?;
         if self.has_default_route() {
@@ -183,6 +218,7 @@ impl ScopeGate {
             )));
         }
 
+        self.validate_cidrs()?;
         self.validate_domain_patterns()?;
         self.validate_time_window()?;
 
@@ -219,8 +255,16 @@ impl ScopeGate {
 /// `.example.com`. Exact entries match case-insensitively and ignore a
 /// single trailing DNS root dot.
 fn domain_pattern_matches(pattern: &str, host: &str) -> bool {
-    let pattern = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
-    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let pattern_trimmed = pattern.trim();
+    let host_trimmed = host.trim();
+    let pattern = pattern_trimmed
+        .strip_suffix('.')
+        .unwrap_or(pattern_trimmed)
+        .to_ascii_lowercase();
+    let host = host_trimmed
+        .strip_suffix('.')
+        .unwrap_or(host_trimmed)
+        .to_ascii_lowercase();
     if pattern.is_empty() || host.is_empty() {
         return false;
     }
@@ -314,10 +358,7 @@ impl ScopeGate {
 
         // 0. Localhost-only mode: never permit a non-loopback address, even if a malformed
         // scope tries to authorize one.
-        let canonical_ip = match ip {
-            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-            IpAddr::V4(_) => ip,
-        };
+        let canonical_ip = canonicalize_ipv4_forms(ip);
         if self.authorization == ScopeAuthorization::LocalUnverified && !canonical_ip.is_loopback()
         {
             return Err(NetError::ScopeViolation(format!(
@@ -382,23 +423,22 @@ impl ScopeGate {
 
     /// Validate a target (hostname or IP string) and port against scope rules without DNS resolution.
     pub fn validate_host(&self, host: &str, port: u16) -> Result<(), NetError> {
-        let host = host.trim();
+        let host = strip_ipv6_brackets(host.trim());
         self.check_expiration()?;
+        self.validate_cidrs()?;
         self.validate_domain_patterns()?;
 
         // 0. Localhost-only mode: reject remote hostnames and non-loopback literals.
         if self.authorization == ScopeAuthorization::LocalUnverified {
             let is_loopback_literal = host
                 .parse::<IpAddr>()
-                .map(|ip| {
-                    let canonical = match ip {
-                        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-                        IpAddr::V4(_) => ip,
-                    };
-                    canonical.is_loopback()
-                })
+                .map(|ip| canonicalize_ipv4_forms(ip).is_loopback())
                 .unwrap_or(false);
-            if !host.eq_ignore_ascii_case("localhost") && !is_loopback_literal {
+            let is_localhost_name = host
+                .strip_suffix('.')
+                .unwrap_or(host)
+                .eq_ignore_ascii_case("localhost");
+            if !is_localhost_name && !is_loopback_literal {
                 return Err(NetError::ScopeViolation(format!(
                     "Local-unverified mode permits only 'localhost' or loopback IP literals; '{host}' is not allowed."
                 )));
@@ -457,7 +497,7 @@ impl ScopeGate {
     /// Every resolved `A` and `AAAA` record is checked. If *any* address is out of scope or
     /// points to a bogon/cloud metadata service, the entire target is rejected immediately.
     pub fn validate_target(&self, target: &str, port: u16) -> Result<PinnedTarget, NetError> {
-        let target = target.trim();
+        let target = strip_ipv6_brackets(target.trim());
         self.validate_host(target, port)?;
 
         if let Ok(ip) = IpAddr::from_str(target) {

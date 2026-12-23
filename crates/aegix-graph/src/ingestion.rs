@@ -319,27 +319,30 @@ impl StandardTelemetryIngester {
         for finding in findings {
             let mut kind = NodeKind::Vulnerability;
 
-            for tactic in &finding.tactics {
-                match tactic {
-                    aegix_threat::models::MitreTactic::InitialAccess
-                    | aegix_threat::models::MitreTactic::Reconnaissance => {
-                        kind = NodeKind::Entrypoint;
-                        break;
-                    }
-                    aegix_threat::models::MitreTactic::Impact => {
-                        kind = NodeKind::Impact;
-                        break;
-                    }
-                    aegix_threat::models::MitreTactic::PrivilegeEscalation => {
-                        kind = NodeKind::Privilege;
-                        break;
-                    }
-                    aegix_threat::models::MitreTactic::CredentialAccess => {
-                        kind = NodeKind::Secret;
-                        break;
-                    }
-                    _ => {}
-                }
+            // Evaluate tactics by highest impact/specificity instead of sorted Vec order.
+            if finding
+                .tactics
+                .contains(&aegix_threat::models::MitreTactic::Impact)
+            {
+                kind = NodeKind::Impact;
+            } else if finding
+                .tactics
+                .contains(&aegix_threat::models::MitreTactic::PrivilegeEscalation)
+            {
+                kind = NodeKind::Privilege;
+            } else if finding
+                .tactics
+                .contains(&aegix_threat::models::MitreTactic::CredentialAccess)
+            {
+                kind = NodeKind::Secret;
+            } else if finding
+                .tactics
+                .contains(&aegix_threat::models::MitreTactic::InitialAccess)
+                || finding
+                    .tactics
+                    .contains(&aegix_threat::models::MitreTactic::Reconnaissance)
+            {
+                kind = NodeKind::Entrypoint;
             }
 
             let risk_score = if let Some(tri) = finding.tri_factor_score {

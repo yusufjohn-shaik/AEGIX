@@ -186,8 +186,42 @@ impl CloudParser {
             });
         }
 
-        // 2. AWS Security Group (Contains "IpPermissions" or "SecurityGroups")
-        if obj.contains_key("IpPermissions") || obj.contains_key("SecurityGroups") {
+        // 2. AWS Security Group (Contains "SecurityGroups" array or single "IpPermissions" object)
+        if let Some(groups) = obj.get("SecurityGroups").and_then(|v| v.as_array()) {
+            let mut resources = Vec::new();
+            for group in groups {
+                if let Some(group_obj) = group.as_object() {
+                    let rules = Self::extract_aws_sg_rules(group_obj);
+                    resources.push(CloudResource {
+                        provider: CloudProvider::Aws,
+                        resource_type: CloudResourceType::SecurityGroup,
+                        id: group_obj
+                            .get("GroupId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("sg-default")
+                            .to_string(),
+                        name: group_obj
+                            .get("GroupName")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("security-group")
+                            .to_string(),
+                        tags: HashMap::new(),
+                        server_side_encryption: None,
+                        security_rules: rules,
+                        associated_policies: Vec::new(),
+                        raw_properties: group.clone(),
+                    });
+                }
+            }
+
+            return Ok(CloudConfig {
+                detected_provider: CloudProvider::Aws,
+                resources,
+                policies: Vec::new(),
+            });
+        }
+
+        if obj.contains_key("IpPermissions") {
             let rules = Self::extract_aws_sg_rules(obj);
             let resource = CloudResource {
                 provider: CloudProvider::Aws,
@@ -247,7 +281,21 @@ impl CloudParser {
             let role_name = obj
                 .get("roleDefinitionName")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Owner");
+                .or_else(|| {
+                    obj.get("roleDefinitionId")
+                        .and_then(|v| v.as_str())
+                        .and_then(|id| {
+                            let lower = id.to_ascii_lowercase();
+                            if lower.ends_with("8e3af657-a8ff-443c-a75c-2fe8c4bcb635") {
+                                Some("Owner")
+                            } else if lower.ends_with("b24988ac-6180-42a0-ab88-20f7382dd24c") {
+                                Some("Contributor")
+                            } else {
+                                None
+                            }
+                        })
+                })
+                .unwrap_or("unknown");
             let resource = CloudResource {
                 provider: CloudProvider::Azure,
                 resource_type: CloudResourceType::AzureRoleAssignment,

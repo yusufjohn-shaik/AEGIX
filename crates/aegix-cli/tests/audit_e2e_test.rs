@@ -30,7 +30,7 @@ version = "1.0.210"
 
     assert_eq!(report.total_packages, 2);
     assert_eq!(report.findings.len(), 1);
-    assert_eq!(report.findings[0].vulnerability.id, "RUSTSEC-2020-0071");
+    assert_eq!(report.findings[0].vulnerability.id, "RUSTSEC-2020-0159");
 
     // Test CycloneDX SBOM generation
     let sbom = generate_cyclonedx_json("test-app", &report.packages).unwrap();

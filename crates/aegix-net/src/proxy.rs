@@ -12,20 +12,36 @@
 //! the duration of the supervised process.
 
 use crate::error::NetError;
-use crate::scope::ScopeGate;
+use crate::scope::{strip_ipv6_brackets, ScopeGate};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use url::Url;
 
 /// Maximum size of a proxy request header block.
 pub const MAX_PROXY_HEADER_BYTES: usize = 16 * 1024;
 
+/// Maximum concurrent client connections accepted by the loopback proxy.
+pub const MAX_PROXY_CONNECTIONS: usize = 128;
+
 /// Time allowed to read a proxy header or open the upstream connection.
 pub const PROXY_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Hop-by-hop HTTP headers that must never be forwarded across the proxy.
+const HOP_BY_HOP_HEADERS: [&str; 8] = [
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "upgrade",
+];
 
 /// A loopback proxy whose lifetime is tied to a supervised external tool.
 pub struct ScopeProxy {
@@ -40,11 +56,17 @@ impl ScopeProxy {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let scope = Arc::new(scope);
+        let permits = Arc::new(Semaphore::new(MAX_PROXY_CONNECTIONS));
 
         let task = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
+                let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
+                    drop(socket);
+                    continue;
+                };
                 let scope = Arc::clone(&scope);
                 tokio::spawn(async move {
+                    let _permit = permit;
                     let _ = serve(socket, scope).await;
                 });
             }
@@ -100,12 +122,18 @@ fn parse_proxy_request(head: &[u8]) -> Result<ProxyRequest, NetError> {
         .ok_or_else(|| NetError::InvalidTarget("Missing proxy HTTP version".to_string()))?;
 
     if method.eq_ignore_ascii_case("CONNECT") {
+        if target.contains('/') || target.contains('?') || target.contains('#') {
+            return Err(NetError::InvalidTarget(format!(
+                "CONNECT target '{target}' must be host:port authority only"
+            )));
+        }
         let url = Url::parse(&format!("http://{target}")).map_err(|e| {
             NetError::InvalidTarget(format!("Invalid CONNECT authority '{target}': {e}"))
         })?;
-        let host = url
-            .host_str()
-            .ok_or_else(|| NetError::InvalidTarget("CONNECT target has no host".to_string()))?
+        let host =
+            strip_ipv6_brackets(url.host_str().ok_or_else(|| {
+                NetError::InvalidTarget("CONNECT target has no host".to_string())
+            })?)
             .to_string();
         let port = url.port().unwrap_or(443);
         return Ok(ProxyRequest {
@@ -128,10 +156,11 @@ fn parse_proxy_request(head: &[u8]) -> Result<ProxyRequest, NetError> {
             url.scheme()
         )));
     }
-    let host = url
-        .host_str()
-        .ok_or_else(|| NetError::InvalidTarget("Proxy target has no host".to_string()))?
-        .to_string();
+    let host = strip_ipv6_brackets(
+        url.host_str()
+            .ok_or_else(|| NetError::InvalidTarget("Proxy target has no host".to_string()))?,
+    )
+    .to_string();
     let port = url
         .port_or_known_default()
         .ok_or_else(|| NetError::InvalidTarget("Proxy target has no known port".to_string()))?;
@@ -140,21 +169,37 @@ fn parse_proxy_request(head: &[u8]) -> Result<ProxyRequest, NetError> {
         None => url.path().to_string(),
     };
 
-    // Rewrite the absolute request target to origin form and drop hop-by-hop
-    // proxy headers so they are not forwarded to the target.
-    let mut forwarded = format!("{method} {origin_form} {version}\r\n");
-    for line in lines {
-        if line.is_empty() {
-            continue;
+    // Collect any connection-specific hop-by-hop header names declared by the client.
+    let raw_headers: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+    let mut dynamic_hop: Vec<String> = Vec::new();
+    for line in &raw_headers {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("connection") {
+                for token in value.split(',') {
+                    let trimmed = token.trim().to_ascii_lowercase();
+                    if !trimmed.is_empty() {
+                        dynamic_hop.push(trimmed);
+                    }
+                }
+            }
         }
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("proxy-connection:") || lower.starts_with("proxy-authorization:") {
-            continue;
+    }
+
+    // Rewrite the absolute request target to origin form, strip all hop-by-hop
+    // headers, and force `Connection: close` so a keep-alive connection cannot
+    // smuggle a second request past the scope check.
+    let mut forwarded = format!("{method} {origin_form} {version}\r\n");
+    for line in raw_headers {
+        if let Some((name, _)) = line.split_once(':') {
+            let lower = name.trim().to_ascii_lowercase();
+            if HOP_BY_HOP_HEADERS.contains(&lower.as_str()) || dynamic_hop.contains(&lower) {
+                continue;
+            }
         }
         forwarded.push_str(line);
         forwarded.push_str("\r\n");
     }
-    forwarded.push_str("\r\n");
+    forwarded.push_str("Connection: close\r\n\r\n");
 
     Ok(ProxyRequest {
         host,
@@ -164,25 +209,26 @@ fn parse_proxy_request(head: &[u8]) -> Result<ProxyRequest, NetError> {
     })
 }
 
-/// Resolve `host`, validate every address, and connect to the first one.
+/// Resolve `host`, validate every address, and connect to the first reachable one.
 async fn connect_validated(
     host: &str,
     port: u16,
     scope: &ScopeGate,
 ) -> Result<TcpStream, NetError> {
-    scope.validate_host(host, port)?;
+    let bare_host = strip_ipv6_brackets(host);
+    scope.validate_host(bare_host, port)?;
 
-    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((bare_host, port))
         .await
         .map_err(|e| NetError::DnsResolutionFailed {
-            host: host.to_string(),
+            host: bare_host.to_string(),
             reason: e.to_string(),
         })?
         .collect();
 
     if addrs.is_empty() {
         return Err(NetError::DnsResolutionFailed {
-            host: host.to_string(),
+            host: bare_host.to_string(),
             reason: "DNS resolution returned 0 IP records".to_string(),
         });
     }
@@ -193,10 +239,23 @@ async fn connect_validated(
         scope.validate_ip(addr.ip(), port)?;
     }
 
-    tokio::time::timeout(PROXY_HANDSHAKE_TIMEOUT, TcpStream::connect(addrs[0]))
-        .await
-        .map_err(|_| NetError::Timeout(format!("Connecting to {host}:{port} timed out")))?
-        .map_err(NetError::Io)
+    let mut last_err = None;
+    for addr in addrs {
+        match tokio::time::timeout(PROXY_HANDSHAKE_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => last_err = Some(NetError::Io(err)),
+            Err(_) => {
+                last_err = Some(NetError::Timeout(format!(
+                    "Connecting to {bare_host}:{port} timed out"
+                )));
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| NetError::DnsResolutionFailed {
+        host: bare_host.to_string(),
+        reason: "no validated address was reachable".to_string(),
+    }))
 }
 
 async fn serve(mut client: TcpStream, scope: Arc<ScopeGate>) -> Result<(), NetError> {

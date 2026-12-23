@@ -153,6 +153,11 @@ impl ContainerScanner for ContainerEngine {
                     Some(f.line_number),
                     None,
                 );
+                res.properties = Some(serde_json::json!({
+                    "ruleName": format!("Dockerfile {}", f.directive),
+                    "directive": f.directive,
+                    "remediation": f.recommendation,
+                }));
                 res.compute_deterministic_fingerprint();
                 res
             })

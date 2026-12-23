@@ -1,4 +1,4 @@
-//! Canonical MCP protocol data models complying with MCP Specification v2024-11-05 and JSON-RPC 2.0.
+//! Canonical MCP protocol data models supporting MCP v2024-11-05 through v2025-06-18 and JSON-RPC 2.0.
 
 #![deny(unsafe_code)]
 
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// Polymorphic JSON-RPC 2.0 Request ID (supports integer or string identifiers).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -146,6 +147,21 @@ pub struct InitializeResult {
 // MCP Tools Data Models
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolAnnotations {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_only_hint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destructive_hint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotent_hint: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_world_hint: Option<bool>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
@@ -153,6 +169,8 @@ pub struct Tool {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub input_schema: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<ToolAnnotations>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +198,8 @@ pub enum ToolContent {
 #[serde(rename_all = "camelCase")]
 pub struct CallToolResult {
     pub content: Vec<ToolContent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_content: Option<serde_json::Value>,
     #[serde(default)]
     pub is_error: bool,
 }
@@ -189,6 +209,16 @@ impl CallToolResult {
     pub fn success(text: String) -> Self {
         Self {
             content: vec![ToolContent::Text { text }],
+            structured_content: None,
+            is_error: false,
+        }
+    }
+
+    /// Constructs a successful tool result carrying both text and MCP structuredContent.
+    pub fn success_with_structured(text: String, structured: serde_json::Value) -> Self {
+        Self {
+            content: vec![ToolContent::Text { text }],
+            structured_content: Some(structured),
             is_error: false,
         }
     }
@@ -199,6 +229,7 @@ impl CallToolResult {
             content: vec![ToolContent::Text {
                 text: error_message,
             }],
+            structured_content: None,
             is_error: true,
         }
     }

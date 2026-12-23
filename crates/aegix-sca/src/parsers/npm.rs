@@ -2,7 +2,7 @@ use crate::error::ScaError;
 use crate::models::{Ecosystem, Package};
 use crate::traits::LockfileParser;
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Default, Clone)]
@@ -28,6 +28,12 @@ struct RawNpmPackage {
     integrity: Option<String>,
     #[serde(default)]
     dependencies: HashMap<String, String>,
+    #[serde(default, rename = "devDependencies")]
+    dev_dependencies: HashMap<String, String>,
+    #[serde(default, rename = "optionalDependencies")]
+    optional_dependencies: HashMap<String, String>,
+    #[serde(default, rename = "peerDependencies")]
+    peer_dependencies: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +60,20 @@ impl LockfileParser for NpmLockParser {
 
         // 1. Try modern lockfile v2/v3 (packages map)
         if let Some(packages_map) = raw_lock.packages {
+            let mut root_direct_deps = HashSet::new();
+            let has_root_entry = packages_map.contains_key("");
+            if let Some(root_pkg) = packages_map.get("") {
+                for name in root_pkg
+                    .dependencies
+                    .keys()
+                    .chain(root_pkg.dev_dependencies.keys())
+                    .chain(root_pkg.optional_dependencies.keys())
+                    .chain(root_pkg.peer_dependencies.keys())
+                {
+                    root_direct_deps.insert(name.clone());
+                }
+            }
+
             for (key, raw_pkg) in packages_map {
                 if key.is_empty() {
                     continue; // Skip root project definition
@@ -73,7 +93,9 @@ impl LockfileParser for NpmLockParser {
                     &key
                 };
 
-                let is_direct = key.matches("node_modules/").count() == 1;
+                let is_top_level = key.matches("node_modules/").count() == 1;
+                let is_direct =
+                    is_top_level && (!has_root_entry || root_direct_deps.contains(pkg_name));
 
                 let mut pkg = Package::new(
                     pkg_name,

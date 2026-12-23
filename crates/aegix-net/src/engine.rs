@@ -35,10 +35,10 @@ impl NetworkEngine {
         }
     }
 
-    /// Configure scanner concurrency.
+    /// Configure scanner concurrency (values below 1 are clamped to 1).
     #[must_use]
     pub fn with_concurrency(mut self, concurrency: usize) -> Self {
-        self.scanner.concurrency = concurrency;
+        self.scanner.concurrency = concurrency.max(1);
         self
     }
 
@@ -102,6 +102,17 @@ impl NetworkEngine {
                 None,
                 None,
             );
+            result.properties = Some(serde_json::json!({
+                "ruleName": if is_unencrypted {
+                    "Unencrypted Network Service"
+                } else {
+                    "Open Network Port"
+                },
+                "targetAsset": target,
+                "port": finding.port,
+                "service": finding.service,
+                "protocol": finding.protocol,
+            }));
             result.compute_deterministic_fingerprint();
             if let Some(ref mut map) = result.partial_fingerprints {
                 if let Some(hash) = map.get(aegix_core::sarif::FINGERPRINT_KEY).cloned() {

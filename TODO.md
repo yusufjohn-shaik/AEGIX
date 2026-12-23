@@ -17,7 +17,7 @@ These items address core credibility, developer adoption primitives, parser robu
 - [x] **CI Dogfooding (`.github/workflows/dco_and_lint.yml`):** Run Aegix on itself in GitHub Actions CI:
   - Build `aegix` release binary.
   - Run `aegix scan .` (SAST) on the workspace itself and verify SARIF telemetry export.
-- [x] **Project Renaming Decision & Refactor:** Migrated away from the generic/trademark-conflicted name *"Aegix"* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests.
+- [x] **Project Renaming Decision & Refactor:** Migrated away from the generic/trademark-conflicted name *"CyberGuard"* to **Aegix** (`aegix`). Updated CLI binary target, Clap definitions, and integration tests.
 
 ### Phase 1.2: Core Adoption Primitives (In-Engine Mechanics - Completed ✅)
 - [x] **Baseline File Support (`--baseline <FILE>`):**
@@ -34,7 +34,7 @@ These items address core credibility, developer adoption primitives, parser robu
   - Added typed confidence enum (`High`, `Medium`, `Low`) to every `SarifResult` / `Finding` alongside Severity and integrated into SARIF metadata and terminal reporting.
 
 ### Phase 1.3: Parser Rigor & Defensive Hardening
-- [ ] **Parser Fuzz Testing (`cargo-fuzz` / libFuzzer):**
+- [x] **Parser Fuzz Testing (`cargo-fuzz` / libFuzzer):**
   - Setup `fuzz/` target to fuzz untrusted parsers against memory exhaustion, infinite loops, and panics:
     - `fuzz_cargo_lock`: Cargo.lock TOML dependency parser.
     - `fuzz_npm_lock`: package-lock.json v1/v2/v3 parser.
@@ -44,7 +44,7 @@ These items address core credibility, developer adoption primitives, parser robu
     - `fuzz_plist`: XML/binary plist and entitlements depth guard.
     - `fuzz_openapi`: OpenAPI 3.0/3.1 and Swagger 2.0 spec parser.
     - `fuzz_yaml`: bounded YAML parsing across the API, cloud, IaC, and pipeline engines, including alias bombs.
-- [ ] **Paired Regression Test Fixtures:**
+- [x] **Paired Regression Test Fixtures:**
   - Ensure every security rule in SAST, Secret, Container, and DAST has paired **known-bad (true positive)** and **known-good (true negative)** test fixtures.
 
 ### Phase 1.4: Core Engine Upgrades (Modules 10–15)

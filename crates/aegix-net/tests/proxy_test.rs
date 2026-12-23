@@ -144,3 +144,102 @@ async fn test_proxy_tunnels_connect_requests() {
 
     echo_task.await.unwrap();
 }
+
+#[tokio::test]
+async fn test_proxy_forces_connection_close_and_strips_dynamic_hop_headers() {
+    let (target_port, server) = start_http_server().await;
+    let proxy = ScopeProxy::start(ScopeGate::localhost_unverified())
+        .await
+        .expect("proxy starts for loopback scope");
+
+    let mut client = TcpStream::connect(proxy.local_addr()).await.unwrap();
+    let request = format!(
+        "GET http://127.0.0.1:{target_port}/hop HTTP/1.1\r\nHost: 127.0.0.1:{target_port}\r\nConnection: keep-alive, X-Custom-Hop\r\nX-Custom-Hop: drop-me\r\nX-Keep: preserve\r\n\r\n"
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).await.unwrap();
+    assert!(String::from_utf8_lossy(&response).contains("200 OK"));
+
+    let seen = server.await.unwrap();
+    let seen_lower = seen.to_ascii_lowercase();
+    assert!(
+        seen_lower.contains("\r\nconnection: close\r\n\r\n"),
+        "proxy must force Connection: close on forwarded requests: {seen:?}"
+    );
+    assert!(
+        !seen_lower.contains("keep-alive"),
+        "keep-alive must not be forwarded: {seen:?}"
+    );
+    assert!(
+        !seen_lower.contains("x-custom-hop"),
+        "dynamic Connection-listed hop-by-hop header must be stripped: {seen:?}"
+    );
+    assert!(
+        seen.contains("X-Keep: preserve"),
+        "ordinary end-to-end headers must be preserved: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_proxy_rejects_connect_with_path_query_or_fragment() {
+    let proxy = ScopeProxy::start(ScopeGate::localhost_unverified())
+        .await
+        .expect("proxy starts");
+
+    for target in [
+        "127.0.0.1:8080/evil",
+        "127.0.0.1:8080?x=1",
+        "127.0.0.1:8080#frag",
+    ] {
+        let mut client = TcpStream::connect(proxy.local_addr()).await.unwrap();
+        let req = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n");
+        client.write_all(req.as_bytes()).await.unwrap();
+
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).await.unwrap();
+        let response = String::from_utf8_lossy(&response);
+        assert!(
+            response.contains("400 Bad Request"),
+            "malformed CONNECT target '{target}' must return 400: {response}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_proxy_forwards_bracketed_ipv6_loopback() {
+    let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+        // Skip cleanly on hosts without IPv6 loopback enabled.
+        return;
+    };
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).to_string();
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nv6")
+            .await
+            .unwrap();
+        req
+    });
+
+    let proxy = ScopeProxy::start(ScopeGate::localhost_unverified())
+        .await
+        .expect("proxy starts");
+    let mut client = TcpStream::connect(proxy.local_addr()).await.unwrap();
+    let req = format!("GET http://[::1]:{port}/v6 HTTP/1.1\r\nHost: [::1]:{port}\r\n\r\n");
+    client.write_all(req.as_bytes()).await.unwrap();
+
+    let mut response = Vec::new();
+    client.read_to_end(&mut response).await.unwrap();
+    let response = String::from_utf8_lossy(&response);
+    assert!(
+        response.contains("200 OK") && response.ends_with("v6"),
+        "bracketed IPv6 loopback request failed: {response}"
+    );
+    let seen = server.await.unwrap();
+    assert!(seen.starts_with("GET /v6 HTTP/1.1"));
+}

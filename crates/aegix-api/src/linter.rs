@@ -43,17 +43,28 @@ impl ApiLinter for DefaultApiLinter {
     }
 }
 
+/// True if the operation allows anonymous/unauthenticated requests (`[]` or containing `{}`).
+fn allows_anonymous_access(op: &Operation) -> bool {
+    op.security.is_empty() || op.security.iter().any(|req| req.is_empty())
+}
+
 /// Rule CG-API-002: Insecure Plaintext Server URL (CWE-319, API8:2023)
 fn check_insecure_server_urls(spec: &ApiSpec, findings: &mut Vec<ApiFinding>) {
     for (idx, server) in spec.servers.iter().enumerate() {
-        let lower = server.to_ascii_lowercase();
+        let lower = server.trim().to_ascii_lowercase();
         if lower.starts_with("http://") {
-            // Exemption: loopback / local development addresses
-            let host_part = lower.trim_start_matches("http://");
-            let is_loopback = host_part.starts_with("localhost")
-                || host_part.starts_with("127.0.0.1")
-                || host_part.starts_with("[::1]")
-                || host_part.starts_with("0.0.0.0");
+            let is_loopback = url::Url::parse(server.trim())
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .map(|raw_host| {
+                    let host = aegix_net::scope::strip_ipv6_brackets(&raw_host);
+                    let host = host.strip_suffix('.').unwrap_or(host);
+                    host.eq_ignore_ascii_case("localhost")
+                        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| {
+                            aegix_net::cidr::canonicalize_ipv4_forms(ip).is_loopback()
+                        })
+                })
+                .unwrap_or(false);
 
             if !is_loopback {
                 findings.push(ApiFinding {
@@ -85,12 +96,12 @@ fn check_missing_operation_security(op: &Operation, findings: &mut Vec<ApiFindin
         return;
     }
 
-    if op.security.is_empty() {
+    if allows_anonymous_access(op) {
         findings.push(ApiFinding {
             rule_id: "CG-API-001".to_string(),
             title: "Missing Operation Security Requirement".to_string(),
             description: format!(
-                "Operation '{} {}' defines no authentication or authorization security requirements. Any anonymous caller can invoke this endpoint.",
+                "Operation '{} {}' defines no authentication or permits anonymous access (e.g. empty security requirement '{{}}'). Any caller can invoke this endpoint.",
                 op.method, op.path
             ),
             severity: SarifLevel::Error,
@@ -108,8 +119,8 @@ fn check_missing_operation_security(op: &Operation, findings: &mut Vec<ApiFindin
 
 /// Rule CG-API-003: Unauthenticated Object ID Access (CWE-639, API1:2023)
 fn check_unauthenticated_object_id_access(op: &Operation, findings: &mut Vec<ApiFinding>) {
-    // Only flag if operation has no security and is NOT an exempted public route
-    if !op.security.is_empty() || op.is_public_exempt {
+    // Only flag if operation permits anonymous access and is NOT an exempted public route
+    if !allows_anonymous_access(op) || op.is_public_exempt {
         return;
     }
 
@@ -193,10 +204,10 @@ fn check_mass_assignment(op: &Operation, findings: &mut Vec<ApiFinding>) {
                 method: Some(op.method.clone()),
                 line_hint: Some(1),
                 json_pointer: format!(
-                    "/paths/~1{}/{}/requestBody/content/{}/schema",
+                    "/paths/{}/{}/requestBody/content/{}/schema",
                     escape_pointer(&op.path),
                     op.method.to_ascii_lowercase(),
-                    content_type
+                    escape_token(content_type)
                 ),
                 remediation: "Mark privileged administrative fields as 'readOnly: true' or separate public client DTOs from internal administrative entities."
                     .to_string(),
@@ -312,11 +323,11 @@ fn check_excessive_data_exposure(op: &Operation, findings: &mut Vec<ApiFinding>)
                         method: Some(op.method.clone()),
                         line_hint: Some(1),
                         json_pointer: format!(
-                            "/paths/~1{}/{}/responses/{}/content/{}/schema",
+                            "/paths/{}/{}/responses/{}/content/{}/schema",
                             escape_pointer(&op.path),
                             op.method.to_ascii_lowercase(),
                             code,
-                            content_type
+                            escape_token(content_type)
                         ),
                         remediation: "Remove sensitive fields from API response schemas or annotate them with 'writeOnly: true'."
                             .to_string(),
@@ -329,7 +340,7 @@ fn check_excessive_data_exposure(op: &Operation, findings: &mut Vec<ApiFinding>)
 
 /// Rule CG-API-007: Missing Admin Route Authentication (CWE-285, API5:2023)
 fn check_admin_route_security(op: &Operation, findings: &mut Vec<ApiFinding>) {
-    if op.is_admin_route && op.security.is_empty() {
+    if op.is_admin_route && allows_anonymous_access(op) {
         findings.push(ApiFinding {
             rule_id: "CG-API-007".to_string(),
             title: "Missing Authentication on Administrative Endpoint (BFLA Risk)".to_string(),
@@ -383,8 +394,10 @@ fn find_sensitive_properties(
     }
 }
 
+fn escape_token(token: &str) -> String {
+    crate::parser::escape_json_pointer_token(token)
+}
+
 fn escape_pointer(path: &str) -> String {
-    path.trim_start_matches('/')
-        .replace('/', "~1")
-        .replace('~', "~0")
+    crate::parser::escape_json_pointer_token(path)
 }

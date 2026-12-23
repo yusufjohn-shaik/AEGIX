@@ -49,6 +49,26 @@ pub async fn run_supervised_nuclei(
     timeout_secs: u64,
     max_output_bytes: usize,
 ) -> Result<Vec<DastFinding>, DastError> {
+    let empty_headers = std::collections::HashMap::new();
+    run_supervised_nuclei_with_options(
+        target_url,
+        scope,
+        timeout_secs,
+        max_output_bytes,
+        0,
+        &empty_headers,
+    )
+    .await
+}
+
+pub async fn run_supervised_nuclei_with_options(
+    target_url: &Url,
+    scope: &ScopeGate,
+    timeout_secs: u64,
+    max_output_bytes: usize,
+    max_rps: u32,
+    headers: &std::collections::HashMap<String, String>,
+) -> Result<Vec<DastFinding>, DastError> {
     // Nuclei resolves and connects on its own, so enforce the ScopeGate before
     // handing it a target. Redirects are disabled below to prevent a permitted
     // host from bouncing the scan into an internal network.
@@ -70,7 +90,15 @@ pub async fn run_supervised_nuclei(
     let proxy = ScopeProxy::start(scope.clone())
         .await
         .map_err(|e| DastError::Proxy(e.to_string()))?;
-    let args = build_nuclei_args(target_url, &proxy.url());
+    let mut args = build_nuclei_args(target_url, &proxy.url());
+    if max_rps > 0 {
+        args.push("-rl".to_string());
+        args.push(max_rps.to_string());
+    }
+    for (k, v) in headers {
+        args.push("-H".to_string());
+        args.push(format!("{k}: {v}"));
+    }
 
     let options = ProcessOptions::new("nuclei", args)
         .with_timeout(Duration::from_secs(timeout_secs.max(1)))
@@ -134,6 +162,14 @@ pub async fn run_supervised_nuclei(
                 remediation,
             ));
         }
+    }
+
+    if output.exit_code != Some(0) && findings.is_empty() {
+        let snippet: String = output.stderr.trim().chars().take(400).collect();
+        return Err(DastError::Subprocess(format!(
+            "nuclei exited with status {:?}: {}",
+            output.exit_code, snippet
+        )));
     }
 
     Ok(findings)

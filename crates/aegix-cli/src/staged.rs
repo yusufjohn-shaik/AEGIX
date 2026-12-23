@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Staged-only scanning for pre-commit use (`aegix scan --staged`).
+//! Staged-only scanning for pre-commit use (`aegix scan --staged --fail-on error`).
 //!
 //! Only blobs that are staged in the git index are inspected, so a pre-commit
 //! hook blocks secrets and vulnerabilities in the change about to be committed
@@ -22,10 +22,11 @@
 //! working tree is never followed.
 
 use aegix_core::SarifResult;
-use aegix_proc::{execute_process, ProcessOptions};
+use aegix_proc::{execute_process_raw, ProcessOptions};
 use aegix_sast::{is_supported_source, NativeRuleEngine, ScanContext, SeverityThreshold};
 use aegix_secret::{SecretEngine, SecretScanner};
 use anyhow::{anyhow, bail, Context as _, Result};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -37,6 +38,19 @@ const GIT_METADATA_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Timeout applied to each local git invocation.
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Git repository-location environment variables forwarded to local `git`.
+///
+/// Partial commits (`git commit -a`, `git commit <file>`, `git commit -p`)
+/// pass a temporary index to pre-commit hooks via `GIT_INDEX_FILE`. Keeping
+/// these explicit avoids leaking unrelated ambient secrets into subprocesses.
+const GIT_REPO_PATH_ENVS: [&str; 5] = [
+    "GIT_INDEX_FILE",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR",
+];
 
 /// Built-in directories skipped by the on-disk secret walker.
 const SECRET_BUILTIN_EXCLUDES: [&str; 7] = [
@@ -58,16 +72,61 @@ pub struct StagedEntry {
     pub blob_oid: String,
 }
 
+fn absolutize_env_path(value: OsString, cwd: Option<&Path>) -> OsString {
+    let path = PathBuf::from(&value);
+    if path.is_relative() {
+        if let Some(base) = cwd {
+            return base.join(path).into_os_string();
+        }
+    }
+    value
+}
+
+fn attach_git_env(mut options: ProcessOptions) -> ProcessOptions {
+    let cwd = std::env::current_dir().ok();
+    for key in GIT_REPO_PATH_ENVS {
+        if let Some(value) = std::env::var_os(key) {
+            options = options.with_env_os(key, absolutize_env_path(value, cwd.as_deref()));
+        }
+    }
+
+    if let Some(alternates) = std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES") {
+        let resolved = std::env::split_paths(&alternates)
+            .map(|entry| {
+                if entry.is_relative() {
+                    if let Some(base) = cwd.as_deref() {
+                        return base.join(entry);
+                    }
+                }
+                entry
+            })
+            .collect::<Vec<_>>();
+        let joined = std::env::join_paths(resolved).unwrap_or(alternates);
+        options = options.with_env_os("GIT_ALTERNATE_OBJECT_DIRECTORIES", joined);
+    }
+
+    options.with_env("GIT_NO_REPLACE_OBJECTS", "1")
+}
+
 /// Run a local git command without inheriting ambient secrets.
-async fn run_git(target: &Path, args: &[&str], max_output_bytes: usize) -> Result<String> {
-    let output = execute_process(
-        ProcessOptions::new("git", args.iter().map(|arg| (*arg).to_string()).collect())
+async fn run_git(target: &Path, args: &[&str], max_output_bytes: usize) -> Result<Vec<u8>> {
+    let mut git_args = vec![
+        "--no-replace-objects".to_string(),
+        "-c".to_string(),
+        "core.fsmonitor=false".to_string(),
+    ];
+    git_args.extend(args.iter().map(|arg| (*arg).to_string()));
+
+    let options = attach_git_env(
+        ProcessOptions::new("git", git_args)
             .with_current_dir(target.to_path_buf())
             .with_timeout(GIT_TIMEOUT)
             .with_max_output(max_output_bytes),
-    )
-    .await
-    .map_err(|err| anyhow!("failed to run git {}: {err}", args.join(" ")))?;
+    );
+
+    let output = execute_process_raw(options)
+        .await
+        .map_err(|err| anyhow!("failed to run git {}: {err}", args.join(" ")))?;
 
     if output.truncated {
         bail!(
@@ -78,7 +137,8 @@ async fn run_git(target: &Path, args: &[&str], max_output_bytes: usize) -> Resul
     }
 
     if !output.is_success() {
-        let stderr = output.stderr.trim();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
         let detail = if stderr.is_empty() {
             format!("exit code {:?}", output.exit_code)
         } else {
@@ -91,16 +151,24 @@ async fn run_git(target: &Path, args: &[&str], max_output_bytes: usize) -> Resul
 }
 
 /// Parse the NUL-delimited output of `git diff --cached --raw -z --no-renames`.
+#[cfg(test)]
 pub fn parse_staged_raw(raw: &str) -> Result<Vec<StagedEntry>> {
-    let mut entries = Vec::new();
-    let mut parts = raw.split('\0');
+    parse_staged_raw_bytes(raw.as_bytes())
+}
 
-    while let Some(meta) = parts.next() {
-        if meta.is_empty() {
+/// Parse raw NUL-delimited bytes from `git diff --cached --raw -z --no-renames`.
+pub fn parse_staged_raw_bytes(raw: &[u8]) -> Result<Vec<StagedEntry>> {
+    let mut entries = Vec::new();
+    let mut parts = raw.split(|byte| *byte == 0);
+
+    while let Some(meta_bytes) = parts.next() {
+        if meta_bytes.is_empty() {
             break;
         }
+        let meta = std::str::from_utf8(meta_bytes)
+            .map_err(|_| anyhow!("malformed git diff output: non-UTF-8 record header"))?;
 
-        let path = parts
+        let path_bytes = parts
             .next()
             .ok_or_else(|| anyhow!("malformed git diff output: missing path after '{meta}'"))?;
 
@@ -114,10 +182,14 @@ pub fn parse_staged_raw(raw: &str) -> Result<Vec<StagedEntry>> {
         let blob_oid = fields[3];
         let status = fields[4];
 
-        // Only added, copied, modified, or renamed entries still have content
-        // in the index. Deletions are excluded by --diff-filter=ACMR.
-        if !matches!(status, "A" | "M" | "C" | "R") {
-            bail!("unexpected git diff status '{status}' for '{path}'");
+        // Added, copied, modified, renamed, and typechanged entries still have
+        // index content; mode filtering below skips symlinks and submodules.
+        // Deletions are excluded by --diff-filter=ACMRT.
+        if !matches!(status, "A" | "M" | "C" | "R" | "T") {
+            bail!(
+                "unexpected git diff status '{status}' for '{}'",
+                String::from_utf8_lossy(path_bytes)
+            );
         }
 
         if !matches!(blob_oid.len(), 40 | 64) || !blob_oid.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -130,7 +202,7 @@ pub fn parse_staged_raw(raw: &str) -> Result<Vec<StagedEntry>> {
             continue;
         }
 
-        let relative_path = validate_relative_path(path)?;
+        let relative_path = validate_relative_path_bytes(path_bytes)?;
         entries.push(StagedEntry {
             relative_path,
             blob_oid: blob_oid.to_string(),
@@ -140,22 +212,38 @@ pub fn parse_staged_raw(raw: &str) -> Result<Vec<StagedEntry>> {
     Ok(entries)
 }
 
-/// Reject absolute paths or parent-directory traversal in git-supplied paths.
-fn validate_relative_path(path: &str) -> Result<PathBuf> {
-    if path.is_empty() {
+/// Convert git-supplied path bytes into a validated relative path.
+fn validate_relative_path_bytes(path_bytes: &[u8]) -> Result<PathBuf> {
+    if path_bytes.is_empty() {
         bail!("empty path in git diff output");
     }
-    let candidate = Path::new(path);
+
+    #[cfg(unix)]
+    let candidate = {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(path_bytes))
+    };
+
+    #[cfg(not(unix))]
+    let candidate = {
+        let path_str = std::str::from_utf8(path_bytes)
+            .map_err(|_| anyhow!("non-UTF-8 path in git diff output"))?;
+        PathBuf::from(path_str)
+    };
+
     if candidate.is_absolute() {
-        bail!("absolute path '{path}' in git diff output");
+        bail!("absolute path '{}' in git diff output", candidate.display());
     }
     for component in candidate.components() {
         match component {
             Component::Normal(_) => {}
-            _ => bail!("unsafe path component in git diff output: '{path}'"),
+            _ => bail!(
+                "unsafe path component in git diff output: '{}'",
+                candidate.display()
+            ),
         }
     }
-    Ok(candidate.to_path_buf())
+    Ok(candidate)
 }
 
 /// List blobs staged in the git index beneath `target`.
@@ -181,7 +269,9 @@ pub async fn list_staged_entries(target: &Path) -> Result<Vec<StagedEntry>> {
             "-z",
             "--no-abbrev",
             "--no-renames",
-            "--diff-filter=ACMR",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--diff-filter=ACMRT",
             "--relative",
         ],
         GIT_METADATA_OUTPUT_BYTES,
@@ -189,12 +279,12 @@ pub async fn list_staged_entries(target: &Path) -> Result<Vec<StagedEntry>> {
     .await
     .with_context(|| format!("failed to read staged changes under '{}'", target.display()))?;
 
-    parse_staged_raw(&raw)
+    parse_staged_raw_bytes(&raw)
 }
 
 /// Read one staged blob by object id from the git object database.
 pub async fn read_staged_blob(target: &Path, entry: &StagedEntry) -> Result<Vec<u8>> {
-    let stdout = run_git(
+    let bytes = run_git(
         target,
         &["cat-file", "blob", &entry.blob_oid],
         MAX_STAGED_BLOB_BYTES + 1,
@@ -207,7 +297,6 @@ pub async fn read_staged_blob(target: &Path, entry: &StagedEntry) -> Result<Vec<
         )
     })?;
 
-    let bytes = stdout.into_bytes();
     if bytes.len() > MAX_STAGED_BLOB_BYTES {
         bail!(
             "staged file '{}' exceeds the {} byte limit",
@@ -279,6 +368,14 @@ pub async fn scan_staged(
         }
 
         if sast_wanted {
+            if bytes.len() as u64 > ctx.max_file_size_bytes {
+                bail!(
+                    "staged file '{}' is {} bytes, exceeding the {} byte SAST limit",
+                    relative_path.display(),
+                    bytes.len(),
+                    ctx.max_file_size_bytes
+                );
+            }
             // Source files are normally UTF-8; lossy decoding keeps scanning
             // deterministic instead of skipping the staged entry.
             let content = String::from_utf8_lossy(&bytes);
@@ -347,6 +444,33 @@ mod tests {
         assert!(parse_staged_raw(":000000 100644 0000000\0file\0").is_err());
         assert!(
             parse_staged_raw(&format!(":000000 100644 0000000 {} A\0", "c".repeat(40))).is_err()
+        );
+    }
+
+    #[test]
+    fn parses_typechange_to_regular_file_and_skips_typechange_to_symlink() {
+        let oid = "d".repeat(40);
+        let raw = format!(
+            ":120000 100644 {oid} {oid} T\0now_file.env\0\
+             :100644 120000 {oid} {oid} T\0now_link.env\0"
+        );
+        let entries = parse_staged_raw(&raw).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].relative_path, PathBuf::from("now_file.env"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parses_non_utf8_relative_path_without_corruption() {
+        use std::os::unix::ffi::OsStrExt;
+        let oid = "e".repeat(40);
+        let mut raw = format!(":000000 100644 0000000 {oid} A\0").into_bytes();
+        raw.extend_from_slice(b"dir/\xff.env\0");
+        let entries = parse_staged_raw_bytes(&raw).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].relative_path.as_os_str().as_bytes(),
+            b"dir/\xff.env"
         );
     }
 

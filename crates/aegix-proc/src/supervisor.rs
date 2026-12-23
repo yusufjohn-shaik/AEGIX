@@ -1,5 +1,5 @@
 use crate::options::ProcessOptions;
-use crate::output::ProcessOutput;
+use crate::output::{ProcessOutput, RawProcessOutput};
 use aegix_core::error::{AegixError, ProcessError};
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::Pid;
@@ -17,6 +17,18 @@ const SAFE_INHERITED_ENV: [&str; 3] = ["PATH", "HOME", "LANG"];
 
 /// Execute a subprocess under strict sandboxing, timeout, and buffer boundaries.
 pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, AegixError> {
+    let raw = execute_process_raw(options).await?;
+    Ok(ProcessOutput {
+        exit_code: raw.exit_code,
+        stdout: String::from_utf8_lossy(&raw.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&raw.stderr).into_owned(),
+        duration: raw.duration,
+        truncated: raw.truncated,
+    })
+}
+
+/// Execute a subprocess and return exact raw stdout/stderr bytes without UTF-8 inflation.
+pub async fn execute_process_raw(options: ProcessOptions) -> Result<RawProcessOutput, AegixError> {
     let start_time = Instant::now();
     let mut cmd = Command::new(&options.command);
 
@@ -39,7 +51,11 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
     for (k, v) in &options.envs {
         cmd.env(k, v);
     }
+    for (k, v) in &options.os_envs {
+        cmd.env(k, v);
+    }
 
+    cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     // Reap the child even if the caller drops the future early.
@@ -89,8 +105,9 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
                     match res {
                         Ok(0) => stdout_pipe = None,
                         Ok(n) => {
-                            if stdout_buf.len() < max_bytes {
-                                let allowed = (max_bytes - stdout_buf.len()).min(n);
+                            let used = stdout_buf.len().saturating_add(stderr_buf.len());
+                            if used < max_bytes {
+                                let allowed = (max_bytes - used).min(n);
                                 stdout_buf.extend_from_slice(&out_chunk[..allowed]);
                                 if allowed < n {
                                     truncated = true;
@@ -112,8 +129,9 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
                     match res {
                         Ok(0) => stderr_pipe = None,
                         Ok(n) => {
-                            if stderr_buf.len() < max_bytes {
-                                let allowed = (max_bytes - stderr_buf.len()).min(n);
+                            let used = stdout_buf.len().saturating_add(stderr_buf.len());
+                            if used < max_bytes {
+                                let allowed = (max_bytes - used).min(n);
                                 stderr_buf.extend_from_slice(&err_chunk[..allowed]);
                                 if allowed < n {
                                     truncated = true;
@@ -144,39 +162,37 @@ pub async fn execute_process(options: ProcessOptions) -> Result<ProcessOutput, A
                 })
             })?;
 
-            let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
-            let stderr = String::from_utf8_lossy(&stderr_buf).to_string();
-
-            Ok(ProcessOutput {
+            Ok(RawProcessOutput {
                 exit_code: status.code(),
-                stdout,
-                stderr,
+                stdout: stdout_buf,
+                stderr: stderr_buf,
                 duration: start_time.elapsed(),
                 truncated,
             })
         }
         Err(_) => {
-            // Timeout expired. Signal the isolated process group only while
-            // the child is still unreaped, so a recycled PID can never be hit.
+            // Timeout expired. Because `child` has not been reaped yet, POSIX
+            // guarantees its PID/PGID has not been recycled — so signaling the
+            // process group is safe even if the group leader already exited
+            // and left grandchildren holding stdout/stderr open.
             #[cfg(unix)]
             if let Some(pid) = child_pid {
-                let still_running = matches!(child.try_wait(), Ok(None));
-                if still_running {
-                    let _ = killpg(pid, Signal::SIGTERM);
-                    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
-                    if matches!(child.try_wait(), Ok(None)) {
-                        let _ = killpg(pid, Signal::SIGKILL);
-                    }
-                }
+                let _ = killpg(pid, Signal::SIGTERM);
+                tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+                let _ = killpg(pid, Signal::SIGKILL);
             }
 
             // Kill and reap the direct child as a fallback (and on non-Unix).
             let _ = child.kill().await;
             let _ = child.wait().await;
 
+            let duration_secs = options
+                .timeout_duration
+                .as_secs()
+                .max(u64::from(options.timeout_duration.subsec_nanos() > 0));
             Err(AegixError::Process(ProcessError::Timeout {
                 command: options.command,
-                duration_secs: options.timeout_duration.as_secs(),
+                duration_secs,
             }))
         }
     }

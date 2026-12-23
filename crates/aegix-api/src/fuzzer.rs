@@ -47,19 +47,18 @@ pub(crate) fn build_scope_gate(config: &ApiConfig, base_url: &Url) -> Result<Sco
             ApiError::ScopeViolation(format!("Failed to load or verify scope file: {}", e))
         })?
     } else if config.allow_localhost_unverified {
-        let host = base_url
+        let raw_host = base_url
             .host_str()
             .ok_or_else(|| ApiError::InvalidTargetUrl("Target URL has no host".to_string()))?;
-        let is_loopback = host.eq_ignore_ascii_case("localhost")
+        let host = aegix_net::scope::strip_ipv6_brackets(raw_host);
+        let is_localhost_name = host
+            .strip_suffix('.')
+            .unwrap_or(host)
+            .eq_ignore_ascii_case("localhost");
+        let is_loopback = is_localhost_name
             || host
                 .parse::<IpAddr>()
-                .map(|ip| {
-                    let canonical = match ip {
-                        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
-                        IpAddr::V4(_) => ip,
-                    };
-                    canonical.is_loopback()
-                })
+                .map(|ip| aegix_net::cidr::canonicalize_ipv4_forms(ip).is_loopback())
                 .unwrap_or(false);
         if !is_loopback {
             return Err(ApiError::ScopeViolation(format!(
@@ -240,9 +239,17 @@ async fn fuzz_operation(
             probe_url.set_query(Some(&q_str));
         }
 
-        // Prepare body for destructive methods if schema exists
+        // Prepare valid JSON body for destructive methods if schema exists
+        let mut request_headers = headers.clone();
         let body_payload = if op.request_body.is_some() && method != Method::GET {
-            Some(format!(r#"{{"fuzz_test_prop": "{}"}}"#, mut_val).into_bytes())
+            request_headers
+                .entry("Content-Type".to_string())
+                .or_insert_with(|| "application/json".to_string());
+            Some(
+                serde_json::json!({ "fuzz_test_prop": mut_val })
+                    .to_string()
+                    .into_bytes(),
+            )
         } else {
             None
         };
@@ -255,7 +262,7 @@ async fn fuzz_operation(
             .send_request_with_body(
                 method.clone(),
                 &probe_url,
-                Some(headers),
+                Some(&request_headers),
                 body_payload,
                 scope,
             )
@@ -307,7 +314,11 @@ async fn fuzz_operation(
                         path: op.path.clone(),
                         method: Some(op.method.clone()),
                         line_hint: Some(1),
-                        json_pointer: format!("/paths/~1{}/{}", op.path.replace('/', "~1"), op.method.to_ascii_lowercase()),
+                        json_pointer: format!(
+                            "/paths/{}/{}",
+                            crate::parser::escape_json_pointer_token(&op.path),
+                            op.method.to_ascii_lowercase()
+                        ),
                         remediation: "Implement defensive input validation and robust error handlers to catch unexpected input boundaries without throwing 500 exceptions."
                             .to_string(),
                     });
@@ -401,8 +412,8 @@ fn check_response_contract_drift(
                         method: Some(op.method.clone()),
                         line_hint: Some(1),
                         json_pointer: format!(
-                            "/paths/~1{}/{}/responses/{}/content/application~1json/schema",
-                            op.path.replace('/', "~1"),
+                            "/paths/{}/{}/responses/{}/content/application~1json/schema",
+                            crate::parser::escape_json_pointer_token(&op.path),
                             op.method.to_ascii_lowercase(),
                             code_str
                         ),
@@ -427,8 +438,8 @@ fn check_response_contract_drift(
                 method: Some(op.method.clone()),
                 line_hint: Some(1),
                 json_pointer: format!(
-                    "/paths/~1{}/{}/responses/{}",
-                    op.path.replace('/', "~1"),
+                    "/paths/{}/{}/responses/{}",
+                    crate::parser::escape_json_pointer_token(&op.path),
                     op.method.to_ascii_lowercase(),
                     code_str
                 ),

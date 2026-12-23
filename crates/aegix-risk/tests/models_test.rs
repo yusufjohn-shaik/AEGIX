@@ -8,7 +8,7 @@ use std::path::PathBuf;
 #[test]
 fn test_tri_factor_parity_and_nan_sanitization() {
     // Parity check with SarifResult::with_tri_factor
-    let mut res = SarifResult::new("RUSTSEC-2020-0071", SarifLevel::Error, "chrono flaw");
+    let mut res = SarifResult::new("RUSTSEC-2020-0159", SarifLevel::Error, "chrono flaw");
     res.with_tri_factor(7.5, 0.12, 1.0);
     let expected = res.to_ocsf("sca").vulnerabilities[0]
         .tri_factor_score

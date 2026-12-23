@@ -1,10 +1,8 @@
 //! Asynchronous TCP connect scanner and safe protocol banner grabber.
 
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::Semaphore;
 
 use crate::error::NetError;
 use crate::models::{PinnedTarget, PortFinding, PortStatus};
@@ -156,17 +154,16 @@ impl TcpScanner {
         target: &PinnedTarget,
         ports: &[u16],
     ) -> Result<Vec<PortFinding>, NetError> {
-        let semaphore = Arc::new(Semaphore::new(self.concurrency));
-        let mut tasks = Vec::with_capacity(ports.len());
+        let max_in_flight = self.concurrency.max(1);
+        let mut join_set = tokio::task::JoinSet::new();
+        let mut findings = Vec::with_capacity(ports.len());
+        let mut iter = ports.iter().copied();
 
-        for &port in ports {
-            let sem = Arc::clone(&semaphore);
+        let spawn_port = |join_set: &mut tokio::task::JoinSet<PortFinding>, port: u16| {
             let ip = target.ip;
             let host = target.hostname.clone();
             let timeout_dur = self.timeout;
-
-            let task = tokio::spawn(async move {
-                let _permit = sem.acquire().await.ok();
+            join_set.spawn(async move {
                 let addr = std::net::SocketAddr::new(ip, port);
                 let service = lookup_service(port).to_string();
 
@@ -174,7 +171,6 @@ impl TcpScanner {
                 match tokio::time::timeout(timeout_dur, connect_fut).await {
                     Ok(Ok(mut stream)) => {
                         let _ = stream.set_nodelay(true);
-                        // Port is open. Attempt safe banner grabbing.
                         let banner = probe_stream_banner(&mut stream, port, timeout_dur).await;
                         PortFinding {
                             host,
@@ -187,7 +183,6 @@ impl TcpScanner {
                         }
                     }
                     Ok(Err(err)) => {
-                        // Connection refused or reset indicates a closed port
                         let status = match err.kind() {
                             std::io::ErrorKind::ConnectionRefused
                             | std::io::ErrorKind::ConnectionReset => PortStatus::Closed,
@@ -203,28 +198,29 @@ impl TcpScanner {
                             protocol: "tcp".to_string(),
                         }
                     }
-                    Err(_) => {
-                        // Timeout indicates a packet filter or drop firewall
-                        PortFinding {
-                            host,
-                            ip: ip.to_string(),
-                            port,
-                            status: PortStatus::Filtered,
-                            service,
-                            banner: None,
-                            protocol: "tcp".to_string(),
-                        }
-                    }
+                    Err(_) => PortFinding {
+                        host,
+                        ip: ip.to_string(),
+                        port,
+                        status: PortStatus::Filtered,
+                        service,
+                        banner: None,
+                        protocol: "tcp".to_string(),
+                    },
                 }
             });
+        };
 
-            tasks.push(task);
+        // Bound live tasks to `max_in_flight` instead of spawning all 65,535 tasks upfront.
+        for port in iter.by_ref().take(max_in_flight) {
+            spawn_port(&mut join_set, port);
         }
-
-        let mut findings = Vec::with_capacity(tasks.len());
-        for task in tasks {
-            if let Ok(finding) = task.await {
+        while let Some(res) = join_set.join_next().await {
+            if let Ok(finding) = res {
                 findings.push(finding);
+            }
+            if let Some(next_port) = iter.next() {
+                spawn_port(&mut join_set, next_port);
             }
         }
 
@@ -310,41 +306,91 @@ pub async fn probe_banner(target: &PinnedTarget, timeout: Duration) -> Option<St
     }
 }
 
+/// Maximum sanitized banner length in bytes.
+const MAX_BANNER_BYTES: usize = 1024;
+
 /// Sanitizes untrusted banner bytes:
-/// - Strips ANSI terminal escape sequences (`\x1b[...m`)
-/// - Strips unprintable binary control codes (nulls, bells, line feeds cleaned)
-/// - Enforces maximum length and valid UTF-8
+/// - Strips ANSI CSI, OSC, and DCS terminal escape sequences
+/// - Strips unprintable binary control codes (nulls, bells, etc.)
+/// - Decodes valid multi-byte UTF-8 and enforces a maximum length
 #[must_use]
 pub fn sanitize_banner(raw: &[u8]) -> String {
-    let mut out = String::with_capacity(raw.len());
+    let mut out = String::with_capacity(raw.len().min(MAX_BANNER_BYTES));
     let mut i = 0;
 
-    while i < raw.len() {
-        // Detect ANSI escape sequences starting with 0x1B ('\e') and '['
-        if raw[i] == 0x1B && i + 1 < raw.len() && raw[i + 1] == b'[' {
-            i += 2;
-            // Advance until terminating ANSI command character (0x40 - 0x7E)
-            while i < raw.len() && !(0x40..=0x7E).contains(&raw[i]) {
-                i += 1;
+    while i < raw.len() && out.len() < MAX_BANNER_BYTES {
+        if raw[i] == 0x1B && i + 1 < raw.len() {
+            match raw[i + 1] {
+                b'[' => {
+                    i += 2;
+                    while i < raw.len() && !(0x40..=0x7E).contains(&raw[i]) {
+                        i += 1;
+                    }
+                    if i < raw.len() {
+                        i += 1;
+                    }
+                    continue;
+                }
+                b']' | b'P' => {
+                    i += 2;
+                    while i < raw.len() {
+                        if raw[i] == 0x07 {
+                            i += 1;
+                            break;
+                        }
+                        if raw[i] == 0x1B && i + 1 < raw.len() && raw[i + 1] == b'\\' {
+                            i += 2;
+                            break;
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                _ => {
+                    i += 1;
+                    continue;
+                }
             }
-            if i < raw.len() {
-                i += 1; // Skip the terminating command byte
-            }
-            continue;
         }
 
         let b = raw[i];
-        // Allow printable ASCII, newline, carriage return, and tab
         if (0x20..=0x7E).contains(&b) || b == b'\n' || b == b'\r' || b == b'\t' {
             out.push(b as char);
+            i += 1;
         } else if b > 0x7F {
-            // For multi-byte UTF-8, attempt decoding remaining chunk
-            let lossy = String::from_utf8_lossy(&raw[i..i + 1]);
-            out.push_str(&lossy);
+            // Decode full UTF-8 sequence starting at `i` instead of slicing 1 byte.
+            let rem = &raw[i..raw.len().min(i + 4)];
+            match std::str::from_utf8(rem) {
+                Ok(valid) => {
+                    if let Some(ch) = valid.chars().next() {
+                        if out.len() + ch.len_utf8() <= MAX_BANNER_BYTES {
+                            out.push(ch);
+                        }
+                        i += ch.len_utf8();
+                    } else {
+                        i += 1;
+                    }
+                }
+                Err(err) if err.valid_up_to() > 0 => {
+                    if let Ok(valid) = std::str::from_utf8(&rem[..err.valid_up_to()]) {
+                        if let Some(ch) = valid.chars().next() {
+                            if out.len() + ch.len_utf8() <= MAX_BANNER_BYTES {
+                                out.push(ch);
+                            }
+                            i += ch.len_utf8();
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
+                Err(err) => {
+                    out.push('\u{FFFD}');
+                    i += err.error_len().unwrap_or(1);
+                }
+            }
+        } else {
+            i += 1;
         }
-        // Other control characters (0x00, 0x07, 0x08, etc.) are strictly discarded.
-
-        i += 1;
     }
 
     out

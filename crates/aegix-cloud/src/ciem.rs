@@ -174,22 +174,21 @@ impl CiemAuditor for DefaultCiemAuditor {
 
             // 4. Audit Account Credential Report (CG-CLOUD-010: Root Account Missing MFA)
             if resource.id == "aws-account-summary" {
-                let mfa_enabled = resource
-                    .raw_properties
-                    .get("AccountMFAEnabled")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(1);
+                let mfa_enabled = match resource.raw_properties.get("AccountMFAEnabled") {
+                    Some(v) => v.as_i64() == Some(1) || v.as_bool() == Some(true),
+                    None => false, // Fail closed when MFA status is absent
+                };
                 let access_keys_present = resource
                     .raw_properties
                     .get("AccountAccessKeysPresent")
                     .and_then(|v| v.as_i64())
                     .unwrap_or(0);
 
-                if mfa_enabled == 0 || access_keys_present > 0 {
+                if !mfa_enabled || access_keys_present > 0 {
                     findings.push(CloudFinding {
                         rule_id: "CG-CLOUD-010".to_string(),
                         title: "Root or Privileged Account Missing MFA or Active Access Keys".to_string(),
-                        description: "AWS account summary indicates that root MFA is disabled or active root access keys exist.".to_string(),
+                        description: "AWS account summary indicates that root MFA is disabled/unconfirmed or active root access keys exist.".to_string(),
                         severity: SarifLevel::Warning,
                         confidence: Confidence::Medium,
                         cwe: 308,

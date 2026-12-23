@@ -43,6 +43,22 @@ pub fn apply_patches_to_content(
         let start = patch.target_line_start.saturating_sub(1);
         let end = patch.target_line_end.min(result_lines.len());
 
+        // Guard against stale plans whose target line no longer matches the file on disk.
+        if !patch.original_content.trim().is_empty() && start < original_lines.len() {
+            let expected_first = patch.original_content.lines().next().unwrap_or("").trim();
+            if !expected_first.is_empty() && original_lines[start].trim() != expected_first {
+                return Err(FixError::PatchConflict {
+                    line: patch.target_line_start,
+                    details: format!(
+                        "Patch '{}' expected line '{}' does not match current file content '{}'",
+                        patch.id,
+                        expected_first,
+                        original_lines[start].trim()
+                    ),
+                });
+            }
+        }
+
         let replacement: Vec<String> = patch
             .replacement_content
             .lines()
@@ -169,13 +185,23 @@ fn inject_required_imports(lines: &mut Vec<String>, imports: &[String], lang: So
             }
         }
         SourceLanguage::Rust => {
+            // Insert imports after leading inner attributes (`#![...]`) and module doc comments (`//!`).
+            let mut rust_insert = 0;
+            for (idx, line) in lines.iter().enumerate() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("#![") || trimmed.starts_with("//!") || trimmed.is_empty() {
+                    rust_insert = idx + 1;
+                } else {
+                    break;
+                }
+            }
             for imp in imports.iter().rev() {
                 let already_present = lines.iter().any(|line| {
                     let trimmed = line.trim();
                     trimmed == format!("use {imp};") || trimmed.starts_with(&format!("use {imp}::"))
                 });
                 if !already_present {
-                    lines.insert(0, format!("use {};", imp));
+                    lines.insert(rust_insert, format!("use {};", imp));
                 }
             }
         }

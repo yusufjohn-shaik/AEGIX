@@ -67,6 +67,20 @@ impl Cidr {
     /// Check if the given `IpAddr` is contained within this CIDR range.
     #[must_use]
     pub fn contains(&self, ip: IpAddr) -> bool {
+        // If an IPv6 CIDR specifically targets the IPv4-mapped prefix
+        // (`::ffff:0:0/96`), match against the original IPv6 address before
+        // collapsing mapped/compatible forms to IPv4.
+        if let (Self::V6 { network, prefix }, IpAddr::V6(orig)) = (self, ip) {
+            if orig.to_ipv4_mapped().is_some()
+                && *prefix >= 96
+                && network.octets()[..10] == [0; 10]
+                && network.octets()[10..12] == [0xff, 0xff]
+            {
+                let mask = !0u128 << (128 - *prefix);
+                return (u128::from(orig) & mask) == (u128::from(*network) & mask);
+            }
+        }
+
         // Canonicalize IPv4-mapped and IPv4-compatible IPv6 addresses
         // (e.g. `::ffff:192.168.1.1` and `::192.168.1.1`) before matching.
         let effective_ip = canonicalize_ipv4_forms(ip);
@@ -96,7 +110,8 @@ impl Cidr {
 ///
 /// `::` and `::1` are left as IPv6 so they keep their unspecified and loopback
 /// meaning instead of becoming `0.0.0.0` and `0.0.0.1`.
-fn canonicalize_ipv4_forms(ip: IpAddr) -> IpAddr {
+#[must_use]
+pub fn canonicalize_ipv4_forms(ip: IpAddr) -> IpAddr {
     let IpAddr::V6(v6) = ip else {
         return ip;
     };
@@ -212,14 +227,9 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
                 return Some("Multicast range (224.0.0.0/4)");
             }
 
-            // 240.0.0.0/4 (Reserved)
+            // 240.0.0.0/4 (Reserved, includes 255.255.255.255/32 broadcast)
             if (u & 0xF000_0000) == 0xF000_0000 {
-                return Some("Reserved range (240.0.0.0/4)");
-            }
-
-            // 255.255.255.255/32 (Broadcast)
-            if u == 0xFFFF_FFFF {
-                return Some("Limited Broadcast address (255.255.255.255)");
+                return Some("Reserved/Broadcast range (240.0.0.0/4)");
             }
 
             None
@@ -288,6 +298,34 @@ pub fn is_bogon_or_metadata(ip: IpAddr) -> Option<&'static str> {
                 return Some("IPv6 NAT64 well-known prefix (64:ff9b::/96)");
             }
 
+            // 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+            if (u & 0xFFFF_FFFF_FFFF_0000_0000_0000_0000_0000)
+                == 0x0064_FF9B_0001_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 local-use NAT64 prefix (64:ff9b:1::/48)");
+            }
+
+            // 2001:0000::/32 (Teredo tunneling)
+            if (u & 0xFFFF_FFFF_0000_0000_0000_0000_0000_0000)
+                == 0x2001_0000_0000_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 Teredo tunneling range (2001::/32)");
+            }
+
+            // ::ffff:0:0:0/96 (RFC 2765 IPv4-translated)
+            if (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
+                == 0x0000_0000_0000_0000_FFFF_0000_0000_0000
+            {
+                return Some("IPv6 IPv4-translated range (::ffff:0:0:0/96)");
+            }
+
+            // 100::/64 (RFC 6666 discard-only)
+            if (u & 0xFFFF_FFFF_FFFF_FFFF_0000_0000_0000_0000)
+                == 0x0100_0000_0000_0000_0000_0000_0000_0000
+            {
+                return Some("IPv6 discard-only prefix (100::/64)");
+            }
+
             None
         }
     }
@@ -326,6 +364,14 @@ pub fn is_hard_block_bogon(ip: IpAddr) -> bool {
                     == 0x2002_0000_0000_0000_0000_0000_0000_0000
                 || (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
                     == 0x0064_FF9B_0000_0000_0000_0000_0000_0000
+                || (u & 0xFFFF_FFFF_FFFF_0000_0000_0000_0000_0000)
+                    == 0x0064_FF9B_0001_0000_0000_0000_0000_0000
+                || (u & 0xFFFF_FFFF_0000_0000_0000_0000_0000_0000)
+                    == 0x2001_0000_0000_0000_0000_0000_0000_0000
+                || (u & 0xFFFF_FFFF_FFFF_FFFF_FFFF_FFFF_0000_0000)
+                    == 0x0000_0000_0000_0000_FFFF_0000_0000_0000
+                || (u & 0xFFFF_FFFF_FFFF_FFFF_0000_0000_0000_0000)
+                    == 0x0100_0000_0000_0000_0000_0000_0000_0000
         }
     }
 }
@@ -369,5 +415,21 @@ mod tests {
         let public: IpAddr = "::8.8.8.8".parse().expect("parse");
         assert!(is_bogon_or_metadata(public).is_none());
         assert!(!is_hard_block_bogon(public));
+    }
+
+    #[test]
+    fn ipv4_mapped_v6_cidr_matches_mapped_address() {
+        let cidr = Cidr::parse("::ffff:0:0/96").expect("parse cidr");
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().expect("parse");
+        assert!(cidr.contains(mapped));
+    }
+
+    #[test]
+    fn extended_ipv6_transition_prefixes_are_hard_blocked() {
+        for raw in ["64:ff9b:1::1", "2001::1", "::ffff:0:192.0.2.1", "100::1"] {
+            let ip: IpAddr = raw.parse().expect("parse");
+            assert!(is_bogon_or_metadata(ip).is_some(), "{ip} must be bogon");
+            assert!(is_hard_block_bogon(ip), "{ip} must be hard blocked");
+        }
     }
 }

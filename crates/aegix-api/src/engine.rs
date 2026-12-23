@@ -84,11 +84,13 @@ impl ApiEngine {
             );
 
             let mut props = serde_json::Map::new();
+            props.insert("ruleName".to_string(), serde_json::json!(finding.title));
             props.insert(
                 "jsonPointer".to_string(),
                 serde_json::json!(finding.json_pointer),
             );
             props.insert("cwe".to_string(), serde_json::json!(finding.cwe));
+            props.insert("cwes".to_string(), serde_json::json!([finding.cwe]));
             props.insert(
                 "remediation".to_string(),
                 serde_json::json!(finding.remediation),

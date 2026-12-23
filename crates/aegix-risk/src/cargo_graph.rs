@@ -424,7 +424,7 @@ impl CargoDependencyGraphBuilder {
                 },
             );
 
-            // Parse direct dependencies with section priority
+            // Parse direct dependencies with section priority (including [target.'...'.*])
             collect_manifest_deps(
                 parsed.get("dependencies"),
                 DependencyScope::NormalDirect,
@@ -443,6 +443,28 @@ impl CargoDependencyGraphBuilder {
                 &workspace_dep_aliases,
                 &mut direct_edges,
             );
+            if let Some(targets) = parsed.get("target").and_then(|v| v.as_table()) {
+                for target_cfg in targets.values() {
+                    collect_manifest_deps(
+                        target_cfg.get("dependencies"),
+                        DependencyScope::NormalDirect,
+                        &workspace_dep_aliases,
+                        &mut direct_edges,
+                    );
+                    collect_manifest_deps(
+                        target_cfg.get("build-dependencies"),
+                        DependencyScope::BuildDirect,
+                        &workspace_dep_aliases,
+                        &mut direct_edges,
+                    );
+                    collect_manifest_deps(
+                        target_cfg.get("dev-dependencies"),
+                        DependencyScope::DevDirect,
+                        &workspace_dep_aliases,
+                        &mut direct_edges,
+                    );
+                }
+            }
         }
 
         // 2. Parse Cargo.lock via aegix-sca::CargoLockParser for transitive graph edges

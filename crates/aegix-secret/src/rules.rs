@@ -77,17 +77,18 @@ pub fn default_rules() -> Vec<SecretRule> {
             id: "CG-SEC-SLACK-001".to_string(),
             provider: "Slack".to_string(),
             description: "Identifies exposed Slack bot, app, and user tokens".to_string(),
-            pattern: compile(r"\b(xox[baprs]-[0-9a-zA-Z]{10,48})\b"),
+            pattern: compile(r"\b(xox[baprs]-[0-9a-zA-Z-]{10,128})\b"),
             min_entropy: Some(3.0),
             severity: SarifLevel::Error,
         },
         SecretRule {
             id: "CG-SEC-KEY-001".to_string(),
             provider: "Cryptography".to_string(),
-            description: "Identifies unencrypted RSA, OpenSSH, EC, or PGP private key headers"
-                .to_string(),
+            description:
+                "Identifies unencrypted PKCS#8, RSA, OpenSSH, DSA, EC, or PGP private key headers"
+                    .to_string(),
             pattern: compile(
-                r"(-----BEGIN (?:RSA|OPENSSH|DSA|EC|PGP) PRIVATE KEY(?: BLOCK)?-----)",
+                r"(-----BEGIN (?:(?:RSA|OPENSSH|DSA|EC|PGP|ENCRYPTED) )?PRIVATE KEY(?: BLOCK)?-----)",
             ),
             min_entropy: None,
             severity: SarifLevel::Error,

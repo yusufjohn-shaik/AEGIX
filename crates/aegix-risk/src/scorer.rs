@@ -60,11 +60,11 @@ impl TriFactorScorer {
             }
         } else if pkg.is_direct {
             (
-                ReachabilityStatus::VerifiedReachable,
+                ReachabilityStatus::DirectDeclared,
                 Vec::new(),
                 format!(
-                    "Direct {:?} dependency '{}' declared in lockfile",
-                    pkg.ecosystem, pkg.name
+                    "Direct {:?} dependency '{}' declared in lockfile (no call-graph analysis for {:?})",
+                    pkg.ecosystem, pkg.name, pkg.ecosystem
                 ),
             )
         } else {

@@ -163,6 +163,13 @@ impl MobileEngine {
                 Some(finding.line),
                 Some(finding.column + 10),
             );
+            sarif_result.properties = Some(serde_json::json!({
+                "ruleName": finding.title,
+                "cwe": finding.cwe,
+                "cwes": [finding.cwe],
+                "locationPath": finding.location_path,
+                "remediation": finding.remediation,
+            }));
 
             let mut fp_map = HashMap::new();
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());

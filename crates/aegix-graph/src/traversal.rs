@@ -38,7 +38,7 @@ impl StandardPathFinder {
         *steps += 1;
         if *steps > MAX_TRAVERSAL_STEPS {
             return Err(GraphError::InvalidConfig(format!(
-                "attack-path enumeration exceeded {MAX_TRAVERSAL_STEPS} steps;                  reduce max_depth or graph size instead of accepting a truncated ranking"
+                "attack-path enumeration exceeded {MAX_TRAVERSAL_STEPS} steps; reduce max_depth or graph size instead of accepting a truncated ranking"
             )));
         }
 

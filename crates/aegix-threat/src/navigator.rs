@@ -40,7 +40,7 @@ impl NavigatorGenerator {
                 // If finding has associated tactics, map to each tactic slug; otherwise default to primary
                 if finding.tactics.is_empty() {
                     grouped
-                        .entry((tech_id.clone(), "enterprise-attack".to_string()))
+                        .entry((tech_id.clone(), "initial-access".to_string()))
                         .or_default()
                         .push(finding);
                 } else {

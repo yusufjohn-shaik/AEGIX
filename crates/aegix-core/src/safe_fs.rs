@@ -133,21 +133,17 @@ fn lexical_clean(path: &Path) -> PathBuf {
 }
 
 /// Write `contents` to `path` without following a symlink that redirects the
-/// write out of the scan target's tree.
+/// write out of `root`.
 ///
 /// The deepest existing ancestor of the destination is resolved once, so
 /// system aliases such as macOS `/tmp -> /private/tmp` are accepted while a
-/// repository-supplied `tests -> /elsewhere` link is not: the resolved
-/// ancestor must contain, or be contained by, `root`. Missing directories are
-/// then created one component at a time with `create_dir`, which fails instead
-/// of reusing an entry that appeared concurrently. A symlink at the
-/// destination itself is unlinked and replaced by a regular file; its target
-/// is never opened. On Unix the final open carries `O_NOFOLLOW`, so a symlink
-/// swapped in after the metadata check still cannot be followed.
-///
-/// `root` is the scan target (or its parent for a single-file target). Writes
-/// to the target's ancestors are allowed because generated Rust tests
-/// intentionally live at the enclosing crate root.
+/// repository-supplied `tests -> /elsewhere` or `tests -> ..` link is not: the
+/// resolved ancestor must stay inside `root`. Missing directories are then
+/// created one component at a time with `create_dir`, which fails instead of
+/// reusing an entry that appeared concurrently. A symlink at the destination
+/// itself is unlinked and replaced by a regular file; its target is never
+/// opened. On Unix the final open carries `O_NOFOLLOW`, so a symlink swapped
+/// in after the metadata check still cannot be followed.
 pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Result<()> {
     let root_canonical = std::fs::canonicalize(root)?;
     let current_dir = std::env::current_dir()?;
@@ -195,8 +191,7 @@ pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Resul
     }
 
     let base_canonical = std::fs::canonicalize(base)?;
-    if !base_canonical.starts_with(&root_canonical) && !root_canonical.starts_with(&base_canonical)
-    {
+    if !base_canonical.starts_with(&root_canonical) {
         return Err(invalid_data(format!(
             "refusing to write outside the scan target through '{}': resolved '{}' to '{}'",
             path.display(),
@@ -214,10 +209,139 @@ pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Resul
     }
     destination.push(file_name);
 
-    match std::fs::symlink_metadata(&destination) {
+    write_regular_nofollow_at(&destination, contents, true)
+}
+
+/// Write `contents` to an operator-specified `path` while refusing symlinks
+/// and non-regular files.
+///
+/// Relative paths reject symlinks in every existing path component beneath the
+/// current working directory; absolute paths reject symlinks deeper than
+/// top-level OS aliases (such as macOS `/tmp -> /private/tmp`). Missing parent
+/// directories are created one component at a time with `create_dir`, and the
+/// final file is opened with `O_NOFOLLOW` on Unix before validating it is a
+/// regular file and truncating.
+pub fn write_file_nofollow(path: &Path, contents: &[u8]) -> io::Result<()> {
+    if path.as_os_str().is_empty() {
+        return Err(invalid_data("output path must not be empty".to_string()));
+    }
+
+    // Check the final component before touching parent directories.
+    match std::fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            // Remove the link itself; never write through it.
-            std::fs::remove_file(&destination)?;
+            return Err(invalid_data(format!(
+                "refusing to write a report through symlink '{}'",
+                path.display()
+            )));
+        }
+        Ok(metadata) if !metadata.file_type().is_file() => {
+            return Err(invalid_data(format!(
+                "'{}' exists and is not a regular file",
+                path.display()
+            )));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    let parent_raw = path.parent().unwrap_or_else(|| Path::new(""));
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| invalid_data(format!("output path has no file name: {}", path.display())))?;
+
+    let mut base = if parent_raw.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent_raw
+    };
+    let mut missing = Vec::new();
+    loop {
+        match std::fs::symlink_metadata(base) {
+            Ok(_) => break,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let name = base.file_name().ok_or_else(|| {
+                    invalid_data(format!(
+                        "cannot resolve output directory '{}'",
+                        base.display()
+                    ))
+                })?;
+                missing.push(name.to_os_string());
+                base = base
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+
+    // Refuse symlinked parent components in the existing prefix.
+    if path.is_absolute() {
+        let mut cursor = PathBuf::new();
+        for component in base.components() {
+            cursor.push(component.as_os_str());
+            if cursor == Path::new("/") {
+                continue;
+            }
+            #[cfg(target_os = "macos")]
+            if matches!(
+                cursor.as_os_str().to_str(),
+                Some("/tmp") | Some("/var") | Some("/etc")
+            ) {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&cursor)?;
+            if meta.file_type().is_symlink() {
+                return Err(invalid_data(format!(
+                    "refusing to write a report through symlinked parent '{}'",
+                    cursor.display()
+                )));
+            }
+        }
+    } else if base != Path::new(".") {
+        let mut cursor = PathBuf::new();
+        for component in base.components() {
+            cursor.push(component.as_os_str());
+            if cursor == Path::new(".") || cursor == Path::new("..") {
+                continue;
+            }
+            let meta = std::fs::symlink_metadata(&cursor)?;
+            if meta.file_type().is_symlink() {
+                return Err(invalid_data(format!(
+                    "refusing to write a report through symlinked parent '{}'",
+                    cursor.display()
+                )));
+            }
+        }
+    }
+
+    let mut destination = base.to_path_buf();
+    for name in missing.into_iter().rev() {
+        destination.push(name);
+        std::fs::create_dir(&destination)?;
+    }
+    destination.push(file_name);
+
+    write_regular_nofollow_at(&destination, contents, false)
+}
+
+fn write_regular_nofollow_at(
+    destination: &Path,
+    contents: &[u8],
+    replace_dest_symlink: bool,
+) -> io::Result<()> {
+    match std::fs::symlink_metadata(destination) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            if replace_dest_symlink {
+                // Remove the link itself; never write through it.
+                std::fs::remove_file(destination)?;
+            } else {
+                return Err(invalid_data(format!(
+                    "refusing to write a report through symlink '{}'",
+                    destination.display()
+                )));
+            }
         }
         Ok(metadata) if !metadata.file_type().is_file() => {
             return Err(invalid_data(format!(
@@ -231,15 +355,24 @@ pub fn write_file_within(root: &Path, path: &Path, contents: &[u8]) -> io::Resul
     }
 
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    // Open without truncate so a non-regular file can never be truncated before
+    // the post-open file-type check below.
+    options.write(true).create(true);
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW);
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
 
-    let mut file = options.open(&destination)?;
+    let mut file = options.open(destination)?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(invalid_data(format!(
+            "refusing to overwrite non-regular output file: {}",
+            destination.display()
+        )));
+    }
+    file.set_len(0)?;
     file.write_all(contents)?;
     Ok(())
 }
@@ -344,14 +477,45 @@ mod tests {
     }
 
     #[test]
-    fn allows_writes_at_the_enclosing_crate_root() {
-        let dir = temp_dir("write-crate-root");
+    fn refuses_writes_to_ancestor_outside_root() {
+        let dir = temp_dir("write-ancestor-escape");
         let src = dir.join("src");
         std::fs::create_dir_all(&src).unwrap();
         let path = dir.join("tests/out.rs");
-        write_file_within(&src, &path, b"generated").unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "generated");
+        let err = write_file_within(&src, &path, b"generated").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(!path.exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlink_pointing_to_ancestor_directory() {
+        let base = temp_dir("write-ancestor-symlink");
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let link_dir = root.join("tests");
+        std::os::unix::fs::symlink(&base, &link_dir).unwrap();
+
+        let err = write_file_within(&root, &link_dir.join("out.py"), b"generated").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(!base.join("out.py").exists());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_file_nofollow_refuses_symlinked_parent() {
+        let base = temp_dir("nofollow-parent");
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("linked");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let err = write_file_nofollow(&link.join("nested/report.json"), b"data").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(!real.join("nested").exists());
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     #[cfg(unix)]

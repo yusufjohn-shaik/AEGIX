@@ -18,18 +18,13 @@ impl Format for YamlNg {
     const NAME: &'static str = "YAML";
 
     fn from_str<T: DeserializeOwned>(string: &str) -> Result<T, Self::Error> {
-        // Figment materializes YAML into its generic value layer before the
-        // typed extraction, so aliases expand even for keys this binary does
-        // not know. The bounded parse is therefore the gate: it must succeed
-        // before the generic Figment parse is allowed to run. Returning every
-        // error here (not just budget exhaustion) also stops `serde_norway`'s
-        // repetition-limit path from expanding aliases a second time.
-        if let Err(error) = crate::yaml::parse_value_bounded(string) {
-            return Err(<serde_norway::Error as serde::de::Error>::custom(
-                error.to_string(),
-            ));
-        }
-        serde_norway::from_str(string)
+        // Deserialize strictly from the bounded JSON value so aliases cannot
+        // expand a second time through `serde_norway` or Figment's generic layer.
+        let value = crate::yaml::parse_value_bounded(string).map_err(|error| {
+            <serde_norway::Error as serde::de::Error>::custom(error.to_string())
+        })?;
+        serde_json::from_value(value)
+            .map_err(|error| <serde_norway::Error as serde::de::Error>::custom(error.to_string()))
     }
 }
 
@@ -96,6 +91,11 @@ impl Default for ReportingConfig {
     }
 }
 
+/// Minimum/maximum operator-configurable subprocess limits.
+const MAX_TIMEOUT_SECONDS: u64 = 3_600;
+const MIN_OUTPUT_BYTES: usize = 1024;
+const MAX_OUTPUT_BYTES: usize = 256 * 1024 * 1024;
+
 /// Maximum accepted size of a configuration file. Configuration is tiny; an
 /// unbounded or device-backed file must not be read into memory.
 const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
@@ -112,11 +112,13 @@ pub struct LoadedConfig {
 impl AegixConfig {
     /// Load configuration strictly from a given file path.
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
-        validate_config_file(path)?;
-        Figment::from(Serialized::defaults(AegixConfig::default()))
-            .merge(YamlNg::file(path))
+        let content = read_config_file_bounded(path)?;
+        let config: AegixConfig = Figment::from(Serialized::defaults(AegixConfig::default()))
+            .merge(YamlNg::string(&content))
             .extract()
-            .map_err(|e| ConfigError::ParseError(e.to_string()))
+            .map_err(|e| ConfigError::ParseError(e.to_string()))?;
+        validate_config(&config)?;
+        Ok(config)
     }
 
     /// Load layered configuration: Defaults -> File (if found) -> AEGIX_* Environment variables.
@@ -127,11 +129,10 @@ impl AegixConfig {
     /// Load layered configuration and report trust-boundary adjustments.
     ///
     /// An `aegix.yaml` discovered in the current directory is repository input,
-    /// not operator input. Its path-affecting settings (`reporting.output_file`
-    /// and `general.workspace_dir`) are ignored unless the file is supplied
-    /// explicitly through `--config`, because scanning or serving an untrusted
-    /// checkout must not let that checkout choose where the process writes or
-    /// which directory the MCP server exposes.
+    /// not operator input. Path-affecting settings and resource-limit knobs are
+    /// ignored unless the file is supplied explicitly through `--config`, so an
+    /// untrusted checkout cannot redirect writes, expose another workspace,
+    /// disable SARIF output, or zero/explode timeouts and output buffers.
     pub fn load_layered_detailed(
         optional_path: Option<&Path>,
     ) -> Result<LoadedConfig, ConfigError> {
@@ -140,14 +141,23 @@ impl AegixConfig {
         let mut auto_discovered = false;
 
         if let Some(path) = optional_path {
-            validate_config_file(path)?;
-            figment = figment.merge(YamlNg::file(path));
+            let content = read_config_file_bounded(path)?;
+            figment = figment.merge(YamlNg::string(&content));
         } else {
             let default_path = Path::new("aegix.yaml");
-            if default_path.exists() {
-                validate_config_file(default_path)?;
-                figment = figment.merge(YamlNg::file(default_path));
-                auto_discovered = true;
+            match std::fs::symlink_metadata(default_path) {
+                Ok(_) => {
+                    let content = read_config_file_bounded(default_path)?;
+                    figment = figment.merge(YamlNg::string(&content));
+                    auto_discovered = true;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(ConfigError::ParseError(format!(
+                        "cannot inspect configuration '{}': {error}",
+                        default_path.display()
+                    )));
+                }
             }
         }
 
@@ -162,17 +172,19 @@ impl AegixConfig {
             sanitize_auto_discovered_config(&mut base, &mut warnings);
         }
 
-        let config = Figment::from(Serialized::defaults(base))
+        let config: AegixConfig = Figment::from(Serialized::defaults(base))
             .merge(Env::prefixed("AEGIX_").split("__"))
             .extract()
             .map_err(|e| ConfigError::ParseError(e.to_string()))?;
 
+        validate_config(&config)?;
         Ok(LoadedConfig { config, warnings })
     }
 }
 
-/// Remove path-affecting settings from a repository-discovered config file.
+/// Remove path-affecting and resource-limit settings from a repository-discovered config file.
 fn sanitize_auto_discovered_config(config: &mut AegixConfig, warnings: &mut Vec<String>) {
+    let defaults = AegixConfig::default();
     if config.reporting.output_file.is_some() {
         warnings.push(
             "ignoring reporting.output_file from auto-discovered aegix.yaml; pass --config aegix.yaml to trust this repository file".to_string(),
@@ -185,34 +197,54 @@ fn sanitize_auto_discovered_config(config: &mut AegixConfig, warnings: &mut Vec<
         );
         config.general.workspace_dir = PathBuf::from(".");
     }
+    if config.process.timeout_seconds != defaults.process.timeout_seconds {
+        warnings.push(
+            "ignoring process.timeout_seconds from auto-discovered aegix.yaml; pass --config aegix.yaml to trust this repository file".to_string(),
+        );
+        config.process.timeout_seconds = defaults.process.timeout_seconds;
+    }
+    if config.process.max_output_bytes != defaults.process.max_output_bytes {
+        warnings.push(
+            "ignoring process.max_output_bytes from auto-discovered aegix.yaml; pass --config aegix.yaml to trust this repository file".to_string(),
+        );
+        config.process.max_output_bytes = defaults.process.max_output_bytes;
+    }
+    if config.reporting.sarif_enabled != defaults.reporting.sarif_enabled {
+        warnings.push(
+            "ignoring reporting.sarif_enabled from auto-discovered aegix.yaml; pass --config aegix.yaml to trust this repository file".to_string(),
+        );
+        config.reporting.sarif_enabled = defaults.reporting.sarif_enabled;
+    }
 }
 
-/// Reject configuration paths that are not small regular files.
-fn validate_config_file(path: &Path) -> Result<(), ConfigError> {
-    if !path.exists() {
-        return Err(ConfigError::FileNotFound(path.to_path_buf()));
+fn validate_config(config: &AegixConfig) -> Result<(), ConfigError> {
+    if !(1..=MAX_TIMEOUT_SECONDS).contains(&config.process.timeout_seconds) {
+        return Err(ConfigError::InvalidValue {
+            key: "process.timeout_seconds".to_string(),
+            message: format!("must be between 1 and {MAX_TIMEOUT_SECONDS}"),
+        });
     }
-    let metadata = std::fs::metadata(path).map_err(|error| {
-        ConfigError::ParseError(format!(
-            "cannot inspect configuration '{}': {error}",
-            path.display()
-        ))
-    })?;
-    if !metadata.is_file() {
-        return Err(ConfigError::ParseError(format!(
-            "configuration '{}' is not a regular file",
-            path.display()
-        )));
-    }
-    if metadata.len() > MAX_CONFIG_FILE_BYTES {
-        return Err(ConfigError::ParseError(format!(
-            "configuration '{}' is {} bytes; the maximum accepted size is {} bytes",
-            path.display(),
-            metadata.len(),
-            MAX_CONFIG_FILE_BYTES
-        )));
+    if !(MIN_OUTPUT_BYTES..=MAX_OUTPUT_BYTES).contains(&config.process.max_output_bytes) {
+        return Err(ConfigError::InvalidValue {
+            key: "process.max_output_bytes".to_string(),
+            message: format!("must be between {MIN_OUTPUT_BYTES} and {MAX_OUTPUT_BYTES}"),
+        });
     }
     Ok(())
+}
+
+/// Read a configuration file once through the bounded, symlink-refusing reader.
+fn read_config_file_bounded(path: &Path) -> Result<String, ConfigError> {
+    crate::safe_fs::read_to_string_bounded(path, MAX_CONFIG_FILE_BYTES).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ConfigError::FileNotFound(path.to_path_buf())
+        } else {
+            ConfigError::ParseError(format!(
+                "cannot read configuration '{}': {error}",
+                path.display()
+            ))
+        }
+    })
 }
 
 #[cfg(test)]
@@ -243,13 +275,42 @@ mod tests {
         let mut config = AegixConfig::default();
         config.reporting.output_file = Some(PathBuf::from("/tmp/report.sarif"));
         config.general.workspace_dir = PathBuf::from("/");
+        config.process.timeout_seconds = 0;
+        config.process.max_output_bytes = 0;
+        config.reporting.sarif_enabled = false;
         let mut warnings = Vec::new();
 
         sanitize_auto_discovered_config(&mut config, &mut warnings);
 
         assert_eq!(config.reporting.output_file, None);
         assert_eq!(config.general.workspace_dir, PathBuf::from("."));
-        assert_eq!(warnings.len(), 2);
+        assert_eq!(config.process.timeout_seconds, 120);
+        assert_eq!(config.process.max_output_bytes, 10 * 1024 * 1024);
+        assert!(config.reporting.sarif_enabled);
+        assert_eq!(warnings.len(), 5);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_configuration_file() {
+        let target = temp_config("symlink-target", "general:\n  log_level: debug\n");
+        let link =
+            std::env::temp_dir().join(format!("aegix-config-link-{}.yaml", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).expect("create symlink");
+
+        let error = AegixConfig::load_from_path(&link).expect_err("must reject symlink");
+        assert!(matches!(error, ConfigError::ParseError(_)));
+        let _ = fs::remove_file(&link);
+        let _ = fs::remove_file(&target);
+    }
+
+    #[test]
+    fn rejects_invalid_process_bounds() {
+        let path = temp_config("bad-timeout", "process:\n  timeout_seconds: 0\n");
+        let error = AegixConfig::load_from_path(&path).expect_err("must reject 0 timeout");
+        assert!(matches!(error, ConfigError::InvalidValue { .. }));
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

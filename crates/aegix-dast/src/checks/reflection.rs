@@ -19,6 +19,22 @@ pub async fn check_active_reflection(
     target_url: &Url,
     scope: &ScopeGate,
 ) -> Result<Vec<DastFinding>, DastError> {
+    let empty_headers = std::collections::HashMap::new();
+    check_active_reflection_with_headers(client, target_url, &empty_headers, scope, None).await
+}
+
+pub async fn check_active_reflection_with_headers(
+    client: &DastClient,
+    target_url: &Url,
+    headers: &std::collections::HashMap<String, String>,
+    scope: &ScopeGate,
+    rate_delay: Option<std::time::Duration>,
+) -> Result<Vec<DastFinding>, DastError> {
+    let headers_opt = if headers.is_empty() {
+        None
+    } else {
+        Some(headers)
+    };
     let mut findings = Vec::new();
     let mut params_to_test = HashSet::new();
 
@@ -53,6 +69,9 @@ pub async fn check_active_reflection(
         .collect();
 
     for param in params_to_test.into_iter().take(MAX_REFLECTION_PARAMS) {
+        if let Some(delay) = rate_delay {
+            tokio::time::sleep(delay).await;
+        }
         let probe_url = {
             let mut u = target_url.clone();
             let mut query = u.query_pairs_mut();
@@ -79,7 +98,7 @@ pub async fn check_active_reflection(
         };
 
         if let Ok((status, headers, body)) = client
-            .send_request(Method::GET, &probe_url, None, scope)
+            .send_request(Method::GET, &probe_url, headers_opt, scope)
             .await
         {
             if !status.is_success() {

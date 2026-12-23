@@ -19,10 +19,12 @@ pub enum MitreMatrixDomain {
 impl MitreMatrixDomain {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::EnterpriseAttack => "enterprise-attack",
-            Self::CloudAttack => "cloud-attack",
+            // MITRE ATT&CK Navigator recognizes enterprise-attack, mobile-attack, and ics-attack;
+            // cloud and container matrices are published under enterprise-attack.
+            Self::EnterpriseAttack | Self::CloudAttack | Self::ContainerAttack => {
+                "enterprise-attack"
+            }
             Self::MobileAttack => "mobile-attack",
-            Self::ContainerAttack => "container-attack",
         }
     }
 

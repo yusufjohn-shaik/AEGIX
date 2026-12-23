@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Component, Path};
 use walkdir::WalkDir;
 
 /// Maximum artifact size hashed for SLSA subject verification (4 GiB).
@@ -173,6 +173,13 @@ impl PipelineEngine {
                 Some(finding.line),
                 Some(finding.column + 10),
             );
+            sarif_result.properties = Some(serde_json::json!({
+                "ruleName": finding.title,
+                "cwe": finding.cwe,
+                "cwes": [finding.cwe],
+                "locationPath": finding.location_path,
+                "remediation": finding.remediation,
+            }));
 
             let mut fp_map = HashMap::new();
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());
@@ -254,6 +261,15 @@ impl PipelineScanner for PipelineEngine {
                 all_findings.extend(findings);
             }
 
+            if let Some(gitlab) = &doc.gitlab_ci {
+                let findings = DefaultWorkflowAuditor.audit_gitlab_ci(
+                    gitlab,
+                    &doc.file_path,
+                    &doc.raw_content,
+                )?;
+                all_findings.extend(findings);
+            }
+
             if let Some(slsa) = &doc.slsa {
                 let findings = self.slsa_auditor.audit_slsa(
                     slsa,
@@ -298,14 +314,27 @@ impl PipelineScanner for PipelineEngine {
             all_findings.extend(findings);
         }
 
+        if let Some(gitlab) = &doc.gitlab_ci {
+            let findings =
+                DefaultWorkflowAuditor.audit_gitlab_ci(gitlab, &doc.file_path, &doc.raw_content)?;
+            all_findings.extend(findings);
+        }
+
         if let Some(slsa) = &doc.slsa {
             let artifact_digest = if let Some(ap) = artifact_path {
                 Some(Self::compute_file_sha256(ap)?)
             } else {
-                // Sibling binary auto-discovery: check if subject file exists in same directory
+                // Sibling binary auto-discovery: accept only plain file names inside the same directory.
                 let mut found_digest = None;
                 if let Some(parent) = path.parent() {
                     for subj in &slsa.subject {
+                        let mut comps = Path::new(&subj.name).components();
+                        let is_plain_name = matches!(comps.next(), Some(Component::Normal(_)))
+                            && comps.next().is_none()
+                            && !subj.name.contains('\\');
+                        if !is_plain_name {
+                            continue;
+                        }
                         let candidate = parent.join(&subj.name);
                         if aegix_core::is_regular_file_no_follow(&candidate) {
                             if let Ok(d) = Self::compute_file_sha256(&candidate) {
@@ -377,6 +406,15 @@ impl PipelineScanner for PipelineEngine {
                             }
                             let f = self.workflow_auditor.audit_workflow(
                                 workflow,
+                                &doc.file_path,
+                                &doc.raw_content,
+                            )?;
+                            all_findings.extend(f);
+                        }
+
+                        if let Some(gitlab) = &doc.gitlab_ci {
+                            let f = DefaultWorkflowAuditor.audit_gitlab_ci(
+                                gitlab,
                                 &doc.file_path,
                                 &doc.raw_content,
                             )?;

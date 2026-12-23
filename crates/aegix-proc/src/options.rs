@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -9,6 +10,7 @@ pub struct ProcessOptions {
     pub args: Vec<String>,
     pub current_dir: Option<PathBuf>,
     pub envs: HashMap<String, String>,
+    pub os_envs: HashMap<OsString, OsString>,
     pub timeout_duration: Duration,
     pub max_output_bytes: usize,
 }
@@ -21,6 +23,7 @@ impl ProcessOptions {
             args,
             current_dir: None,
             envs: HashMap::new(),
+            os_envs: HashMap::new(),
             timeout_duration: Duration::from_secs(30),
             max_output_bytes: 10 * 1024 * 1024, // 10 MB default limit
         }
@@ -47,6 +50,12 @@ impl ProcessOptions {
     /// Insert an environment variable.
     pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.envs.insert(key.into(), value.into());
+        self
+    }
+
+    /// Insert an OS-string environment variable without requiring UTF-8.
+    pub fn with_env_os(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.os_envs.insert(key.into(), value.into());
         self
     }
 }

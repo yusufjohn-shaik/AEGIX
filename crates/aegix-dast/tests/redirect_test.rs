@@ -251,3 +251,75 @@ async fn test_cross_origin_redirect_does_not_replay_body_or_credentials() {
         "cross-origin redirect destination must not receive the request body or headers"
     );
 }
+
+#[tokio::test]
+async fn test_same_origin_303_converts_post_to_get_without_body() {
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen_second_req = Arc::new(Mutex::new(String::new()));
+    let seen_clone = Arc::clone(&seen_second_req);
+
+    tokio::spawn(async move {
+        for i in 0..2 {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let n = socket.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                if i == 0 {
+                    let response = format!(
+                        "HTTP/1.1 303 See Other\r\nLocation: http://127.0.0.1:{}/done\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        port
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                } else {
+                    *seen_clone.lock().unwrap() = req;
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        )
+                        .await;
+                }
+            }
+        }
+    });
+
+    let target_url = Url::parse(&format!("http://127.0.0.1:{}/submit", port)).unwrap();
+    let target = DastTarget::new(target_url.clone());
+    let client = DastClient::new(&target, 2000).unwrap();
+
+    let scope = ScopeGate::new(SecurityScope {
+        engagement_id: "test-303-redirect".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["127.0.0.1/32".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec![],
+        authorized_ports: vec![],
+        signature: None,
+    });
+
+    let (status, _, body) = client
+        .send_request_with_body(
+            Method::POST,
+            &target_url,
+            None,
+            Some(b"secret-post-body".to_vec()),
+            &scope,
+        )
+        .await
+        .expect("same-origin 303 must be followed");
+
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(body, b"ok");
+    let second = seen_second_req.lock().unwrap().clone();
+    assert!(
+        second.starts_with("GET /done "),
+        "303 redirect must switch POST to GET, got: {second}"
+    );
+    assert!(
+        !second.contains("secret-post-body"),
+        "303 redirect must drop POST body, got: {second}"
+    );
+}

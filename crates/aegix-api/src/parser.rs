@@ -8,7 +8,6 @@ use crate::models::{
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MAX_SPEC_SIZE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
@@ -16,12 +15,12 @@ const MAX_REF_DEPTH: usize = 32;
 
 /// Read a specification file with strict type and size bounds.
 ///
-/// Only regular files are accepted, and reads are capped at `MAX_SPEC_SIZE_BYTES`
-/// so device files such as `/dev/zero`, FIFOs, and unbounded streams cannot hang
-/// or exhaust the process.
+/// Only regular files are accepted, symlinks are refused via `O_NOFOLLOW`, and
+/// reads are capped at `MAX_SPEC_SIZE_BYTES` so device files, FIFOs, and
+/// unbounded streams cannot hang or exhaust the process.
 fn read_bounded_spec(path: &Path) -> Result<String, ApiError> {
-    let metadata = fs::metadata(path)?;
-    if !metadata.is_file() {
+    let metadata = fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err(ApiError::InvalidSpec(format!(
             "Specification path '{}' is not a regular file",
             path.display()
@@ -34,17 +33,13 @@ fn read_bounded_spec(path: &Path) -> Result<String, ApiError> {
         )));
     }
 
-    let file = fs::File::open(path)?;
-    let mut content = String::new();
-    file.take(MAX_SPEC_SIZE_BYTES + 1)
-        .read_to_string(&mut content)?;
-    if content.len() as u64 > MAX_SPEC_SIZE_BYTES {
-        return Err(ApiError::InvalidSpec(format!(
-            "Specification file exceeds maximum limit of 10 MB while reading: {}",
-            path.display()
-        )));
-    }
+    let content = aegix_core::read_to_string_bounded(path, MAX_SPEC_SIZE_BYTES)?;
     Ok(content)
+}
+
+/// Escape a single RFC 6901 JSON Pointer reference token (`~` before `/`).
+pub(crate) fn escape_json_pointer_token(token: &str) -> String {
+    token.replace('~', "~0").replace('/', "~1")
 }
 
 /// Parse an OpenAPI 3.0, 3.1, or Swagger 2.0 specification from a file path.
@@ -101,7 +96,7 @@ pub fn parse_spec_str(content: &str, spec_dir: Option<&Path>) -> Result<ApiSpec,
 
     let mut parser_ctx = ParserContext {
         root: &root,
-        spec_dir: spec_dir.map(|p| p.to_path_buf()),
+        root_dir: spec_dir.map(|p| p.to_path_buf()),
         total_nodes: 0,
         schema_cache: HashMap::new(),
     };
@@ -250,9 +245,12 @@ fn extract_security_requirements(val: Option<&Value>) -> Vec<HashMap<String, Vec
 
 struct ParserContext<'a> {
     root: &'a Value,
-    spec_dir: Option<PathBuf>,
+    /// Canonical base directory of the root specification (confines all local `$ref` reads).
+    root_dir: Option<PathBuf>,
     total_nodes: usize,
-    schema_cache: HashMap<String, Box<SchemaNode>>,
+    /// Cache keyed by `(canonical_doc_id, json_pointer_fragment)` so cross-file
+    /// `#/definitions/...` pointers never collide across documents.
+    schema_cache: HashMap<(String, String), Box<SchemaNode>>,
 }
 
 fn extract_operations(
@@ -361,6 +359,13 @@ fn is_public_path(path: &str) -> bool {
         || lower.starts_with("/.well-known")
 }
 
+fn parse_root_schema(ctx: &mut ParserContext, val: &Value) -> Result<SchemaNode, ApiError> {
+    let root = ctx.root;
+    let root_dir = ctx.root_dir.clone();
+    let mut call_stack = HashSet::new();
+    parse_schema_node(ctx, "", root, root_dir.as_deref(), val, 0, &mut call_stack)
+}
+
 fn parse_parameters(
     ctx: &mut ParserContext,
     val: Option<&Value>,
@@ -395,8 +400,7 @@ fn parse_parameters(
         // Schema resolution: in OpenAPI 3.x schema is under param.schema.
         // In Swagger 2.0 query/path params have schema fields at param level.
         let schema_val = item.get("schema").unwrap_or(item);
-        let mut call_stack = HashSet::new();
-        let schema_node = parse_schema_node(ctx, schema_val, 0, &mut call_stack)?;
+        let schema_node = parse_root_schema(ctx, schema_val)?;
 
         params.push(Parameter {
             name,
@@ -427,8 +431,7 @@ fn parse_openapi_request_body(
     if let Some(content_obj) = body_val.get("content").and_then(|c| c.as_object()) {
         for (mime, media_type) in content_obj {
             if let Some(schema_val) = media_type.get("schema") {
-                let mut call_stack = HashSet::new();
-                let schema_node = parse_schema_node(ctx, schema_val, 0, &mut call_stack)?;
+                let schema_node = parse_root_schema(ctx, schema_val)?;
                 content_types.insert(mime.clone(), Box::new(schema_node));
             }
         }
@@ -458,8 +461,7 @@ fn parse_swagger_body_parameter(
 
             let mut content_types = HashMap::new();
             if let Some(schema_val) = item.get("schema") {
-                let mut call_stack = HashSet::new();
-                let schema_node = parse_schema_node(ctx, schema_val, 0, &mut call_stack)?;
+                let schema_node = parse_root_schema(ctx, schema_val)?;
                 content_types.insert("application/json".to_string(), Box::new(schema_node));
             }
 
@@ -498,8 +500,7 @@ fn parse_responses(
                 if let Some(content) = resp_val.get("content").and_then(|c| c.as_object()) {
                     for (mime, media) in content {
                         if let Some(schema_val) = media.get("schema") {
-                            let mut call_stack = HashSet::new();
-                            let node = parse_schema_node(ctx, schema_val, 0, &mut call_stack)?;
+                            let node = parse_root_schema(ctx, schema_val)?;
                             content_types.insert(mime.clone(), Box::new(node));
                         }
                     }
@@ -507,8 +508,7 @@ fn parse_responses(
             }
             SpecVersion::Swagger2 => {
                 if let Some(schema_val) = resp_val.get("schema") {
-                    let mut call_stack = HashSet::new();
-                    let node = parse_schema_node(ctx, schema_val, 0, &mut call_stack)?;
+                    let node = parse_root_schema(ctx, schema_val)?;
                     content_types.insert("application/json".to_string(), Box::new(node));
                 }
             }
@@ -528,9 +528,12 @@ fn parse_responses(
 
 fn parse_schema_node(
     ctx: &mut ParserContext,
+    doc_id: &str,
+    doc_root: &Value,
+    doc_dir: Option<&Path>,
     val: &Value,
     depth: usize,
-    call_stack: &mut HashSet<String>,
+    call_stack: &mut HashSet<(String, String)>,
 ) -> Result<SchemaNode, ApiError> {
     if depth > MAX_REF_DEPTH {
         return Err(ApiError::RecursionLimitExceeded(depth));
@@ -543,7 +546,7 @@ fn parse_schema_node(
         ));
     }
 
-    // Check $ref
+    // Check $ref (supporting cross-file document scoping and OpenAPI 3.1 siblings).
     if let Some(ref_str) = val.get("$ref").and_then(|r| r.as_str()) {
         // Security check: reject network URIs to prevent SSRF
         if ref_str.starts_with("http://")
@@ -553,32 +556,122 @@ fn parse_schema_node(
             return Err(ApiError::ExternalNetworkRefForbidden(ref_str.to_string()));
         }
 
-        // Branch cycle tracking: if already in branch call stack, gracefully terminate recursion
-        if call_stack.contains(ref_str) {
-            return Ok(SchemaNode {
+        let (file_part, fragment) = match ref_str.split_once('#') {
+            Some((f, frag)) => (f, frag),
+            None => (ref_str, ""),
+        };
+
+        let (target_doc_id, target_root_owned, target_dir_owned) = if file_part.is_empty() {
+            (doc_id.to_string(), None, doc_dir.map(|p| p.to_path_buf()))
+        } else {
+            let base_dir = doc_dir.ok_or_else(|| {
+                ApiError::InvalidSpec(format!(
+                    "Cannot resolve relative external reference without spec directory: {ref_str}"
+                ))
+            })?;
+            let root_boundary = ctx.root_dir.as_deref().unwrap_or(base_dir);
+            let (loaded_id, loaded_root, loaded_dir) =
+                load_local_ref_document(base_dir, root_boundary, file_part, ref_str)?;
+            (loaded_id, Some(loaded_root), Some(loaded_dir))
+        };
+
+        let cache_key = (target_doc_id.clone(), fragment.to_string());
+
+        // Branch cycle tracking scoped by (document, pointer).
+        let mut base_node = if call_stack.contains(&cache_key) {
+            SchemaNode {
                 ref_path: Some(ref_str.to_string()),
                 ..Default::default()
-            });
+            }
+        } else if let Some(cached) = ctx.schema_cache.get(&cache_key) {
+            (**cached).clone()
+        } else {
+            let active_root = target_root_owned.as_ref().unwrap_or(doc_root);
+            let resolved_val = resolve_json_pointer(active_root, fragment).ok_or_else(|| {
+                ApiError::InvalidSpec(format!("Unresolvable internal $ref pointer: {ref_str}"))
+            })?;
+            call_stack.insert(cache_key.clone());
+            let mut parsed = parse_schema_node(
+                ctx,
+                &target_doc_id,
+                active_root,
+                target_dir_owned.as_deref(),
+                &resolved_val,
+                depth + 1,
+                call_stack,
+            )?;
+            call_stack.remove(&cache_key);
+            parsed.ref_path = Some(ref_str.to_string());
+            ctx.schema_cache.insert(cache_key, Box::new(parsed.clone()));
+            parsed
+        };
+
+        // OpenAPI 3.1 / JSON Schema 2020-12: merge sibling keywords onto a fresh clone.
+        let has_siblings = val
+            .as_object()
+            .is_some_and(|obj| obj.keys().any(|k| k != "$ref"));
+        if has_siblings {
+            let sibling_node =
+                parse_schema_fields(ctx, doc_id, doc_root, doc_dir, val, depth + 1, call_stack)?;
+            merge_schema_siblings(&mut base_node, sibling_node);
         }
 
-        // Check if cached
-        if let Some(cached) = ctx.schema_cache.get(ref_str) {
-            return Ok((**cached).clone());
-        }
-
-        // Resolve reference
-        let resolved_val = resolve_pointer(ctx.root, ref_str, ctx.spec_dir.as_deref())?;
-        call_stack.insert(ref_str.to_string());
-        let parsed = parse_schema_node(ctx, &resolved_val, depth + 1, call_stack)?;
-        call_stack.remove(ref_str);
-
-        let mut node = parsed;
-        node.ref_path = Some(ref_str.to_string());
-        ctx.schema_cache
-            .insert(ref_str.to_string(), Box::new(node.clone()));
-        return Ok(node);
+        return Ok(base_node);
     }
 
+    parse_schema_fields(ctx, doc_id, doc_root, doc_dir, val, depth, call_stack)
+}
+
+fn merge_schema_siblings(base: &mut SchemaNode, sibling: SchemaNode) {
+    if sibling.schema_type.is_some() {
+        base.schema_type = sibling.schema_type;
+    }
+    if sibling.format.is_some() {
+        base.format = sibling.format;
+    }
+    if sibling.read_only {
+        base.read_only = true;
+    }
+    if sibling.write_only {
+        base.write_only = true;
+    }
+    if sibling.minimum.is_some() {
+        base.minimum = sibling.minimum;
+    }
+    if sibling.maximum.is_some() {
+        base.maximum = sibling.maximum;
+    }
+    if sibling.min_length.is_some() {
+        base.min_length = sibling.min_length;
+    }
+    if sibling.max_length.is_some() {
+        base.max_length = sibling.max_length;
+    }
+    if sibling.pattern.is_some() {
+        base.pattern = sibling.pattern;
+    }
+    if sibling.items.is_some() {
+        base.items = sibling.items;
+    }
+    for req in sibling.required {
+        if !base.required.contains(&req) {
+            base.required.push(req);
+        }
+    }
+    for (k, v) in sibling.properties {
+        base.properties.insert(k, v);
+    }
+}
+
+fn parse_schema_fields(
+    ctx: &mut ParserContext,
+    doc_id: &str,
+    doc_root: &Value,
+    doc_dir: Option<&Path>,
+    val: &Value,
+    depth: usize,
+    call_stack: &mut HashSet<(String, String)>,
+) -> Result<SchemaNode, ApiError> {
     let schema_type = val.get("type").and_then(|t| {
         if let Some(s) = t.as_str() {
             Some(s.to_string())
@@ -631,13 +724,29 @@ fn parse_schema_node(
     let mut properties = HashMap::new();
     if let Some(props_obj) = val.get("properties").and_then(|p| p.as_object()) {
         for (prop_name, prop_val) in props_obj {
-            let child = parse_schema_node(ctx, prop_val, depth + 1, call_stack)?;
+            let child = parse_schema_node(
+                ctx,
+                doc_id,
+                doc_root,
+                doc_dir,
+                prop_val,
+                depth + 1,
+                call_stack,
+            )?;
             properties.insert(prop_name.clone(), Box::new(child));
         }
     }
 
     let items = if let Some(items_val) = val.get("items") {
-        let child = parse_schema_node(ctx, items_val, depth + 1, call_stack)?;
+        let child = parse_schema_node(
+            ctx,
+            doc_id,
+            doc_root,
+            doc_dir,
+            items_val,
+            depth + 1,
+            call_stack,
+        )?;
         Some(Box::new(child))
     } else {
         None
@@ -660,74 +769,64 @@ fn parse_schema_node(
     })
 }
 
-fn resolve_pointer(
-    root: &Value,
-    ref_str: &str,
-    spec_dir: Option<&Path>,
-) -> Result<Value, ApiError> {
-    if let Some(pointer) = ref_str.strip_prefix('#') {
-        // Internal JSON pointer
-        let unescaped = pointer.replace("~1", "/").replace("~0", "~");
-
-        let segments: Vec<&str> = unescaped.split('/').filter(|s| !s.is_empty()).collect();
-        let mut curr = root;
-        for seg in segments {
-            match curr.get(seg) {
-                Some(next) => curr = next,
-                None => {
-                    return Err(ApiError::InvalidSpec(format!(
-                        "Unresolvable internal $ref pointer: {}",
-                        ref_str
-                    )))
-                }
-            }
-        }
-        Ok(curr.clone())
-    } else if let Some(spec_dir) = spec_dir {
-        // Local relative file reference (e.g. "schemas/user.yaml#/definitions/User")
-        let (file_path_str, fragment) = match ref_str.split_once('#') {
-            Some((f, frag)) => (f, Some(frag)),
-            None => (ref_str, None),
-        };
-
-        let target_path = spec_dir.join(file_path_str);
-        let canonical_dir = spec_dir.canonicalize().map_err(|e| {
-            ApiError::InvalidRefPath(format!(
-                "Cannot resolve specification directory '{}' for local $ref: {e}",
-                spec_dir.display()
-            ))
-        })?;
-        let canonical_target = target_path
-            .canonicalize()
-            .map_err(|_| ApiError::InvalidRefPath(format!("File does not exist: {}", ref_str)))?;
-
-        if !canonical_target.starts_with(&canonical_dir) {
-            return Err(ApiError::InvalidRefPath(format!(
-                "Local $ref path escapes specification directory: {}",
-                ref_str
-            )));
-        }
-
-        let file_content = read_bounded_spec(&canonical_target)?;
-        let file_root: Value = if let Ok(val) = serde_json::from_str::<Value>(&file_content) {
-            val
-        } else {
-            aegix_core::yaml::parse_value_bounded(&file_content).map_err(|error| match error {
-                aegix_core::yaml::YamlError::Parse(cause) => ApiError::YamlParse(cause),
-                other => ApiError::YamlBudgetExceeded(other.to_string()),
-            })?
-        };
-
-        if let Some(frag) = fragment {
-            let internal_ref = format!("#{}", frag);
-            resolve_pointer(&file_root, &internal_ref, Some(&canonical_dir))
-        } else {
-            Ok(file_root)
-        }
-    } else {
-        Err(ApiError::InvalidSpec(format!(
-            "Cannot resolve relative external reference without spec directory: {}",
-            ref_str
-        )))
+/// Resolve an RFC 6901 JSON Pointer by splitting on `/` before unescaping `~1` then `~0`.
+fn resolve_json_pointer(root: &Value, pointer: &str) -> Option<Value> {
+    if pointer.is_empty() {
+        return Some(root.clone());
     }
+    let rest = pointer.strip_prefix('/')?;
+    let mut curr = root;
+    for raw_seg in rest.split('/') {
+        let seg = raw_seg.replace("~1", "/").replace("~0", "~");
+        match curr {
+            Value::Object(map) => curr = map.get(&seg)?,
+            Value::Array(arr) => {
+                let idx = seg.parse::<usize>().ok()?;
+                curr = arr.get(idx)?;
+            }
+            _ => return None,
+        }
+    }
+    Some(curr.clone())
+}
+
+fn load_local_ref_document(
+    base_dir: &Path,
+    root_boundary: &Path,
+    file_path_str: &str,
+    ref_str: &str,
+) -> Result<(String, Value, PathBuf), ApiError> {
+    let target_path = base_dir.join(file_path_str);
+    let canonical_boundary = root_boundary.canonicalize().map_err(|e| {
+        ApiError::InvalidRefPath(format!(
+            "Cannot resolve specification directory '{}' for local $ref: {e}",
+            root_boundary.display()
+        ))
+    })?;
+    let canonical_target = target_path
+        .canonicalize()
+        .map_err(|_| ApiError::InvalidRefPath(format!("File does not exist: {ref_str}")))?;
+
+    if !canonical_target.starts_with(&canonical_boundary) {
+        return Err(ApiError::InvalidRefPath(format!(
+            "Local $ref path escapes specification directory: {ref_str}"
+        )));
+    }
+
+    let file_content = read_bounded_spec(&canonical_target)?;
+    let file_root: Value = if let Ok(val) = serde_json::from_str::<Value>(&file_content) {
+        val
+    } else {
+        aegix_core::yaml::parse_value_bounded(&file_content).map_err(|error| match error {
+            aegix_core::yaml::YamlError::Parse(cause) => ApiError::YamlParse(cause),
+            other => ApiError::YamlBudgetExceeded(other.to_string()),
+        })?
+    };
+
+    let target_dir = canonical_target
+        .parent()
+        .unwrap_or(&canonical_boundary)
+        .to_path_buf();
+    let doc_id = canonical_target.to_string_lossy().into_owned();
+    Ok((doc_id, file_root, target_dir))
 }

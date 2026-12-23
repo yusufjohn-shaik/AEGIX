@@ -34,18 +34,18 @@ version = "1.0.0"
 
     let finding = &report.findings[0];
     assert_eq!(finding.package.name, "chrono");
-    assert_eq!(finding.vulnerability.id, "RUSTSEC-2020-0071");
+    assert_eq!(finding.vulnerability.id, "RUSTSEC-2020-0159");
     assert!(finding.tri_factor_score > 0.0);
 
     // Test SARIF serialization
     let sarif = engine.to_sarif_log(&report);
     assert_eq!(sarif.runs.len(), 1);
     assert_eq!(sarif.runs[0].results.len(), 1);
-    assert_eq!(sarif.runs[0].results[0].rule_id, "RUSTSEC-2020-0071");
+    assert_eq!(sarif.runs[0].results[0].rule_id, "RUSTSEC-2020-0159");
 
     let sarif_json = serde_json::to_string_pretty(&sarif).unwrap();
     assert!(sarif_json.contains("Aegix SCA"));
-    assert!(sarif_json.contains("RUSTSEC-2020-0071"));
+    assert!(sarif_json.contains("RUSTSEC-2020-0159"));
 
     let _ = fs::remove_dir_all(&test_dir);
 }

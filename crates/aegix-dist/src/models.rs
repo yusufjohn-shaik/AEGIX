@@ -106,6 +106,18 @@ pub struct ReleaseAsset {
     pub size_bytes: u64,
 }
 
+/// Detached cryptographic signature metadata attached to a [`ReleaseManifest`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManifestSignature {
+    /// Signature algorithm identifier (currently `"ed25519"`).
+    pub algorithm: String,
+    /// Optional key identifier (for example, the lowercase hex SHA-256 prefix of the public key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<String>,
+    /// Standard base64-encoded signature bytes over the canonical manifest signing payload.
+    pub value: String,
+}
+
 /// Canonical release manifest cataloging release assets and compatibility bounds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseManifest {
@@ -116,6 +128,8 @@ pub struct ReleaseManifest {
     pub git_commit: String,
     pub min_compatible_version: String,
     pub assets: Vec<ReleaseAsset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<ManifestSignature>,
 }
 
 /// Metadata passed to package definition generators.
@@ -142,6 +156,10 @@ pub struct UpdatePlan {
     pub active_binary_path: PathBuf,
     pub backup_binary_path: PathBuf,
     pub expected_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_sha512: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_size_bytes: Option<u64>,
 }
 
 /// Result of an executed self-update attempt.
@@ -191,6 +209,7 @@ mod tests {
                     .to_string(),
                 size_bytes: 1024,
             }],
+            signature: None,
         };
 
         let json = serde_json::to_string_pretty(&manifest).expect("serialization failed");

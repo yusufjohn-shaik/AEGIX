@@ -4,10 +4,10 @@ use aegix_api::{ApiConfig, ApiEngine, ApiScanner};
 use aegix_cloud::{CloudEngine, CloudScanner};
 use aegix_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use aegix_core::config::AegixConfig;
-use aegix_core::read_to_string_bounded;
 use aegix_core::sarif::{Message, ReportingDescriptor, SarifLevel, SarifLog, SarifResult};
 use aegix_core::text::sanitize_terminal;
 use aegix_core::AegixBaseline;
+use aegix_core::{read_to_string_bounded, write_file_nofollow};
 use aegix_dast::{DastEngine, DastScanner, DastTarget, FindingSeverity};
 use aegix_fix::{FixEngine, FixScanOptions, RemediationEngine, SourceLanguage};
 use aegix_iac::{IacEngine, IacScanner};
@@ -16,7 +16,7 @@ use aegix_net::{
     SecurityScope, DEFAULT_TOP_PORTS,
 };
 use aegix_pipeline::{PipelineEngine, PipelineScanner};
-use aegix_sast::{NativeRuleEngine, SastAnalyzer, ScanContext};
+use aegix_sast::{NativeRuleEngine, SastAnalyzer, ScanContext, SeverityThreshold};
 use aegix_sca::sbom::{generate_cyclonedx_json, generate_spdx_json};
 use aegix_sca::{ScaAnalyzer, ScaEngine};
 use aegix_secret::{SecretEngine, SecretScanner};
@@ -181,6 +181,11 @@ pub struct ScanArgs {
     /// Only scan files staged in the git index (for pre-commit hooks)
     #[arg(long)]
     pub staged: bool,
+
+    /// Exit with code 1 if any finding (after baseline filtering) meets or exceeds LEVEL
+    /// (any, note, warning, error)
+    #[arg(long, value_name = "LEVEL")]
+    pub fail_on: Option<String>,
 }
 
 #[derive(Args, Debug, PartialEq, Eq)]
@@ -574,9 +579,25 @@ jobs:
       - name: Install Aegix
         env:
           AEGIX_VERSION: "__AEGIX_VERSION__"
+          AEGIX_ARCHIVE: "aegix-x86_64-unknown-linux-musl.tar.gz"
+          AEGIX_REPO: "yusufjohn-shaik/AEGIX"
         run: |
-          # Pinned to the release tag; Aegix release tags are immutable.
-          curl -fsSL "https://raw.githubusercontent.com/yusufjohn-shaik/AEGIX/v${AEGIX_VERSION}/install.sh" | sh
+          set -euo pipefail
+          BASE_URL="https://github.com/${AEGIX_REPO}/releases/download/v${AEGIX_VERSION}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL "${BASE_URL}/${AEGIX_ARCHIVE}" -o "${TMP_DIR}/${AEGIX_ARCHIVE}"
+          curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${TMP_DIR}/SHA256SUMS.txt"
+          curl -fsSL "${BASE_URL}/SHA256SUMS.txt.sigstore.json" -o "${TMP_DIR}/SHA256SUMS.txt.sigstore.json"
+          cosign verify-blob \
+            --bundle "${TMP_DIR}/SHA256SUMS.txt.sigstore.json" \
+            --certificate-identity "https://github.com/${AEGIX_REPO}/.github/workflows/release.yml@refs/tags/v${AEGIX_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${TMP_DIR}/SHA256SUMS.txt"
+          (cd "${TMP_DIR}" && awk -v f="${AEGIX_ARCHIVE}" '$1 ~ /^[0-9a-f]{64}$/ && ($2 == f || $2 == "*"f)' SHA256SUMS.txt | sha256sum -c -)
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "${TMP_DIR}/${AEGIX_ARCHIVE}" -C "${TMP_DIR}" aegix
+          install -m 0755 "${TMP_DIR}/aegix" "$HOME/.local/bin/aegix"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Scan
@@ -654,28 +675,19 @@ fn read_text_input(path: &Path, max_bytes: u64) -> anyhow::Result<String> {
         .map_err(|error| anyhow::anyhow!("failed to read '{}': {error}", path.display()))
 }
 
+/// Parse `--fail-on` for `aegix scan`, rejecting unknown values loudly.
+fn parse_scan_fail_on(level: &str) -> anyhow::Result<SeverityThreshold> {
+    if level.eq_ignore_ascii_case("any") {
+        return Ok(SeverityThreshold::Note);
+    }
+    SeverityThreshold::parse(level).ok_or_else(|| {
+        anyhow::anyhow!("invalid --fail-on level '{level}': expected any, note, warning, or error")
+    })
+}
+
 /// Write a report-like output while refusing symlinks and non-regular files.
 fn write_text_output(path: &Path, content: &str) -> anyhow::Result<()> {
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            anyhow::bail!(
-                "refusing to write a report through symlink '{}'",
-                path.display()
-            );
-        }
-        if !meta.is_file() {
-            anyhow::bail!("'{}' exists and is not a regular file", path.display());
-        }
-    }
-
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create '{}'", parent.display()))?;
-        }
-    }
-
-    std::fs::write(path, content).with_context(|| format!("failed to write '{}'", path.display()))
+    write_file_nofollow(path, content.as_bytes()).map_err(|err| anyhow::anyhow!("{err}"))
 }
 
 fn write_machine_output(payload: &str, path: Option<&Path>) -> anyhow::Result<()> {
@@ -694,7 +706,8 @@ fn write_init_file(path: &Path, content: &str) -> anyhow::Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create '{}'", parent.display()))?;
     }
-    std::fs::write(path, content).with_context(|| format!("failed to write '{}'", path.display()))
+    write_file_nofollow(path, content.as_bytes())
+        .map_err(|err| anyhow::anyhow!("failed to write '{}': {err}", path.display()))
 }
 
 fn add_init_gitignore(path: &Path, existing: Option<String>) -> anyhow::Result<bool> {
@@ -1104,6 +1117,10 @@ pub enum DistSubcommand {
         /// Base directory containing assets referenced in manifest
         #[arg(default_value = ".")]
         dir: PathBuf,
+
+        /// Optional Ed25519 public key file (64-char hex or base64 raw 32-byte key) to require manifest signature verification
+        #[arg(long)]
+        public_key: Option<PathBuf>,
     },
 
     /// Synthesize packaging definitions (Homebrew, Debian control, RPM spec, Dockerfile)
@@ -1139,6 +1156,10 @@ pub struct UpdateArgs {
     /// Path to staged replacement binary
     #[arg(short, long)]
     pub binary: Option<PathBuf>,
+
+    /// Optional Ed25519 public key file (64-char hex or base64 raw 32-byte key) to require manifest signature verification
+    #[arg(long)]
+    pub public_key: Option<PathBuf>,
 
     /// Check update availability and print status without applying
     #[arg(long)]
@@ -1213,15 +1234,20 @@ async fn main() -> anyhow::Result<()> {
             run_init(&args)?;
         }
         Some(Commands::Scan(args)) => {
+            let fail_on_threshold = args
+                .fail_on
+                .as_deref()
+                .map(parse_scan_fail_on)
+                .transpose()?;
+
             let run_sast = !args.secrets_only && !args.container_only;
             let run_secrets = !args.no_secrets && !args.container_only;
-            let run_container = !args.no_container && !args.secrets_only;
-
             if args.staged && args.container_only {
                 anyhow::bail!(
                     "--staged cannot be combined with --container-only: staged scanning covers source and secret findings"
                 );
             }
+            let run_container = !args.no_container && !args.secrets_only && !args.staged;
 
             let mut sast_findings = Vec::new();
             let sast_engine = NativeRuleEngine::default();
@@ -1259,7 +1285,7 @@ async fn main() -> anyhow::Result<()> {
 
             let container_engine = ContainerEngine::new();
             let mut container_sarif = Vec::new();
-            if run_container && !args.staged {
+            if run_container {
                 let path_str = args.path.to_string_lossy();
                 if path_str.ends_with(".tar")
                     || path_str.ends_with(".tar.gz")
@@ -1403,11 +1429,19 @@ async fn main() -> anyhow::Result<()> {
                             });
                         }
                     }
+                    let should_fail = fail_on_threshold.is_some_and(|threshold| {
+                        all_findings
+                            .iter()
+                            .any(|finding| threshold.matches(&finding.level))
+                    });
                     for finding in all_findings {
                         log.add_result(finding);
                     }
                     let payload = serde_json::to_string_pretty(&log)?;
                     write_machine_output(&payload, output.as_deref())?;
+                    if should_fail {
+                        std::process::exit(1);
+                    }
                 }
                 OutputFormat::Terminal => {
                     println!("🛡️  Aegix Scanner v{}", env!("CARGO_PKG_VERSION"));
@@ -1484,6 +1518,13 @@ async fn main() -> anyhow::Result<()> {
                         }
                     }
                     println!("{:-<80}", "");
+                    if fail_on_threshold.is_some_and(|threshold| {
+                        all_findings
+                            .iter()
+                            .any(|finding| threshold.matches(&finding.level))
+                    }) {
+                        std::process::exit(1);
+                    }
                 }
             }
         }
@@ -1610,6 +1651,8 @@ async fn main() -> anyhow::Result<()> {
                         e
                     )
                 })?;
+                aegix_core::yaml::ensure_within_budget(&content)
+                    .map_err(|e| anyhow::anyhow!("Invalid scope YAML: {}", e))?;
                 let mut scope: SecurityScope = serde_norway::from_str(&content)
                     .map_err(|e| anyhow::anyhow!("Invalid scope YAML: {}", e))?;
                 let signature = generate_scope_hmac(&scope, args.key.as_bytes());
@@ -1980,7 +2023,7 @@ async fn main() -> anyhow::Result<()> {
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Audit report written to {}", out_path.display());
+                eprintln!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2034,7 +2077,7 @@ async fn main() -> anyhow::Result<()> {
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Audit report written to {}", out_path.display());
+                eprintln!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2103,7 +2146,7 @@ async fn main() -> anyhow::Result<()> {
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Audit report written to {}", out_path.display());
+                eprintln!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2117,13 +2160,7 @@ async fn main() -> anyhow::Result<()> {
             use aegix_mobile::MobileEngine;
 
             let baseline_opt = if let Some(ref base_path) = args.baseline {
-                if base_path.exists() {
-                    let content = read_text_input(base_path, MAX_TEXT_INPUT_BYTES)?;
-                    let base: aegix_core::baseline::AegixBaseline = serde_json::from_str(&content)?;
-                    Some(base)
-                } else {
-                    anyhow::bail!("Baseline file not found at: {}", base_path.display());
-                }
+                Some(AegixBaseline::load_from_path(base_path)?)
             } else {
                 None
             };
@@ -2176,7 +2213,7 @@ async fn main() -> anyhow::Result<()> {
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Audit report written to {}", out_path.display());
+                eprintln!("Audit report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2192,19 +2229,17 @@ async fn main() -> anyhow::Result<()> {
             use aegix_threat::ThreatEngine;
 
             let baseline_opt = if let Some(ref base_path) = args.baseline {
-                if base_path.exists() {
-                    let content = read_text_input(base_path, MAX_TEXT_INPUT_BYTES)?;
-                    let base: aegix_core::baseline::AegixBaseline = serde_json::from_str(&content)?;
-                    Some(base)
-                } else {
-                    anyhow::bail!("Baseline file not found at: {}", base_path.display());
-                }
+                Some(AegixBaseline::load_from_path(base_path)?)
             } else {
                 None
             };
 
-            let domain = MitreMatrixDomain::from_str_loose(&args.domain)
-                .unwrap_or(MitreMatrixDomain::EnterpriseAttack);
+            let domain = MitreMatrixDomain::from_str_loose(&args.domain).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Invalid threat domain '{}': expected enterprise, cloud, mobile, or container",
+                    args.domain
+                )
+            })?;
 
             let mut engine = ThreatEngine::new()
                 .with_domain(domain)
@@ -2234,14 +2269,17 @@ async fn main() -> anyhow::Result<()> {
                     let sarif = engine.export_sarif_report(&report)?;
                     serde_json::to_string_pretty(&sarif)?
                 }
-                ThreatOutputFormat::Terminal => {
-                    ThreatReportFormatter::render_terminal(&report, engine.catalog())
-                }
+                ThreatOutputFormat::Terminal => ThreatReportFormatter::render_terminal_filtered(
+                    &report,
+                    engine.catalog(),
+                    args.matrix,
+                    args.stride,
+                ),
             };
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Threat model report written to {}", out_path.display());
+                eprintln!("Threat model report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2287,17 +2325,14 @@ async fn main() -> anyhow::Result<()> {
 
                 let sast_engine = NativeRuleEngine::default();
                 let ctx = ScanContext::new(&args.path);
-                if let Ok(findings) = sast_engine.analyze(&ctx).await {
-                    for f in findings {
-                        sarif_log.add_result(f);
-                    }
+                for f in sast_engine.analyze(&ctx).await? {
+                    sarif_log.add_result(f);
                 }
 
                 let secret_engine = SecretEngine::default();
-                if let Ok(raw_secrets) = secret_engine.scan_path(&args.path).await {
-                    for s in secret_engine.to_sarif(&raw_secrets) {
-                        sarif_log.add_result(s);
-                    }
+                let raw_secrets = secret_engine.scan_path(&args.path).await?;
+                for s in secret_engine.to_sarif(&raw_secrets) {
+                    sarif_log.add_result(s);
                 }
 
                 ingester.ingest_sarif(&mut graph, &sarif_log)?;
@@ -2313,10 +2348,8 @@ async fn main() -> anyhow::Result<()> {
 
             // 4. Baseline filtering if provided
             if let Some(ref base_path) = args.baseline {
-                if base_path.exists() {
-                    let baseline = AegixBaseline::load_from_path(base_path)?;
-                    paths.retain(|p| !baseline.contains(&format!("path:{}", p.id)));
-                }
+                let baseline = AegixBaseline::load_from_path(base_path)?;
+                paths.retain(|p| !baseline.contains(&format!("path:{}", p.id)));
             }
 
             if let Some(ref save_path) = args.save_baseline {
@@ -2362,7 +2395,7 @@ async fn main() -> anyhow::Result<()> {
 
             if let Some(ref out_path) = args.output {
                 write_text_output(out_path, &output_str)?;
-                println!("Attack path report written to {}", out_path.display());
+                eprintln!("Attack path report written to {}", out_path.display());
             } else {
                 print!("{}", output_str);
             }
@@ -2466,16 +2499,14 @@ async fn main() -> anyhow::Result<()> {
             };
 
             if let Some(ref base_path) = args.baseline {
-                if base_path.exists() {
-                    match AegixBaseline::load_from_path(base_path) {
-                        Ok(baseline) => {
-                            report.findings.retain(|f| !baseline.contains(&f.id));
-                            report.recompute_counts();
-                        }
-                        Err(e) => {
-                            eprintln!("Error reading baseline '{}': {}", base_path.display(), e);
-                            std::process::exit(2);
-                        }
+                match AegixBaseline::load_from_path(base_path) {
+                    Ok(baseline) => {
+                        report.findings.retain(|f| !baseline.contains(&f.id));
+                        report.recompute_counts();
+                    }
+                    Err(e) => {
+                        eprintln!("Error reading baseline '{}': {}", base_path.display(), e);
+                        std::process::exit(2);
                     }
                 }
             }
@@ -2705,13 +2736,22 @@ async fn main() -> anyhow::Result<()> {
                 // In-process multi-engine scan
                 let sast_engine = NativeRuleEngine::default();
                 let ctx = ScanContext::new(&args.path);
-                let sast_findings = sast_engine.analyze(&ctx).await.unwrap_or_default();
+                let sast_findings = match sast_engine.analyze(&ctx).await {
+                    Ok(findings) => findings,
+                    Err(e) => {
+                        eprintln!("SAST analysis failed for '{}': {}", args.path.display(), e);
+                        std::process::exit(2);
+                    }
+                };
 
                 let secret_engine = SecretEngine::default();
-                let raw_secrets = secret_engine
-                    .scan_path(&args.path)
-                    .await
-                    .unwrap_or_default();
+                let raw_secrets = match secret_engine.scan_path(&args.path).await {
+                    Ok(secrets) => secrets,
+                    Err(e) => {
+                        eprintln!("Secret scan failed for '{}': {}", args.path.display(), e);
+                        std::process::exit(2);
+                    }
+                };
                 let secret_findings = secret_engine.to_sarif(&raw_secrets);
 
                 let mut log = SarifLog::new("Aegix Engine", env!("CARGO_PKG_VERSION"));
@@ -2753,7 +2793,7 @@ async fn main() -> anyhow::Result<()> {
                             );
                             std::process::exit(2);
                         }
-                        println!("📄 Executive HTML report saved to {}", html_path.display());
+                        eprintln!("📄 Executive HTML report saved to {}", html_path.display());
                     }
                     Err(e) => {
                         eprintln!("HTML report generation failed: {}", e);
@@ -2773,7 +2813,7 @@ async fn main() -> anyhow::Result<()> {
                             );
                             std::process::exit(2);
                         }
-                        println!("📊 Executive JSON report saved to {}", json_path.display());
+                        eprintln!("📊 Executive JSON report saved to {}", json_path.display());
                     }
                     Err(e) => {
                         eprintln!("JSON serialization failed: {}", e);
@@ -2947,7 +2987,11 @@ async fn main() -> anyhow::Result<()> {
                     println!("   Platform Version: v{}", manifest.platform_version);
                     println!("   Assets Cataloged: {}", manifest.assets.len());
                 }
-                DistSubcommand::Verify { manifest, dir } => {
+                DistSubcommand::Verify {
+                    manifest,
+                    dir,
+                    public_key,
+                } => {
                     let manifest_content = read_text_input(&manifest, MAX_TEXT_INPUT_BYTES)
                         .map_err(|e| {
                             anyhow::anyhow!(
@@ -2961,6 +3005,26 @@ async fn main() -> anyhow::Result<()> {
                             anyhow::anyhow!("Failed to parse release-manifest.json: {}", e)
                         })?;
 
+                    if let Some(ref key_path) = public_key {
+                        let key_text = read_text_input(key_path, 4096).map_err(|e| {
+                            anyhow::anyhow!(
+                                "Failed to read public key '{}': {}",
+                                key_path.display(),
+                                e
+                            )
+                        })?;
+                        let pub_key = DefaultManifestEngine::decode_ed25519_public_key(&key_text)
+                            .map_err(|e| anyhow::anyhow!("Invalid public key: {}", e))?;
+                        if let Err(e) = DefaultManifestEngine::verify_manifest_signature(
+                            &rel_manifest,
+                            &[pub_key],
+                        ) {
+                            eprintln!("❌ Signature verification failure: {}", e);
+                            std::process::exit(1);
+                        }
+                        println!("🔐 Verified Ed25519 manifest signature.");
+                    }
+
                     let engine = DefaultManifestEngine;
                     println!(
                         "🔍 Verifying {} release assets against manifest...",
@@ -2969,7 +3033,7 @@ async fn main() -> anyhow::Result<()> {
                     match engine.verify_manifest_assets(&rel_manifest, &dir) {
                         Ok(verified) => {
                             println!(
-                                "✅ Successfully verified {} assets with valid SHA-256 digests.",
+                                "✅ Successfully verified {} assets with valid size, SHA-256, and SHA-512 digests.",
                                 verified.len()
                             );
                             for a in verified {
@@ -3055,15 +3119,42 @@ async fn main() -> anyhow::Result<()> {
                 if let Some(ref m_path) = args.manifest {
                     let content = read_text_input(m_path, MAX_TEXT_INPUT_BYTES)?;
                     let manifest: ReleaseManifest = serde_json::from_str(&content)?;
+                    if let Some(ref key_path) = args.public_key {
+                        let key_text = read_text_input(key_path, 4096)?;
+                        let pub_key = DefaultManifestEngine::decode_ed25519_public_key(&key_text)
+                            .map_err(|e| anyhow::anyhow!("Invalid public key: {}", e))?;
+                        DefaultManifestEngine::verify_manifest_signature(&manifest, &[pub_key])
+                            .map_err(|e| anyhow::anyhow!("Signature verification failed: {}", e))?;
+                        println!("Manifest Signature:    verified (ed25519)");
+                    }
                     println!("Manifest Version:      v{}", manifest.platform_version);
-                    if manifest.platform_version != current_version {
-                        println!(
-                            "💡 An update to v{} is available in {}",
-                            manifest.platform_version,
-                            m_path.display()
-                        );
-                    } else {
-                        println!("✅ You are on the latest release.");
+                    match DefaultManifestEngine
+                        .check_version_monotonicity(current_version, &manifest.platform_version)
+                    {
+                        Ok(_) => {
+                            println!(
+                                "💡 An update to v{} is available in {}",
+                                manifest.platform_version,
+                                m_path.display()
+                            );
+                        }
+                        Err(DistError::DowngradeRejected { .. }) => {
+                            if DefaultManifestEngine
+                                .check_version_monotonicity(
+                                    &manifest.platform_version,
+                                    current_version,
+                                )
+                                .is_ok()
+                            {
+                                println!(
+                                    "ℹ️  Manifest version v{} is older than current v{}.",
+                                    manifest.platform_version, current_version
+                                );
+                            } else {
+                                println!("✅ You are on the latest release.");
+                            }
+                        }
+                        Err(e) => return Err(anyhow::anyhow!("Invalid manifest version: {}", e)),
                     }
                 }
                 return Ok(());
@@ -3092,6 +3183,16 @@ async fn main() -> anyhow::Result<()> {
                 })?;
             let manifest: ReleaseManifest = serde_json::from_str(&manifest_content)
                 .map_err(|e| anyhow::anyhow!("Failed to parse release-manifest.json: {}", e))?;
+
+            if let Some(ref key_path) = args.public_key {
+                let key_text = read_text_input(key_path, 4096).map_err(|e| {
+                    anyhow::anyhow!("Failed to read public key '{}': {}", key_path.display(), e)
+                })?;
+                let pub_key = DefaultManifestEngine::decode_ed25519_public_key(&key_text)
+                    .map_err(|e| anyhow::anyhow!("Invalid public key: {}", e))?;
+                DefaultManifestEngine::verify_manifest_signature(&manifest, &[pub_key])
+                    .map_err(|e| anyhow::anyhow!("Signature verification failed: {}", e))?;
+            }
 
             let engine = AtomicUpdateEngine;
             let plan = engine
@@ -3266,11 +3367,33 @@ mod init_workflow_tests {
             "installer version must be pinned: {workflow}"
         );
         assert!(
-            workflow.contains("/v${AEGIX_VERSION}/install.sh"),
-            "installer script must come from the pinned release tag: {workflow}"
+            workflow.contains("cosign verify-blob"),
+            "workflow must verify release checksums with Cosign: {workflow}"
         );
         assert!(
-            !workflow.contains("AEGIX/main/install.sh"),
+            workflow.contains(
+                "--certificate-identity \"https://github.com/${AEGIX_REPO}/.github/workflows/release.yml@refs/tags/v${AEGIX_VERSION}\""
+            ),
+            "workflow must pin Cosign certificate identity to the exact release tag: {workflow}"
+        );
+        assert!(
+            workflow.contains("sha256sum -c"),
+            "workflow must verify archive SHA-256 before extraction: {workflow}"
+        );
+        let pipes_to_shell = workflow.lines().any(|line| {
+            line.split('|').skip(1).any(|rhs| {
+                matches!(
+                    rhs.split_whitespace().next(),
+                    Some("sh" | "bash" | "dash" | "zsh")
+                )
+            })
+        });
+        assert!(
+            !pipes_to_shell && !workflow.contains("install.sh"),
+            "workflow must not pipe a remote install script into a shell: {workflow}"
+        );
+        assert!(
+            !workflow.contains("AEGIX/main/"),
             "installer must not track the mutable main branch"
         );
 
@@ -3335,6 +3458,22 @@ mod output_guard_tests {
             fs::read_to_string(&target).expect("read target"),
             "SENTINEL\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_write_report_through_symlinked_parent() {
+        let dir = temp_dir("parent-symlink");
+        let outside = dir.join("outside");
+        let link_dir = dir.join("linked");
+        fs::create_dir_all(&outside).expect("create outside dir");
+        std::os::unix::fs::symlink(&outside, &link_dir).expect("create parent symlink");
+
+        let error =
+            write_text_output(&link_dir.join("report.json"), "payload\n").expect_err("must refuse");
+        assert!(error.to_string().contains("symlink"), "{error}");
+        assert!(!outside.join("report.json").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

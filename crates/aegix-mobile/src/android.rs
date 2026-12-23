@@ -33,8 +33,9 @@ static AWS_KEY_REGEX: LazyLock<Regex> =
 static GOOGLE_API_KEY_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"AIza[0-9A-Za-z\-_]{35}"#).expect("valid regex"));
 
-static PRIVATE_KEY_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"-----BEGIN [A-Z ]+ PRIVATE KEY-----"#).expect("valid regex"));
+static PRIVATE_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"#).expect("valid regex")
+});
 
 static GENERIC_SECRET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(?:secret|api_key|access_token|password|auth_token)\s*[:=]\s*["']([a-zA-Z0-9_\-\.]{24,})["']"#)
@@ -90,7 +91,11 @@ impl AndroidAuditor for DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -123,7 +128,11 @@ impl AndroidAuditor for DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -145,7 +154,11 @@ impl AndroidAuditor for DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -259,7 +272,11 @@ impl AndroidAuditor for DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -330,7 +347,11 @@ impl DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -353,7 +374,11 @@ impl DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),
@@ -374,7 +399,11 @@ impl DefaultAndroidAuditor {
                 rule_id: rule.as_str().to_string(),
                 title: rule.title().to_string(),
                 description: desc,
-                severity: rule.severity(),
+                severity: if self.release_mode {
+                    aegix_core::sarif::SarifLevel::Error
+                } else {
+                    rule.severity()
+                },
                 confidence: rule.confidence(),
                 cwe: rule.cwe(),
                 file_path: file_path.to_string(),

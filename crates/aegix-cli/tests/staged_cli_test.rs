@@ -303,3 +303,275 @@ fn staged_scan_skips_symlink_entries() {
 
     let _ = fs::remove_dir_all(&repo);
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_scan_scans_symlink_replaced_by_regular_file() {
+    use std::os::unix::fs::symlink;
+
+    let repo = temp_repo("typechange");
+    fs::write(repo.join("decoy.txt"), "safe\n").unwrap();
+    symlink("decoy.txt", repo.join("target.env")).unwrap();
+    git(&repo, &["add", "decoy.txt", "target.env"]);
+    git(&repo, &["commit", "-q", "-m", "initial"]);
+
+    // Replace the tracked symlink with a regular file containing a secret.
+    // Git reports this change with diff status 'T' (typechange).
+    fs::remove_file(repo.join("target.env")).unwrap();
+    fs::write(repo.join("target.env"), AWS_SECRET).unwrap();
+    git(&repo, &["add", "target.env"]);
+
+    let output = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--secrets-only",
+        "--format",
+        "json",
+    ]);
+    let results = parse_results(&output);
+    assert_eq!(
+        results.len(),
+        1,
+        "typechange from symlink to regular file must be scanned: {results:?}"
+    );
+    assert_eq!(results[0]["ruleId"], "CG-SEC-AWS-001");
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn staged_scan_honors_git_index_file_override() {
+    let repo = temp_repo("index_env");
+    fs::write(repo.join("init.env"), "MODE=dev\n").unwrap();
+    git(&repo, &["add", "init.env"]);
+    git(&repo, &["commit", "-q", "-m", "initial"]);
+
+    // Build a separate temporary index (mimicking `git commit -a` / `git commit <file>`).
+    let temp_index = repo.join(".git").join("temp-precommit-index");
+    let secret_path = repo.join("partial.env");
+    fs::write(&secret_path, AWS_SECRET).unwrap();
+
+    let status = Command::new("git")
+        .args(["read-tree", "HEAD"])
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_INDEX_FILE", &temp_index)
+        .status()
+        .expect("git read-tree");
+    assert!(status.success());
+
+    let status = Command::new("git")
+        .args(["add", "partial.env"])
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_INDEX_FILE", &temp_index)
+        .status()
+        .expect("git add into temp index");
+    assert!(status.success());
+
+    // Default `.git/index` stays clean, while GIT_INDEX_FILE holds the secret.
+    let output = Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .args([
+            "scan",
+            repo.to_str().unwrap(),
+            "--staged",
+            "--secrets-only",
+            "--format",
+            "json",
+        ])
+        .env("GIT_INDEX_FILE", &temp_index)
+        .output()
+        .expect("aegix binary should run");
+    let results = parse_results(&output);
+    assert_eq!(
+        results.len(),
+        1,
+        "staged scan must inspect GIT_INDEX_FILE: {results:?}"
+    );
+    assert_eq!(results[0]["ruleId"], "CG-SEC-AWS-001");
+    assert!(result_uri(&results[0]).ends_with("partial.env"));
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn staged_scan_ignores_git_replace_objects() {
+    let repo = temp_repo("replace_ref");
+    fs::write(repo.join("clean.env"), "MODE=safe\n").unwrap();
+    git(&repo, &["add", "clean.env"]);
+    git(&repo, &["commit", "-q", "-m", "initial"]);
+
+    let clean_oid = Command::new("git")
+        .args(["rev-parse", "HEAD:clean.env"])
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(clean_oid.status.success());
+    let clean_oid = String::from_utf8(clean_oid.stdout).unwrap();
+    let clean_oid = clean_oid.trim();
+
+    fs::write(repo.join("secret.env"), AWS_SECRET).unwrap();
+    git(&repo, &["add", "secret.env"]);
+    let secret_oid = Command::new("git")
+        .args(["rev-parse", ":secret.env"])
+        .current_dir(&repo)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
+    assert!(secret_oid.status.success());
+    let secret_oid = String::from_utf8(secret_oid.stdout).unwrap();
+    let secret_oid = secret_oid.trim();
+
+    // Replace the staged secret blob with the clean blob in git's replace refs.
+    git(&repo, &["replace", secret_oid, clean_oid]);
+
+    let output = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--secrets-only",
+        "--format",
+        "json",
+    ]);
+    let results = parse_results(&output);
+    assert_eq!(
+        results.len(),
+        1,
+        "replace ref must not hide a staged secret: {results:?}"
+    );
+    assert_eq!(results[0]["ruleId"], "CG-SEC-AWS-001");
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn staged_scan_handles_large_non_utf8_blob_without_utf8_inflation() {
+    let repo = temp_repo("binary_inflation");
+    // 6 MiB of 0xFF would inflate to 18 MiB under lossy UTF-8 decoding and
+    // trip the 16 MiB MAX_STAGED_BLOB_BYTES ceiling.
+    fs::write(repo.join("blob.bin"), vec![0xffu8; 6 * 1024 * 1024]).unwrap();
+    git(&repo, &["add", "blob.bin"]);
+
+    let output = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--secrets-only",
+        "--format",
+        "json",
+    ]);
+    let results = parse_results(&output);
+    assert!(results.is_empty(), "unexpected findings: {results:?}");
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn staged_scan_omits_container_rules_from_sarif() {
+    let repo = temp_repo("no_container_rules");
+    fs::write(repo.join("app.env"), AWS_SECRET).unwrap();
+    git(&repo, &["add", "app.env"]);
+
+    let output = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        output.status.success(),
+        "aegix failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sarif: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("rules array");
+    assert!(
+        rules.iter().all(|rule| {
+            !rule["id"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("CG-CONT-")
+        }),
+        "container rules should not be emitted in --staged mode: {rules:?}"
+    );
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn staged_scan_enforces_sast_size_limit() {
+    let repo = temp_repo("sast_limit");
+    // Larger than ScanContext::default().max_file_size_bytes (5 MiB) but under
+    // MAX_STAGED_BLOB_BYTES (16 MiB).
+    fs::write(repo.join("huge.py"), vec![b'a'; 6 * 1024 * 1024]).unwrap();
+    git(&repo, &["add", "huge.py"]);
+
+    let output = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--format",
+        "json",
+    ]);
+    assert!(
+        !output.status.success(),
+        "oversized staged source must fail"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("SAST limit"),
+        "expected SAST limit error, got: {stderr}"
+    );
+
+    let _ = fs::remove_dir_all(&repo);
+}
+
+#[test]
+fn scan_fail_on_exits_nonzero_when_threshold_met() {
+    let repo = temp_repo("fail_on");
+    fs::write(repo.join("secret.env"), AWS_SECRET).unwrap();
+    git(&repo, &["add", "secret.env"]);
+
+    // Default remains exit 0 for SARIF upload compatibility.
+    let default_out = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--format",
+        "json",
+    ]);
+    assert!(default_out.status.success());
+
+    // --fail-on error fails with exit code 1 when an error-level secret is found.
+    let fail_out = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--fail-on",
+        "error",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(fail_out.status.code(), Some(1));
+    let sarif: serde_json::Value = serde_json::from_slice(&fail_out.stdout).unwrap();
+    assert_eq!(sarif["runs"][0]["results"].as_array().unwrap().len(), 1);
+
+    // Invalid --fail-on value fails loudly.
+    let bad_out = run_aegix(&[
+        "scan",
+        repo.to_str().unwrap(),
+        "--staged",
+        "--fail-on",
+        "bogus",
+    ]);
+    assert!(!bad_out.status.success());
+    let stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(stderr.contains("fail-on"), "unexpected error: {stderr}");
+
+    let _ = fs::remove_dir_all(&repo);
+}

@@ -67,10 +67,15 @@ fn test_aegix_mcp_cli_stdio_wire_purity() {
     let tools = tools_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 19);
     assert!(tools.iter().any(|t| t["name"] == "aegix_fix"));
     assert!(tools.iter().any(|t| t["name"] == "aegix_report"));
     assert!(tools.iter().any(|t| t["name"] == "aegix_dist"));
+    assert!(tools.iter().any(|t| t["name"] == "aegix_cloud"));
+    assert!(tools.iter().any(|t| t["name"] == "aegix_api"));
+    assert!(tools.iter().any(|t| t["name"] == "aegix_container"));
+    assert!(tools.iter().any(|t| t["name"] == "aegix_dast"));
+    assert!(tools.iter().any(|t| t["name"] == "aegix_net"));
 
     // 3. Drop stdin to send clean EOF
     drop(stdin);

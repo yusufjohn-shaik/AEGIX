@@ -13,7 +13,7 @@ async fn test_list_tools_schema_catalog() {
     let facade = AegixEngineFacade::new();
     let tools = facade.list_tools();
 
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 19);
 
     let tool_names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
     assert!(tool_names.contains(&"aegix_scan"));
@@ -30,11 +30,21 @@ async fn test_list_tools_schema_catalog() {
     assert!(tool_names.contains(&"aegix_fix"));
     assert!(tool_names.contains(&"aegix_report"));
     assert!(tool_names.contains(&"aegix_dist"));
+    assert!(tool_names.contains(&"aegix_cloud"));
+    assert!(tool_names.contains(&"aegix_api"));
+    assert!(tool_names.contains(&"aegix_container"));
+    assert!(tool_names.contains(&"aegix_dast"));
+    assert!(tool_names.contains(&"aegix_net"));
 
     for tool in &tools {
         assert!(tool.description.is_some());
         assert_eq!(tool.input_schema["type"], "object");
         assert!(tool.input_schema.get("properties").is_some());
+        assert!(
+            tool.annotations.is_some(),
+            "missing annotations on {}",
+            tool.name
+        );
     }
 }
 
@@ -101,7 +111,9 @@ async fn test_call_explain_rule() {
     assert!(res_missing.is_error);
 
     // Fallback rule
-    let args_other = json!({ "rule_id": "CUSTOM-999" }).as_object().cloned();
+    let args_other = json!({ "rule_id": "CUSTOM-999`inject`" })
+        .as_object()
+        .cloned();
     let res_other = facade
         .call_tool("aegix_explain", args_other)
         .await
@@ -110,6 +122,9 @@ async fn test_call_explain_rule() {
     match &res_other.content[0] {
         ToolContent::Text { text } => {
             assert!(text.contains("CUSTOM-999"));
+            assert!(text.contains("No built-in explanation is available"));
+            assert!(!text.contains("recognized Aegix detection signature"));
+            assert!(!text.contains("`inject`"));
         }
     }
 }
@@ -348,4 +363,197 @@ async fn test_call_aegix_dist_status_and_package() {
             assert!(text.contains("class Aegix < Formula"));
         }
     }
+}
+
+#[tokio::test]
+async fn test_aegix_fix_dry_run_redacts_secrets_and_prevents_fence_breakout() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "aegix_mcp_fix_redact_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&temp_dir).expect("create test dir");
+    let facade =
+        AegixEngineFacade::with_workspace(&temp_dir).expect("temp dir is a valid workspace");
+
+    let secret = "sk_live_1234567890abcdef";
+    let aws = "AKIAIOSFODNN7EXAMPLE";
+    let py_file = temp_dir.join("secrets.py");
+    fs::write(
+        &py_file,
+        format!(
+            "API_KEY = \"{secret}\"\n# context: ```\n# aws={aws}\ndef get_user(db, user_id):\n    return db.execute(f\"SELECT * FROM users WHERE id = '{{user_id}}'\")\n"
+        ),
+    )
+    .expect("write file");
+
+    let args = json!({
+        "path": py_file.to_str().unwrap(),
+        "auto_apply": false,
+        "generate_tests": true
+    })
+    .as_object()
+    .cloned();
+
+    let res = facade
+        .call_tool("aegix_fix", args)
+        .await
+        .expect("fix dry-run");
+    assert!(!res.is_error);
+    match &res.content[0] {
+        ToolContent::Text { text } => {
+            assert!(!text.contains(secret), "dry-run leaked secret: {text}");
+            assert!(!text.contains(aws), "dry-run leaked AWS key: {text}");
+            assert!(
+                text.contains("<redacted hardcoded secret line>"),
+                "expected redacted secret line marker: {text}"
+            );
+            assert!(
+                text.contains("````diff"),
+                "expected expanded fence for triple backticks in source: {text}"
+            );
+        }
+    }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_graph_and_risk_accept_huge_limits_safely() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "aegix_mcp_limits_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&temp_dir).expect("create test dir");
+    fs::write(temp_dir.join("clean.py"), "x = 1\n").unwrap();
+    let facade =
+        AegixEngineFacade::with_workspace(&temp_dir).expect("temp dir is a valid workspace");
+
+    let graph_args = json!({
+        "path": temp_dir.to_str().unwrap(),
+        "limit": 999999999,
+        "max_depth": 999999
+    })
+    .as_object()
+    .cloned();
+    let graph_res = facade
+        .call_tool("aegix_graph", graph_args)
+        .await
+        .expect("graph call");
+    assert!(!graph_res.is_error);
+
+    let risk_args = json!({
+        "path": temp_dir.to_str().unwrap(),
+        "limit": 999999999
+    })
+    .as_object()
+    .cloned();
+    let risk_res = facade
+        .call_tool("aegix_risk", risk_args)
+        .await
+        .expect("risk call");
+    assert!(!risk_res.is_error);
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn test_new_mcp_tools_offline_and_scope_fail_closed() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "aegix_mcp_new_tools_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&temp_dir).expect("create test dir");
+
+    let cloud_file = temp_dir.join("iam.json");
+    fs::write(
+        &cloud_file,
+        r#"{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}"#,
+    )
+    .unwrap();
+    let api_file = temp_dir.join("openapi.yaml");
+    fs::write(
+        &api_file,
+        "openapi: 3.0.3\ninfo:\n  title: Demo\n  version: 1.0.0\npaths:\n  /items:\n    get:\n      responses:\n        '200':\n          description: ok\n",
+    )
+    .unwrap();
+    let df_file = temp_dir.join("Dockerfile");
+    fs::write(&df_file, "FROM alpine:latest\nUSER root\n").unwrap();
+
+    let facade = AegixEngineFacade::with_workspace(&temp_dir).unwrap();
+
+    let cloud_res = facade
+        .call_tool(
+            "aegix_cloud",
+            json!({ "path": cloud_file.to_str().unwrap() })
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .unwrap();
+    assert!(!cloud_res.is_error);
+    assert!(cloud_res.structured_content.is_some());
+
+    let api_res = facade
+        .call_tool(
+            "aegix_api",
+            json!({ "path": api_file.to_str().unwrap() })
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .unwrap();
+    assert!(!api_res.is_error);
+    assert!(api_res.structured_content.is_some());
+
+    let cont_res = facade
+        .call_tool(
+            "aegix_container",
+            json!({ "path": df_file.to_str().unwrap() })
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .unwrap();
+    assert!(!cont_res.is_error);
+    assert!(
+        cont_res.structured_content.unwrap()["dockerfile_findings"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    // Active tools must fail closed without a signed scope file.
+    let dast_res = facade
+        .call_tool(
+            "aegix_dast",
+            json!({ "target_url": "http://127.0.0.1:8080" })
+                .as_object()
+                .cloned(),
+        )
+        .await
+        .unwrap();
+    assert!(dast_res.is_error);
+
+    let net_res = facade
+        .call_tool(
+            "aegix_net",
+            json!({ "target": "127.0.0.1" }).as_object().cloned(),
+        )
+        .await
+        .unwrap();
+    assert!(net_res.is_error);
+
+    let _ = fs::remove_dir_all(&temp_dir);
 }

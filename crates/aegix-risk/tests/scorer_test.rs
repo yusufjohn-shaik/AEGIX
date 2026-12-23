@@ -21,7 +21,7 @@ fn test_epss_catalog_precedence_and_external_override() {
 
     // Exact embedded RUSTSEC match (chrono)
     let (cvss, epss, src, fixed) =
-        catalog.resolve("RUSTSEC-2020-0071", None, None, SarifLevel::Error);
+        catalog.resolve("RUSTSEC-2020-0159", None, None, SarifLevel::Error);
     assert_eq!(cvss, 7.5);
     assert_eq!(epss, 0.12);
     assert_eq!(src, ScoreSource::AdvisoryDb);
@@ -39,7 +39,7 @@ fn test_epss_catalog_precedence_and_external_override() {
     let db_path = dir.join("epss.json");
     std::fs::write(
         &db_path,
-        r#"{ "RUSTSEC-2020-0071": { "epss": 0.91, "cvss": 8.8, "fixed_version": "0.4.35" } }"#,
+        r#"{ "RUSTSEC-2020-0159": { "epss": 0.91, "cvss": 8.8, "fixed_version": "0.4.35" } }"#,
     )
     .unwrap();
 
@@ -47,7 +47,7 @@ fn test_epss_catalog_precedence_and_external_override() {
     assert_eq!(loaded, 1);
 
     let (ecvss, eepss, esrc, efixed) =
-        catalog.resolve("RUSTSEC-2020-0071", None, None, SarifLevel::Error);
+        catalog.resolve("RUSTSEC-2020-0159", None, None, SarifLevel::Error);
     assert_eq!(ecvss, 8.8);
     assert_eq!(eepss, 0.91);
     assert_eq!(esrc, ScoreSource::ExternalEpssDb);
@@ -105,17 +105,17 @@ fn main() {
     let mut sarif = SarifLog::new("aegix-sca", "0.9.0");
 
     let mut r_chrono = SarifResult::new(
-        "RUSTSEC-2020-0071",
+        "RUSTSEC-2020-0159",
         SarifLevel::Error,
-        "Known vulnerability RUSTSEC-2020-0071 (CVE-2020-35873) in dependency chrono@0.4.19. Potential use-after-free.",
+        "Known vulnerability RUSTSEC-2020-0159 in dependency chrono@0.4.19. Potential segfault in localtime_r.",
     );
     r_chrono.add_location("Cargo.lock", 1, None, None, None);
     sarif.add_result(r_chrono);
 
     let mut r_tokio_orphan = SarifResult::new(
-        "RUSTSEC-2021-0145",
+        "RUSTSEC-2021-0124",
         SarifLevel::Error,
-        "Known vulnerability RUSTSEC-2021-0145 in dependency tokio@1.12.0. Data race.",
+        "Known vulnerability RUSTSEC-2021-0124 in dependency tokio@1.12.0. Data race.",
     );
     r_tokio_orphan.add_location("Cargo.lock", 1, None, None, None);
     sarif.add_result(r_tokio_orphan);

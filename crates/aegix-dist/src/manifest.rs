@@ -4,22 +4,50 @@
 #![deny(unsafe_code)]
 
 use crate::error::DistError;
-use crate::models::{ReleaseAsset, ReleaseManifest};
+use crate::models::{ManifestSignature, ReleaseAsset, ReleaseManifest};
 use crate::traits::{ManifestBuilder, ReleaseVerifier};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519};
 use semver::Version;
 use sha2::{Digest, Sha256, Sha512};
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Component, Path};
 use time::OffsetDateTime;
+
+/// Domain-separation prefix included in Ed25519 manifest signatures.
+const MANIFEST_SIGNING_DOMAIN: &[u8] = b"aegix-release-manifest-v1\0";
+
+/// Supported detached manifest signature algorithm.
+const MANIFEST_SIGNATURE_ALGORITHM: &str = "ed25519";
 
 /// Engine responsible for calculating hashes, creating manifests, and verifying integrity.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DefaultManifestEngine;
 
 impl DefaultManifestEngine {
-    /// Computes streaming SHA-256 hex digest for a file on disk.
+    /// Reject symlinks and non-regular files before reading or hashing.
+    pub(crate) fn ensure_regular_file(path: &Path) -> Result<std::fs::Metadata, DistError> {
+        let meta = std::fs::symlink_metadata(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                DistError::NotFound(path.to_path_buf())
+            } else {
+                DistError::Io(e)
+            }
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(DistError::InvalidManifest(format!(
+                "Refusing non-regular file or symlink '{}'",
+                path.display()
+            )));
+        }
+        Ok(meta)
+    }
+
+    /// Computes streaming SHA-256 hex digest for a regular file on disk.
     pub fn compute_sha256(path: &Path) -> Result<String, DistError> {
+        Self::ensure_regular_file(path)?;
         let mut file = File::open(path)?;
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; 65536];
@@ -33,8 +61,9 @@ impl DefaultManifestEngine {
         Ok(aegix_core::hex_lower(hasher.finalize()))
     }
 
-    /// Computes streaming SHA-512 hex digest for a file on disk.
+    /// Computes streaming SHA-512 hex digest for a regular file on disk.
     pub fn compute_sha512(path: &Path) -> Result<String, DistError> {
+        Self::ensure_regular_file(path)?;
         let mut file = File::open(path)?;
         let mut hasher = Sha512::new();
         let mut buffer = [0u8; 65536];
@@ -46,6 +75,147 @@ impl DefaultManifestEngine {
             hasher.update(&buffer[..n]);
         }
         Ok(aegix_core::hex_lower(hasher.finalize()))
+    }
+
+    /// Verifies a file's SHA-512 digest using constant-time comparison.
+    pub fn verify_sha512(path: &Path, expected_sha512: &str) -> Result<bool, DistError> {
+        if expected_sha512.len() != 128 || !expected_sha512.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(DistError::InvalidManifest(format!(
+                "Invalid SHA-512 digest format for '{}'",
+                path.display()
+            )));
+        }
+        let actual = Self::compute_sha512(path)?;
+        let matches = Self::constant_time_eq(
+            actual.as_bytes(),
+            expected_sha512.to_ascii_lowercase().as_bytes(),
+        );
+        if !matches {
+            return Err(DistError::DigestMismatch {
+                asset: path.display().to_string(),
+                expected: expected_sha512.to_string(),
+                actual,
+            });
+        }
+        Ok(true)
+    }
+
+    /// Build domain-separated canonical bytes for signing or verifying a manifest.
+    pub fn canonical_manifest_bytes(manifest: &ReleaseManifest) -> Result<Vec<u8>, DistError> {
+        let mut unsigned = manifest.clone();
+        unsigned.signature = None;
+        unsigned.assets.sort_by(|a, b| {
+            a.file_name
+                .cmp(&b.file_name)
+                .then(a.target_triple.as_str().cmp(b.target_triple.as_str()))
+        });
+        let mut payload = Vec::with_capacity(MANIFEST_SIGNING_DOMAIN.len() + 256);
+        payload.extend_from_slice(MANIFEST_SIGNING_DOMAIN);
+        let body = serde_json::to_vec(&unsigned)?;
+        payload.extend_from_slice(&body);
+        Ok(payload)
+    }
+
+    /// Sign a release manifest in place using an Ed25519 PKCS#8 DER private key.
+    pub fn sign_manifest(
+        manifest: &mut ReleaseManifest,
+        pkcs8_key_der: &[u8],
+        key_id: Option<String>,
+    ) -> Result<(), DistError> {
+        let key_pair = Ed25519KeyPair::from_pkcs8(pkcs8_key_der).map_err(|_| {
+            DistError::InvalidSignature("Invalid Ed25519 PKCS#8 private key".to_string())
+        })?;
+        let payload = Self::canonical_manifest_bytes(manifest)?;
+        let sig = key_pair.sign(&payload);
+        let computed_key_id = key_id.unwrap_or_else(|| {
+            let digest = Sha256::digest(key_pair.public_key().as_ref());
+            aegix_core::hex_lower(&digest[..8])
+        });
+        manifest.signature = Some(ManifestSignature {
+            algorithm: MANIFEST_SIGNATURE_ALGORITHM.to_string(),
+            key_id: Some(computed_key_id),
+            value: BASE64.encode(sig.as_ref()),
+        });
+        Ok(())
+    }
+
+    /// Decode a 32-byte raw Ed25519 public key from hex (64 chars) or standard base64 text.
+    pub fn decode_ed25519_public_key(encoded: &str) -> Result<Vec<u8>, DistError> {
+        let trimmed = encoded.trim();
+        let key = if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let mut out = Vec::with_capacity(32);
+            let bytes = trimmed.as_bytes();
+            for chunk in bytes.as_chunks::<2>().0 {
+                let s = std::str::from_utf8(chunk)
+                    .map_err(|_| DistError::InvalidSignature("Invalid hex public key".into()))?;
+                let val = u8::from_str_radix(s, 16)
+                    .map_err(|_| DistError::InvalidSignature("Invalid hex public key".into()))?;
+                out.push(val);
+            }
+            out
+        } else {
+            BASE64.decode(trimmed).map_err(|e| {
+                DistError::InvalidSignature(format!("Invalid base64 public key: {e}"))
+            })?
+        };
+
+        if key.len() != 32 {
+            return Err(DistError::InvalidSignature(format!(
+                "Ed25519 public key must be 32 bytes, got {}",
+                key.len()
+            )));
+        }
+        Ok(key)
+    }
+
+    /// Verify a manifest's detached Ed25519 signature against one or more trusted raw 32-byte public keys.
+    pub fn verify_manifest_signature(
+        manifest: &ReleaseManifest,
+        trusted_public_keys: &[Vec<u8>],
+    ) -> Result<(), DistError> {
+        if trusted_public_keys.is_empty() {
+            return Err(DistError::InvalidSignature(
+                "No trusted Ed25519 public keys configured".to_string(),
+            ));
+        }
+
+        let sig = manifest
+            .signature
+            .as_ref()
+            .ok_or(DistError::MissingSignature)?;
+        if sig.algorithm != MANIFEST_SIGNATURE_ALGORITHM {
+            return Err(DistError::InvalidSignature(format!(
+                "Unsupported signature algorithm '{}'; expected '{MANIFEST_SIGNATURE_ALGORITHM}'",
+                sig.algorithm
+            )));
+        }
+
+        let sig_bytes = BASE64
+            .decode(sig.value.trim())
+            .map_err(|e| DistError::InvalidSignature(format!("Invalid base64 signature: {e}")))?;
+        if sig_bytes.len() != 64 {
+            return Err(DistError::InvalidSignature(format!(
+                "Ed25519 signature must be 64 bytes, got {}",
+                sig_bytes.len()
+            )));
+        }
+
+        let payload = Self::canonical_manifest_bytes(manifest)?;
+        for raw_key in trusted_public_keys {
+            if raw_key.len() != 32 {
+                continue;
+            }
+            if UnparsedPublicKey::new(&ED25519, raw_key.as_slice())
+                .verify(&payload, &sig_bytes)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+
+        Err(DistError::InvalidSignature(
+            "Manifest signature did not verify against any trusted Ed25519 public key".to_string(),
+        ))
     }
 
     /// Constant-time byte array equality check to eliminate timing side-channels.
@@ -76,23 +246,29 @@ impl ManifestBuilder for DefaultManifestEngine {
             git_commit: git_commit.to_string(),
             min_compatible_version: min_compatible_version.to_string(),
             assets,
+            signature: None,
         }
     }
 
     fn write_manifest(&self, manifest: &ReleaseManifest, out_path: &Path) -> Result<(), DistError> {
         let json = serde_json::to_string_pretty(manifest)?;
-        let mut f = File::create(out_path)?;
-        f.write_all(json.as_bytes())?;
+        aegix_core::write_file_nofollow(out_path, json.as_bytes()).map_err(DistError::Io)?;
         Ok(())
     }
 }
 
 impl ReleaseVerifier for DefaultManifestEngine {
     fn verify_checksum(&self, file_path: &Path, expected_sha256: &str) -> Result<bool, DistError> {
+        if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(DistError::InvalidManifest(format!(
+                "Invalid SHA-256 digest format for '{}'",
+                file_path.display()
+            )));
+        }
         let actual = Self::compute_sha256(file_path)?;
         let matches = Self::constant_time_eq(
-            actual.to_lowercase().as_bytes(),
-            expected_sha256.to_lowercase().as_bytes(),
+            actual.as_bytes(),
+            expected_sha256.to_ascii_lowercase().as_bytes(),
         );
         if !matches {
             return Err(DistError::DigestMismatch {
@@ -123,10 +299,16 @@ impl ReleaseVerifier for DefaultManifestEngine {
             }
 
             let asset_path = base_dir.join(&asset.file_name);
-            if !asset_path.exists() {
-                return Err(DistError::NotFound(asset_path));
+            let meta = Self::ensure_regular_file(&asset_path)?;
+            if meta.len() != asset.size_bytes {
+                return Err(DistError::SizeMismatch {
+                    asset: asset.file_name.clone(),
+                    expected: asset.size_bytes,
+                    actual: meta.len(),
+                });
             }
             self.verify_checksum(&asset_path, &asset.sha256)?;
+            Self::verify_sha512(&asset_path, &asset.sha512)?;
             verified.push(asset.file_name.clone());
         }
         Ok(verified)

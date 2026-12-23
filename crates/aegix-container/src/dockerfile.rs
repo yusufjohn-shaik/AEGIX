@@ -43,6 +43,7 @@ pub struct DockerfileLinter {
     curl_pipe_regex: Regex,
     sudo_regex: Regex,
     secret_env_regex: Regex,
+    apt_install_regex: Regex,
 }
 
 impl Default for DockerfileLinter {
@@ -55,6 +56,8 @@ impl Default for DockerfileLinter {
                 r#"(?i)(?:password|secret|token|api_key|apikey|private_key)\s*[:=]\s*\S+"#,
             )
             .expect("Valid regex"),
+            apt_install_regex: Regex::new(r#"(?i)\bapt(?:-get)?\s+(?:-[a-zA-Z-]+\s+)*install\b"#)
+                .expect("Valid regex"),
         }
     }
 }
@@ -138,9 +141,10 @@ impl DockerfileLinter {
         let instructions = self.parse_instructions(content);
         let mut findings = Vec::new();
 
-        // 1. Organize instructions into stages
+        // 1. Organize instructions into stages (tracking pre-FROM globals separately)
         let mut stages: Vec<DockerfileStage> = Vec::new();
         let mut current_stage = DockerfileStage::default();
+        let mut global_instructions: Vec<ParsedInstruction> = Vec::new();
 
         for inst in &instructions {
             if inst.directive == "FROM" {
@@ -150,12 +154,40 @@ impl DockerfileLinter {
                 }
                 current_stage.from_line = inst.line_number;
                 current_stage.base_image = inst.args.clone();
+            } else if current_stage.from_line == 0 {
+                global_instructions.push(inst.clone());
+                continue;
             } else if inst.directive == "USER" {
                 current_stage.user_instruction = Some((inst.line_number, inst.args.clone()));
             } else if inst.directive == "HEALTHCHECK" {
-                current_stage.healthcheck_instruction = Some(inst.line_number);
+                if inst.args.trim().eq_ignore_ascii_case("NONE") {
+                    current_stage.healthcheck_instruction = None;
+                } else {
+                    current_stage.healthcheck_instruction = Some(inst.line_number);
+                }
             }
             current_stage.instructions.push(inst.clone());
+        }
+
+        // Audit pre-FROM ARG/ENV for hardcoded secrets.
+        for inst in &global_instructions {
+            if (inst.directive == "ENV" || inst.directive == "ARG")
+                && self.secret_env_regex.is_match(&inst.args)
+            {
+                findings.push(DockerfileFinding {
+                    rule_id: "CG-CONT-004".to_string(),
+                    directive: inst.directive.clone(),
+                    line_number: inst.line_number,
+                    severity: SarifLevel::Error,
+                    message: format!(
+                        "Potential hardcoded secret or API credential in global {} directive.",
+                        inst.directive
+                    ),
+                    recommendation:
+                        "Use BuildKit secret mounts ('RUN --mount=type=secret') rather than persistent variables."
+                            .to_string(),
+                });
+            }
         }
 
         if current_stage.from_line != 0 {
@@ -168,11 +200,11 @@ impl DockerfileLinter {
         for (stage_idx, stage) in stages.iter().enumerate() {
             let is_final_stage = stage_idx == num_stages.saturating_sub(1);
 
-            // CG-CONT-002: Untagged Base Image
+            // CG-CONT-002: Untagged Base Image (skip leading FROM flags like --platform=...)
             let base_image_token = stage
                 .base_image
                 .split_whitespace()
-                .next()
+                .find(|tok| !tok.starts_with("--"))
                 .unwrap_or("")
                 .trim();
             if !base_image_token.is_empty() && base_image_token != "scratch" {
@@ -216,8 +248,9 @@ impl DockerfileLinter {
                         });
                     }
                     Some((line, user)) => {
-                        let u_trimmed = user.trim().to_lowercase();
-                        if u_trimmed == "root" || u_trimmed == "0" {
+                        let u_lower = user.trim().to_ascii_lowercase();
+                        let u_part = u_lower.split(':').next().unwrap_or(&u_lower).trim();
+                        if u_part == "root" || u_part == "0" {
                             findings.push(DockerfileFinding {
                                 rule_id: "CG-CONT-001".to_string(),
                                 directive: "USER".to_string(),
@@ -247,12 +280,22 @@ impl DockerfileLinter {
                 }
             }
 
-            // Instruction-level rules across all stages
+            // Instruction-level rules across all stages (unwrap ONBUILD wrappers)
             for inst in &stage.instructions {
-                match inst.directive.as_str() {
+                let (effective_directive, effective_args): (String, &str) =
+                    if inst.directive == "ONBUILD" {
+                        let mut parts = inst.args.splitn(2, char::is_whitespace);
+                        let inner_dir = parts.next().unwrap_or("").to_uppercase();
+                        let inner_args = parts.next().unwrap_or("").trim();
+                        (inner_dir, inner_args)
+                    } else {
+                        (inst.directive.clone(), inst.args.as_str())
+                    };
+
+                match effective_directive.as_str() {
                     "RUN" => {
                         // CG-CONT-003: Curl / Wget pipe to shell
-                        if self.curl_pipe_regex.is_match(&inst.args) {
+                        if self.curl_pipe_regex.is_match(effective_args) {
                             findings.push(DockerfileFinding {
                                 rule_id: "CG-CONT-003".to_string(),
                                 directive: "RUN".to_string(),
@@ -267,7 +310,7 @@ impl DockerfileLinter {
                         }
 
                         // CG-CONT-006: Sudo in container
-                        if self.sudo_regex.is_match(&inst.args) {
+                        if self.sudo_regex.is_match(effective_args) {
                             findings.push(DockerfileFinding {
                                 rule_id: "CG-CONT-006".to_string(),
                                 directive: "RUN".to_string(),
@@ -281,10 +324,9 @@ impl DockerfileLinter {
                             });
                         }
 
-                        // CG-CONT-008: Apt-get without clean
-                        if (inst.args.contains("apt-get install")
-                            || inst.args.contains("apt install"))
-                            && !inst.args.contains("/var/lib/apt/lists")
+                        // CG-CONT-008: Apt-get without clean (handles flags like -y / --no-install-recommends)
+                        if self.apt_install_regex.is_match(effective_args)
+                            && !effective_args.contains("/var/lib/apt/lists")
                         {
                             findings.push(DockerfileFinding {
                                 rule_id: "CG-CONT-008".to_string(),
@@ -302,10 +344,10 @@ impl DockerfileLinter {
                     }
                     "ENV" | "ARG" => {
                         // CG-CONT-004: Hardcoded secret in ENV / ARG
-                        if self.secret_env_regex.is_match(&inst.args) {
+                        if self.secret_env_regex.is_match(effective_args) {
                             findings.push(DockerfileFinding {
                                 rule_id: "CG-CONT-004".to_string(),
-                                directive: inst.directive.clone(),
+                                directive: effective_directive,
                                 line_number: inst.line_number,
                                 severity: SarifLevel::Error,
                                 message: format!(
@@ -320,7 +362,10 @@ impl DockerfileLinter {
                     }
                     "ADD" => {
                         // CG-CONT-007: ADD instead of COPY
-                        let src = inst.args.split_whitespace().next().unwrap_or("");
+                        let src = effective_args
+                            .split_whitespace()
+                            .find(|t| !t.starts_with("--"))
+                            .unwrap_or("");
                         let is_url = src.starts_with("http://") || src.starts_with("https://");
                         let is_archive = src.ends_with(".tar")
                             || src.ends_with(".tar.gz")

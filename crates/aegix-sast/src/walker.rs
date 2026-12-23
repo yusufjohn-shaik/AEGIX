@@ -22,19 +22,18 @@ use walkdir::{DirEntry, WalkDir};
 use crate::context::ScanContext;
 
 /// Determines if a directory or file entry should be excluded based on configured exclusion patterns.
+///
+/// The scan root itself (`depth == 0`) is never excluded, and only the entry's
+/// own file name is matched so scanning a project located under `/tmp/build/...`
+/// or `/work/target/...` still inspects its files.
 fn is_excluded(entry: &DirEntry, excluded_patterns: &[String]) -> bool {
-    let path_str = entry.path().to_string_lossy();
-    let file_name = entry.file_name().to_string_lossy();
-
-    for pattern in excluded_patterns {
-        if file_name == pattern.as_str()
-            || path_str.contains(&format!("/{}/", pattern))
-            || path_str.ends_with(&format!("/{}", pattern))
-        {
-            return true;
-        }
+    if entry.depth() == 0 {
+        return false;
     }
-    false
+    let file_name = entry.file_name().to_string_lossy();
+    excluded_patterns
+        .iter()
+        .any(|pattern| file_name == pattern.as_str())
 }
 
 /// Checks if a file path matches allowed source code extensions.

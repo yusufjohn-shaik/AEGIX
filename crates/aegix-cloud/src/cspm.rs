@@ -6,7 +6,7 @@
 use crate::error::CloudError;
 use crate::models::{
     CloudFinding, CloudProvider, CloudResource, CloudResourceType, RuleAction, RuleDirection,
-    SecurityGroupRule, StatementEffect,
+    SecurityGroupRule,
 };
 use crate::traits::CspmAuditor;
 use aegix_core::sarif::{Confidence, SarifLevel};
@@ -58,28 +58,24 @@ impl CspmAuditor for DefaultCspmAuditor {
                 // CG-CLOUD-003: Public Unauthenticated Storage Bucket Policy
                 for policy in &res.associated_policies {
                     for statement in &policy.statements {
-                        if statement.effect == StatementEffect::Allow {
-                            if let Some(ref principal) = statement.principal {
-                                if principal.is_public_wildcard()
-                                    && !statement.has_restricting_conditions()
-                                {
-                                    findings.push(CloudFinding {
-                                        rule_id: "CG-CLOUD-003".to_string(),
-                                        title: "Public Unauthenticated Storage Bucket Exposure".to_string(),
-                                        description: format!(
-                                            "Storage bucket '{}' policy grants public anonymous access (Principal: *) without conditional constraints.",
-                                            res.name
-                                        ),
-                                        severity: SarifLevel::Error,
-                                        confidence: Confidence::High,
-                                        cwe: 284,
-                                        provider: res.provider,
-                                        resource_id: res.id.clone(),
-                                        configuration_path: "/Statement/Principal".to_string(),
-                                        remediation: "Remove public wildcard Principal and enable S3 Block Public Access at bucket and account levels.".to_string(),
-                                    });
-                                }
-                            }
+                        if statement.has_public_principal()
+                            && !statement.has_restricting_conditions()
+                        {
+                            findings.push(CloudFinding {
+                                rule_id: "CG-CLOUD-003".to_string(),
+                                title: "Public Unauthenticated Storage Bucket Exposure".to_string(),
+                                description: format!(
+                                    "Storage bucket '{}' policy grants public anonymous access (Principal: * or NotPrincipal) without conditional constraints.",
+                                    res.name
+                                ),
+                                severity: SarifLevel::Error,
+                                confidence: Confidence::High,
+                                cwe: 284,
+                                provider: res.provider,
+                                resource_id: res.id.clone(),
+                                configuration_path: "/Statement/Principal".to_string(),
+                                remediation: "Remove public wildcard Principal/NotPrincipal and enable S3 Block Public Access at bucket and account levels.".to_string(),
+                            });
                         }
                     }
                 }
@@ -131,7 +127,7 @@ impl CspmAuditor for DefaultCspmAuditor {
                                 || c == "0.0.0.0/0"
                                 || c == "0.0.0.0/1"
                                 || c == "128.0.0.0/1"
-                        });
+                        }) || rule.ipv6_cidr_blocks.iter().any(|c| c == "::/0");
 
                         if is_public {
                             for &port in &[22, 3389, 3306, 5432] {

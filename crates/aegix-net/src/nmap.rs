@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::error::NetError;
 use crate::models::{PinnedTarget, PortFinding, PortStatus};
+use crate::scanner::sanitize_banner;
 
 /// Parses Nmap grepable (`-oG -`) output into structured `PortFinding` records.
 #[must_use]
@@ -55,7 +56,12 @@ pub fn parse_grepable_nmap(output: &str, target_host: &str) -> Vec<PortFinding> 
                         };
 
                         let banner = if parts.len() > 6 && !parts[6].is_empty() {
-                            Some(parts[6].trim().to_string())
+                            let cleaned = sanitize_banner(parts[6].trim().as_bytes());
+                            if cleaned.is_empty() {
+                                None
+                            } else {
+                                Some(cleaned)
+                            }
                         } else {
                             None
                         };
@@ -89,21 +95,27 @@ pub async fn run_supervised_nmap(
     timeout_secs: u64,
     max_output_bytes: usize,
 ) -> Result<Vec<PortFinding>, NetError> {
+    if ports.is_empty() {
+        return Ok(Vec::new());
+    }
+
     let ports_str = ports
         .iter()
         .map(|p| p.to_string())
         .collect::<Vec<_>>()
         .join(",");
 
-    let args = vec![
-        "-sT".to_string(),
-        "-Pn".to_string(),
+    let mut args = vec!["-sT".to_string(), "-Pn".to_string(), "-n".to_string()];
+    if target.ip.is_ipv6() {
+        args.push("-6".to_string());
+    }
+    args.extend([
         "-p".to_string(),
         ports_str,
         "-oG".to_string(),
         "-".to_string(),
         target.ip.to_string(),
-    ];
+    ]);
 
     let options = ProcessOptions::new("nmap", args)
         .with_timeout(Duration::from_secs(timeout_secs.max(1)))

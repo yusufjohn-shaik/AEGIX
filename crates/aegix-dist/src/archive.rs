@@ -10,7 +10,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 /// Deterministic tar.gz archive packager emitting POSIX ustar entries with normalized mtime and ownership.
 pub struct DeterministicTarGzPackager {
@@ -30,13 +30,32 @@ impl DeterministicTarGzPackager {
         data: &[u8],
         mode: u32,
     ) -> Result<(), DistError> {
-        let mut header = [0u8; 512];
         let name_bytes = filename.as_bytes();
-        let name_len = name_bytes.len().min(100);
-        header[..name_len].copy_from_slice(&name_bytes[..name_len]);
+        if filename.is_empty() || name_bytes.len() > 100 {
+            return Err(DistError::InvalidManifest(format!(
+                "Archive entry name '{filename}' must be between 1 and 100 UTF-8 bytes"
+            )));
+        }
+        if filename.contains('\\')
+            || Path::new(filename)
+                .components()
+                .any(|c| !matches!(c, Component::Normal(_)))
+        {
+            return Err(DistError::InvalidManifest(format!(
+                "Archive entry name '{filename}' must be a relative path without traversal or root prefix"
+            )));
+        }
+        if (data.len() as u64) > 0o77_777_777_777 {
+            return Err(DistError::InvalidManifest(format!(
+                "Archive entry '{filename}' exceeds POSIX ustar 8 GiB size limit"
+            )));
+        }
+
+        let mut header = [0u8; 512];
+        header[..name_bytes.len()].copy_from_slice(name_bytes);
 
         // File mode (8 bytes: 7 octal digits + null: e.g. "0000755\0")
-        let mode_str = format!("{:07o}\0", mode);
+        let mode_str = format!("{:07o}\0", mode & 0o7777);
         header[100..108].copy_from_slice(mode_str.as_bytes());
 
         // UID and GID (8 bytes: normalized to 0 root)
@@ -88,6 +107,7 @@ impl ArchivePackager for DeterministicTarGzPackager {
         additional_files: &[(&str, &[u8])],
         out_archive: &Path,
     ) -> Result<ReleaseAsset, DistError> {
+        DefaultManifestEngine::ensure_regular_file(binary_path)?;
         let mut bin_data = Vec::new();
         File::open(binary_path)?.read_to_end(&mut bin_data)?;
 

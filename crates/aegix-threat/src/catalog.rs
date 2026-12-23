@@ -237,6 +237,7 @@ impl AttackMapper for StaticThreatCatalog {
 
         // 1. Direct rule prefix correlation
         if rule_id.starts_with("CG-SEC")
+            || rule_id.starts_with("CG-SECR")
             || rule_id.starts_with("CG-SECRET")
             || rule_id == "CG-MOB-010"
         {
@@ -262,6 +263,21 @@ impl AttackMapper for StaticThreatCatalog {
             techniques.push("T1530".to_string());
             techniques.push("T1526".to_string());
         }
+        if rule_id.starts_with("CG-IAC") {
+            if matches!(
+                rule_id,
+                "CG-IAC-001" | "CG-IAC-002" | "CG-IAC-003" | "CG-IAC-004"
+            ) {
+                tactics.push(MitreTactic::PrivilegeEscalation);
+                techniques.push("T1611".to_string());
+            } else if rule_id == "CG-IAC-009" {
+                tactics.push(MitreTactic::CredentialAccess);
+                techniques.push("T1552".to_string());
+            } else {
+                tactics.push(MitreTactic::DefenseEvasion);
+                techniques.push("T1562".to_string());
+            }
+        }
         if rule_id.starts_with("CG-API") || rule_id.starts_with("CG-DAST") {
             tactics.push(MitreTactic::InitialAccess);
             techniques.push("T1190".to_string());
@@ -280,9 +296,29 @@ impl AttackMapper for StaticThreatCatalog {
                 techniques.push("T1546".to_string());
             }
         }
-        if rule_id.starts_with("CG-SCA") {
+        if rule_id.starts_with("CG-SCA")
+            || rule_id.starts_with("RUSTSEC-")
+            || rule_id.starts_with("GHSA-")
+            || rule_id.starts_with("CVE-")
+        {
             tactics.push(MitreTactic::InitialAccess);
             techniques.push("T1195".to_string());
+        }
+        if rule_id.starts_with("CG-SQLI")
+            || rule_id.starts_with("CG-XSS")
+            || rule_id.starts_with("CG-PATH")
+            || rule_id.starts_with("CG-DESER")
+        {
+            tactics.push(MitreTactic::InitialAccess);
+            techniques.push("T1190".to_string());
+        }
+        if rule_id.starts_with("CG-CMDI") {
+            tactics.push(MitreTactic::Execution);
+            techniques.push("T1059".to_string());
+        }
+        if rule_id.starts_with("CG-CRYP") {
+            tactics.push(MitreTactic::DefenseEvasion);
+            techniques.push("T1562".to_string());
         }
         if rule_id.starts_with("CG-SAST") {
             if rule_id.contains("SQL") || rule_id.contains("INJ") || rule_id.contains("XSS") {
@@ -295,12 +331,28 @@ impl AttackMapper for StaticThreatCatalog {
             }
         }
         if rule_id.starts_with("CG-MOB") {
-            if rule_id == "CG-MOB-001" || rule_id == "CG-MOB-002" {
-                tactics.push(MitreTactic::Execution);
-                techniques.push("T1407".to_string());
-            } else if rule_id == "CG-MOB-003" || rule_id == "CG-MOB-004" {
-                tactics.push(MitreTactic::Collection);
-                techniques.push("T1409".to_string());
+            match rule_id {
+                "CG-MOB-001" => {
+                    tactics.push(MitreTactic::DefenseEvasion);
+                    techniques.push("T1562".to_string());
+                }
+                "CG-MOB-002" | "CG-MOB-003" => {
+                    tactics.push(MitreTactic::Collection);
+                    techniques.push("T1409".to_string());
+                }
+                "CG-MOB-004" | "CG-MOB-005" | "CG-MOB-009" => {
+                    tactics.push(MitreTactic::PrivilegeEscalation);
+                    techniques.push("T1068".to_string());
+                }
+                "CG-MOB-006" => {
+                    tactics.push(MitreTactic::DefenseEvasion);
+                    techniques.push("T1562".to_string());
+                }
+                "CG-MOB-007" => {
+                    tactics.push(MitreTactic::InitialAccess);
+                    techniques.push("T1190".to_string());
+                }
+                _ => {}
             }
         }
 
@@ -390,6 +442,10 @@ impl StrideClassifier for StaticThreatCatalog {
             || rule_id.contains("INTEGRITY")
             || rule_id.starts_with("CG-PIPE")
             || rule_id.starts_with("CG-SAST-SQL")
+            || rule_id.starts_with("CG-SQLI")
+            || rule_id.starts_with("CG-CMDI")
+            || rule_id.starts_with("CG-XSS")
+            || rule_id.starts_with("CG-DESER")
         {
             categories.push(StrideCategory::Tampering);
         }

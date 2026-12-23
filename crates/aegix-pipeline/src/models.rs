@@ -145,8 +145,25 @@ pub struct PipelineDocument {
     pub format: PipelineFormat,
     pub file_path: String,
     pub workflow: Option<WorkflowDefinition>,
+    #[serde(default)]
+    pub gitlab_ci: Option<GitLabCiDefinition>,
     pub slsa: Option<SlsaStatement>,
     pub raw_content: String,
+}
+
+/// Structured representation of a `.gitlab-ci.yml` pipeline configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GitLabCiDefinition {
+    #[serde(default)]
+    pub stages: Vec<String>,
+    #[serde(default)]
+    pub variables: HashMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub image: Option<serde_json::Value>,
+    #[serde(default)]
+    pub services: Option<serde_json::Value>,
+    #[serde(flatten)]
+    pub entries: HashMap<String, serde_json::Value>,
 }
 
 // ============================================================================
@@ -199,8 +216,17 @@ pub enum WorkflowPermissions {
 impl WorkflowPermissions {
     pub fn is_write_all(&self) -> bool {
         match self {
-            Self::Preset(p) => p == "write-all",
-            Self::Scoped(map) => map.values().any(|v| v == "write" || v == "write-all"),
+            Self::Preset(p) => p.eq_ignore_ascii_case("write-all"),
+            Self::Scoped(_) => false,
+        }
+    }
+
+    pub fn has_write_scope(&self) -> bool {
+        match self {
+            Self::Preset(p) => p.eq_ignore_ascii_case("write-all"),
+            Self::Scoped(map) => map
+                .values()
+                .any(|v| v.eq_ignore_ascii_case("write") || v.eq_ignore_ascii_case("write-all")),
         }
     }
 
@@ -468,7 +494,9 @@ pub struct SlsaV10RunDetails {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SlsaV10Builder {
     pub id: String,
-    pub version: Option<String>,
+    /// Per SLSA v1.0 specification, `builder.version` is a map of component names to version strings.
+    #[serde(default)]
+    pub version: Option<HashMap<String, String>>,
     #[serde(rename = "builderDependencies", default)]
     pub builder_dependencies: Option<Vec<SlsaResourceDescriptor>>,
 }

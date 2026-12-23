@@ -527,3 +527,78 @@ fn test_malformed_scope_dates_rejected_at_use_time() {
         Err(NetError::ScopeParseError(_))
     ));
 }
+
+#[test]
+fn test_scope_accepts_bracketed_ipv6_and_single_root_dot_localhost() {
+    let gate = ScopeGate::localhost_unverified();
+
+    assert!(gate.validate_host("[::1]", 8080).is_ok());
+    assert!(gate.validate_host("[::ffff:127.0.0.1]", 8080).is_ok());
+    assert!(gate.validate_host("localhost.", 8080).is_ok());
+
+    let pinned = gate
+        .validate_target("[::1]", 8080)
+        .expect("bracketed IPv6 loopback must validate");
+    assert_eq!(pinned.ip, "::1".parse::<IpAddr>().unwrap());
+
+    assert!(gate.validate_host("localhost..", 8080).is_err());
+    assert!(gate.validate_host("[example.com]", 8080).is_err());
+    assert!(gate.validate_host("localhost.evil.com", 8080).is_err());
+}
+
+#[test]
+fn test_scope_rejects_comma_and_double_dot_domains() {
+    for pattern in ["a.com,b.com", "api..example.com", "*.a..example.com"] {
+        let yaml =
+            format!("engagement_id: \"ENG-BAD-DOMAIN\"\nauthorized_domains:\n  - \"{pattern}\"\n");
+        assert!(
+            matches!(
+                ScopeGate::from_yaml_str(&yaml),
+                Err(NetError::ScopeParseError(_))
+            ),
+            "domain pattern '{pattern}' must be rejected"
+        );
+    }
+}
+
+#[test]
+fn test_malformed_cidr_rejected_on_verify_and_validate_host() {
+    let mut scope = SecurityScope {
+        engagement_id: "ENG-BAD-CIDR".to_string(),
+        valid_from: None,
+        valid_until: None,
+        authorized_cidrs: vec!["not-a-cidr".to_string()],
+        excluded_cidrs: vec![],
+        authorized_domains: vec!["example.com".to_string()],
+        authorized_ports: vec![443],
+        signature: None,
+    };
+    let key = b"bad-cidr-key";
+    scope.signature = Some(generate_scope_hmac(&scope, key));
+    let mut gate = ScopeGate::new(scope);
+
+    assert!(matches!(
+        gate.verify_hmac(key),
+        Err(NetError::ScopeParseError(_))
+    ));
+    assert!(matches!(
+        gate.validate_host("example.com", 443),
+        Err(NetError::ScopeParseError(_))
+    ));
+}
+
+#[test]
+fn test_scope_yaml_alias_bomb_rejected() {
+    let bomb = "\
+a: &a [\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\",\"x\"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d,*d]
+engagement_id: *e
+";
+    assert!(matches!(
+        ScopeGate::from_yaml_str(bomb),
+        Err(NetError::ScopeParseError(_))
+    ));
+}

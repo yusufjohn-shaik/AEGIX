@@ -290,8 +290,13 @@ impl RemediationEngine for FixEngine {
                 }
             };
 
+            let file_lang = file_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .and_then(SourceLanguage::from_extension)
+                .unwrap_or(plan.language);
             let lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
-            match apply_patches_to_content(&lines, &mut patches, plan.language) {
+            match apply_patches_to_content(&lines, &mut patches, file_lang) {
                 Ok(new_content) => {
                     if let Err(e) =
                         write_file_within(&write_root, &file_path, new_content.as_bytes())
@@ -316,11 +321,18 @@ impl RemediationEngine for FixEngine {
             }
         }
 
-        // Write generated tests if any. `write_file_within` refuses a symlink
-        // that resolves outside the scan target and replaces a link at the
-        // destination instead of writing through it.
+        // Write generated tests if any. `write_file_within` strictly confines
+        // writes to the scan target (or the verified enclosing Cargo crate root
+        // for Rust integration tests) and replaces a link at the destination
+        // instead of writing through it.
         for test in &plan.tests {
-            match write_file_within(&write_root, &test.test_file_path, test.test_code.as_bytes()) {
+            let test_root = if test.language == SourceLanguage::Rust {
+                enclosing_rust_crate_root(&write_root, &test.test_file_path)
+                    .unwrap_or_else(|| write_root.clone())
+            } else {
+                write_root.clone()
+            };
+            match write_file_within(&test_root, &test.test_file_path, test.test_code.as_bytes()) {
                 Ok(()) => written_test_files.push(test.test_file_path.clone()),
                 Err(e) => failed_patches.push(format!(
                     "Test write failure for {}: {}",
@@ -337,5 +349,184 @@ impl RemediationEngine for FixEngine {
             failed_patches,
             duration_ms: start.elapsed().as_millis() as u64,
         })
+    }
+}
+
+/// Returns the canonical enclosing Cargo crate root when a generated Rust
+/// integration test targets `<crate_root>/tests/<file>` above `write_root`.
+fn enclosing_rust_crate_root(write_root: &Path, test_path: &Path) -> Option<PathBuf> {
+    let tests_dir = test_path.parent()?;
+    if tests_dir.file_name()?.to_str()? != "tests" {
+        return None;
+    }
+    let crate_dir_raw = tests_dir.parent()?;
+    let crate_dir = if crate_dir_raw.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        crate_dir_raw
+    };
+    let write_canonical = std::fs::canonicalize(write_root).ok()?;
+    let crate_canonical = std::fs::canonicalize(crate_dir).ok()?;
+    if !write_canonical.starts_with(&crate_canonical) || write_canonical == crate_canonical {
+        return None;
+    }
+
+    let mut ancestor = write_root.parent();
+    let mut matched = false;
+    while let Some(dir) = ancestor {
+        let candidate = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        if std::fs::canonicalize(candidate).ok().as_deref() == Some(crate_canonical.as_path()) {
+            matched = true;
+            break;
+        }
+        ancestor = dir.parent();
+    }
+    if !matched {
+        return None;
+    }
+
+    if !aegix_core::is_regular_file_no_follow(&crate_canonical.join("Cargo.toml")) {
+        return None;
+    }
+
+    Some(crate_canonical)
+}
+
+#[cfg(test)]
+mod enclosing_crate_tests {
+    use super::enclosing_rust_crate_root;
+    use std::fs;
+
+    #[test]
+    fn resolves_real_enclosing_crate_root() {
+        let base = std::env::temp_dir().join(format!(
+            "aegix-fix-crate-root-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = base.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(base.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+        let test_path = base.join("tests/aegix_eradication_lib_1.rs");
+        assert_eq!(
+            enclosing_rust_crate_root(&src, &test_path),
+            Some(fs::canonicalize(&base).unwrap())
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinked_tests_dir_pointing_at_crate_root() {
+        let base = std::env::temp_dir().join(format!(
+            "aegix-fix-crate-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = base.join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(base.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        let link = src.join("tests");
+        std::os::unix::fs::symlink(&base, &link).unwrap();
+
+        // `src/tests/out.rs` has `tests_dir.parent() == src == write_root`.
+        assert_eq!(enclosing_rust_crate_root(&src, &link.join("out.rs")), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn rejects_ancestor_without_cargo_toml() {
+        let base = std::env::temp_dir().join(format!(
+            "aegix-fix-no-cargo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let src = base.join("src");
+        fs::create_dir_all(&src).unwrap();
+
+        assert_eq!(
+            enclosing_rust_crate_root(&src, &base.join("tests/out.rs")),
+            None
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod secret_test_redaction_tests {
+    use crate::models::{PatchCategory, SourceLanguage, SurgicalPatch};
+    use crate::test_gen::go::generate_go_test;
+    use crate::test_gen::javascript::generate_javascript_test;
+    use crate::test_gen::rust::generate_rust_test;
+    use std::path::PathBuf;
+
+    fn secret_patch(path: &str, original: &str, replacement: &str) -> SurgicalPatch {
+        SurgicalPatch {
+            id: "sec-1".to_string(),
+            rule_id: "CG-SECR-001".to_string(),
+            category: PatchCategory::EnvVarSecretExtraction,
+            file_path: PathBuf::from(path),
+            target_line_start: 1,
+            target_line_end: 1,
+            original_content: original.to_string(),
+            replacement_content: replacement.to_string(),
+            required_imports: vec![],
+            function_name: None,
+            source_identifier: None,
+            explanation: "extract secret".to_string(),
+            confidence: 0.98,
+        }
+    }
+
+    #[test]
+    fn secret_tests_do_not_embed_plaintext_original_line() {
+        let secret = "sk_live_SUPER_SECRET_VALUE_1234567890";
+
+        let js = generate_javascript_test(
+            &secret_patch(
+                "app.js",
+                &format!("const API_KEY = \"{secret}\";"),
+                "const API_KEY = process.env.API_KEY || \"\";",
+            ),
+            SourceLanguage::JavaScript,
+        )
+        .unwrap();
+        assert!(!js.test_code.contains(secret), "JS test leaked secret");
+        assert!(!js.test_code.contains("ORIGINAL_LINE"));
+
+        let go = generate_go_test(&secret_patch(
+            "main.go",
+            &format!("apiKey := \"{secret}\""),
+            "apiKey := os.Getenv(\"API_KEY\")",
+        ))
+        .unwrap();
+        assert!(!go.test_code.contains(secret), "Go test leaked secret");
+        assert!(!go.test_code.contains("aegixOriginalLine"));
+
+        let rs = generate_rust_test(&secret_patch(
+            "src/lib.rs",
+            &format!("let api_key = \"{secret}\";"),
+            "let api_key = std::env::var(\"API_KEY\").unwrap_or_default();",
+        ))
+        .unwrap();
+        assert!(!rs.test_code.contains(secret), "Rust test leaked secret");
+        assert!(!rs.test_code.contains("AEGIX_ORIGINAL_LINE"));
     }
 }

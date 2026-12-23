@@ -139,6 +139,8 @@ impl DastClient {
         scope: &ScopeGate,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), DastError> {
         let mut current_url = url.clone();
+        let mut current_method = method;
+        let mut current_body = body;
         let mut hops = 0;
 
         loop {
@@ -173,7 +175,8 @@ impl DastClient {
                 ))
             })?;
 
-            let addrs = tokio::net::lookup_host(format!("{}:{}", host_str, port))
+            let bare_host = aegix_net::scope::strip_ipv6_brackets(host_str);
+            let addrs = tokio::net::lookup_host((bare_host, port))
                 .await
                 .map_err(|e| {
                     DastError::ScopeViolation(format!(
@@ -202,12 +205,12 @@ impl DastClient {
             }
 
             // Pin the validated addresses to prevent DNS rebinding TOCTOU
-            self.resolver.pin(host_str, validated_addrs);
+            self.resolver.pin(bare_host, validated_addrs);
 
             // Construct and send request
             let mut req_builder = self
                 .client
-                .request(method.clone(), current_url.as_str())
+                .request(current_method.clone(), current_url.as_str())
                 .header(
                     USER_AGENT,
                     "Aegix-DAST/0.9.0 (Defensive Security Scanner; +https://github.com/yusufjohn-shaik/AEGIX)",
@@ -235,7 +238,7 @@ impl DastClient {
                 }
             }
 
-            if let Some(ref b) = body {
+            if let Some(ref b) = current_body {
                 req_builder = req_builder.body(b.clone());
             }
 
@@ -281,6 +284,15 @@ impl DastClient {
                             next_url
                         );
                     } else {
+                        // RFC 9110: convert POST to GET and drop body on 301/302/303 redirects.
+                        if status == StatusCode::SEE_OTHER && current_method != Method::HEAD
+                            || ((status == StatusCode::MOVED_PERMANENTLY
+                                || status == StatusCode::FOUND)
+                                && current_method == Method::POST)
+                        {
+                            current_method = Method::GET;
+                            current_body = None;
+                        }
                         current_url = next_url;
                         hops += 1;
                         continue;

@@ -695,6 +695,7 @@ impl StandardGraphCorrelator {
 
         let mut edge_count = 0;
 
+        let mut assets_with_privilege = BTreeSet::new();
         for asset_id in &assets {
             for privilege_id in &privileges {
                 let Some(asset) = graph.get_node(asset_id) else {
@@ -708,6 +709,7 @@ impl StandardGraphCorrelator {
                     .or_else(|| shared_file_evidence(asset, privilege))
                     .or_else(|| metadata_evidence(asset, privilege));
                 if let Some(evidence) = evidence {
+                    assets_with_privilege.insert(asset_id.clone());
                     if Self::add_edge_if_missing(
                         graph,
                         asset_id,
@@ -722,57 +724,61 @@ impl StandardGraphCorrelator {
             }
         }
 
-        if privileges.is_empty() {
-            for asset_id in &assets {
-                for impact_id in &impacts {
-                    let Some(asset) = graph.get_node(asset_id) else {
-                        continue;
-                    };
-                    let Some(impact) = graph.get_node(impact_id) else {
-                        continue;
-                    };
-                    let evidence = flow_evidence(asset, impact)
-                        .or_else(|| shared_location_evidence(asset, impact))
-                        .or_else(|| shared_file_evidence(asset, impact))
-                        .or_else(|| metadata_evidence(asset, impact));
-                    if let Some(evidence) = evidence {
-                        if Self::add_edge_if_missing(
-                            graph,
-                            asset_id,
-                            impact_id,
-                            EdgeKind::ResultsIn,
-                            "Results in critical impact",
-                            evidence,
-                        ) {
-                            edge_count += 1;
-                        }
+        // Link assets directly to impact only when that specific asset has no
+        // correlated privilege hop, so unrelated privileges elsewhere in the
+        // graph do not suppress a valid asset -> impact edge.
+        for asset_id in &assets {
+            if assets_with_privilege.contains(asset_id) {
+                continue;
+            }
+            for impact_id in &impacts {
+                let Some(asset) = graph.get_node(asset_id) else {
+                    continue;
+                };
+                let Some(impact) = graph.get_node(impact_id) else {
+                    continue;
+                };
+                let evidence = flow_evidence(asset, impact)
+                    .or_else(|| shared_location_evidence(asset, impact))
+                    .or_else(|| shared_file_evidence(asset, impact))
+                    .or_else(|| metadata_evidence(asset, impact));
+                if let Some(evidence) = evidence {
+                    if Self::add_edge_if_missing(
+                        graph,
+                        asset_id,
+                        impact_id,
+                        EdgeKind::ResultsIn,
+                        "Results in critical impact",
+                        evidence,
+                    ) {
+                        edge_count += 1;
                     }
                 }
             }
-        } else {
-            for privilege_id in &privileges {
-                for impact_id in &impacts {
-                    let Some(privilege) = graph.get_node(privilege_id) else {
-                        continue;
-                    };
-                    let Some(impact) = graph.get_node(impact_id) else {
-                        continue;
-                    };
-                    let evidence = flow_evidence(privilege, impact)
-                        .or_else(|| shared_location_evidence(privilege, impact))
-                        .or_else(|| shared_file_evidence(privilege, impact))
-                        .or_else(|| metadata_evidence(privilege, impact));
-                    if let Some(evidence) = evidence {
-                        if Self::add_edge_if_missing(
-                            graph,
-                            privilege_id,
-                            impact_id,
-                            EdgeKind::ResultsIn,
-                            "Results in critical impact",
-                            evidence,
-                        ) {
-                            edge_count += 1;
-                        }
+        }
+
+        for privilege_id in &privileges {
+            for impact_id in &impacts {
+                let Some(privilege) = graph.get_node(privilege_id) else {
+                    continue;
+                };
+                let Some(impact) = graph.get_node(impact_id) else {
+                    continue;
+                };
+                let evidence = flow_evidence(privilege, impact)
+                    .or_else(|| shared_location_evidence(privilege, impact))
+                    .or_else(|| shared_file_evidence(privilege, impact))
+                    .or_else(|| metadata_evidence(privilege, impact));
+                if let Some(evidence) = evidence {
+                    if Self::add_edge_if_missing(
+                        graph,
+                        privilege_id,
+                        impact_id,
+                        EdgeKind::ResultsIn,
+                        "Results in critical impact",
+                        evidence,
+                    ) {
+                        edge_count += 1;
                     }
                 }
             }

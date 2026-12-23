@@ -56,12 +56,18 @@ impl SuppressionMap {
 
         for (idx, line) in content.lines().enumerate() {
             let line_num = idx + 1; // 1-based line number
-            for comment in scan_comments(line, &mut lexer) {
+            for (comment, is_standalone) in scan_comments(line, &mut lexer) {
                 if let Some(rules) = parse_directive(&comment) {
-                    // The suppression applies to:
-                    // 1. The line containing the comment (e.g. inline comments)
-                    // 2. The next line (e.g. comments preceding the vulnerable code statement)
-                    for &target_line in &[line_num, line_num + 1] {
+                    // Standalone comment lines apply to both the comment line and
+                    // the immediately following line. Trailing inline comments apply
+                    // only to their own line so they cannot accidentally suppress
+                    // an unrelated statement on the next line.
+                    let target_lines: &[usize] = if is_standalone {
+                        &[line_num, line_num + 1]
+                    } else {
+                        &[line_num]
+                    };
+                    for &target_line in target_lines {
                         let entry = map.entry(target_line).or_default();
                         for rule in &rules {
                             entry.insert(rule.to_ascii_uppercase());
@@ -129,24 +135,24 @@ struct LexerState {
     quote: Option<QuoteKind>,
 }
 
-/// Extracts comment text from a single line while tracking multi-line block
-/// comments and strings. The scanner is deliberately language-agnostic but
-/// conservative: a marker only counts when it is outside a quoted string.
-fn scan_comments(line: &str, state: &mut LexerState) -> Vec<String> {
+/// Extracts `(comment_text, is_standalone)` tuples from a single line while
+/// tracking multi-line block comments and strings.
+fn scan_comments(line: &str, state: &mut LexerState) -> Vec<(String, bool)> {
     let mut comments = Vec::new();
     let mut idx = 0;
 
     while idx < line.len() {
         if let Some(end) = state.block_end {
+            let standalone = line[..idx].trim().is_empty();
             if let Some(offset) = line[idx..].find(end) {
                 let content = &line[idx..idx + offset];
                 if !content.is_empty() {
-                    comments.push(content.to_string());
+                    comments.push((content.to_string(), standalone));
                 }
                 idx += offset + end.len();
                 state.block_end = None;
             } else {
-                comments.push(line[idx..].to_string());
+                comments.push((line[idx..].to_string(), standalone));
                 break;
             }
             continue;
@@ -170,21 +176,47 @@ fn scan_comments(line: &str, state: &mut LexerState) -> Vec<String> {
 
         let rest = &line[idx..];
         if rest.starts_with("//") && !is_url_slashes(line, idx) {
-            comments.push(rest[2..].to_string());
+            let standalone = line[..idx].trim().is_empty();
+            comments.push((rest[2..].to_string(), standalone));
             break;
         }
         if rest.starts_with("/*") {
+            let block_standalone = line[..idx].trim().is_empty();
             state.block_end = Some("*/");
             idx += 2;
+            if let Some(offset) = line[idx..].find("*/") {
+                let content = &line[idx..idx + offset];
+                if !content.is_empty() {
+                    comments.push((content.to_string(), block_standalone));
+                }
+                idx += offset + 2;
+                state.block_end = None;
+            } else {
+                comments.push((line[idx..].to_string(), block_standalone));
+                break;
+            }
             continue;
         }
         if rest.starts_with("<!--") {
+            let block_standalone = line[..idx].trim().is_empty();
             state.block_end = Some("-->");
             idx += 4;
+            if let Some(offset) = line[idx..].find("-->") {
+                let content = &line[idx..idx + offset];
+                if !content.is_empty() {
+                    comments.push((content.to_string(), block_standalone));
+                }
+                idx += offset + 3;
+                state.block_end = None;
+            } else {
+                comments.push((line[idx..].to_string(), block_standalone));
+                break;
+            }
             continue;
         }
         if rest.starts_with('#') && is_hash_comment_start(line, idx) {
-            comments.push(rest[1..].to_string());
+            let standalone = line[..idx].trim().is_empty();
+            comments.push((rest[1..].to_string(), standalone));
             break;
         }
 
@@ -263,17 +295,32 @@ fn is_hash_comment_start(line: &str, idx: usize) -> bool {
         .is_none_or(|c| c.is_whitespace())
 }
 
-/// Parse a suppression directive from comment text.
+/// Parse a suppression directive anchored at the start of a comment.
 ///
-/// Returns `None` for a bare directive with no rule identifiers. Suppressing
-/// every rule must be explicit: `aegix:ignore ALL` or `aegix:ignore *`.
+/// Returns `None` for prose mentioning `aegix:ignore` mid-sentence or for a
+/// bare directive with no rule identifiers. Suppressing every rule must be
+/// explicit and unambiguous: `aegix:ignore ALL` or `aegix:ignore *` as the
+/// sole rule token (never picked up from trailing explanation text).
 fn parse_directive(comment: &str) -> Option<Vec<String>> {
-    let lower = comment.to_ascii_lowercase();
-    let start_idx = lower.find(DIRECTIVE)?;
-    let rest = &comment[start_idx + DIRECTIVE.len()..];
+    // Allow doc-comment prefixes like `///` or `/**` while anchoring the
+    // directive at the start of the comment body.
+    let anchored = comment
+        .trim_start()
+        .trim_start_matches(['/', '*'])
+        .trim_start();
+    let lower = anchored.to_ascii_lowercase();
+    if !lower.starts_with(DIRECTIVE) {
+        return None;
+    }
+    let after = &anchored[DIRECTIVE.len()..];
+    if let Some(first) = after.chars().next() {
+        if !(first == ':' || first == '=' || first.is_whitespace()) {
+            return None;
+        }
+    }
 
     // Strip leading colons or equals, e.g. aegix:ignore: CG-SQLI-001 or aegix:ignore=CG-SQLI-001
-    let trimmed = rest.trim_start_matches(|c: char| c == ':' || c == '=' || c.is_whitespace());
+    let trimmed = after.trim_start_matches(|c: char| c == ':' || c == '=' || c.is_whitespace());
 
     // Strip trailing comment terminators like */ or -->
     let cleaned = trimmed
@@ -286,34 +333,86 @@ fn parse_directive(comment: &str) -> Option<Vec<String>> {
         return None;
     }
 
-    // Isolate rules from optional reasons/explanations.
+    // Isolate rules from explicit reason separators.
     let lower_cleaned = cleaned.to_ascii_lowercase();
-    let rules_part = if let Some(idx) = cleaned.find("--") {
-        &cleaned[..idx]
-    } else if let Some(idx) = cleaned.find("//") {
-        &cleaned[..idx]
-    } else if let Some(idx) = cleaned.find('#') {
-        &cleaned[..idx]
-    } else if let Some(idx) = lower_cleaned.find("reason:") {
-        &cleaned[..idx]
-    } else if let Some(idx) = lower_cleaned.find("because:") {
-        &cleaned[..idx]
-    } else {
-        cleaned
-    };
+    let rules_part = [
+        cleaned.find("--"),
+        cleaned.find("//"),
+        cleaned.find('#'),
+        lower_cleaned.find("reason:"),
+        lower_cleaned.find("because:"),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .map_or(cleaned, |idx| &cleaned[..idx]);
 
-    let rules: Vec<String> = rules_part
-        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
-        .map(str::trim)
-        .filter(|token| !token.is_empty())
-        .map(ToString::to_string)
-        .collect();
+    let mut rules = Vec::new();
+    let mut expect_more_after_sep = false;
+
+    for raw_piece in rules_part.split_whitespace() {
+        let has_trailing_sep = raw_piece.ends_with(',') || raw_piece.ends_with(';');
+        for token in raw_piece
+            .split([',', ';'])
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            if is_wildcard_token(token) {
+                // Wildcard suppression is valid only as the sole directive token
+                // so prose like "CG-SQLI-001 all cases reviewed" cannot silence all rules.
+                if rules.is_empty() {
+                    let next_non_empty = rules_part
+                        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                        .filter(|t| !t.is_empty())
+                        .count();
+                    if next_non_empty == 1 {
+                        return Some(vec![token.to_string()]);
+                    }
+                }
+                return if rules.is_empty() { None } else { Some(rules) };
+            }
+
+            if is_rule_id_token(token) {
+                rules.push(token.to_string());
+                expect_more_after_sep = has_trailing_sep;
+            } else if expect_more_after_sep || rules.is_empty() {
+                return if rules.is_empty() { None } else { Some(rules) };
+            } else {
+                // First non-rule word after valid rule ID(s) begins reason prose.
+                return Some(rules);
+            }
+        }
+    }
 
     if rules.is_empty() {
         None
     } else {
         Some(rules)
     }
+}
+
+fn is_wildcard_token(token: &str) -> bool {
+    token == "*" || token.eq_ignore_ascii_case("ALL")
+}
+
+fn is_rule_id_token(token: &str) -> bool {
+    if token.is_empty()
+        || !token
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric())
+    {
+        return false;
+    }
+    let valid_chars = token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    // Require a rule-like separator or digit so ordinary English prose words
+    // ("cases", "for", "verified") are never misread as rule identifiers.
+    let looks_like_id = token
+        .chars()
+        .any(|c| c.is_ascii_digit() || matches!(c, '-' | '_'));
+    valid_chars && looks_like_id
 }
 
 #[cfg(test)]
@@ -412,5 +511,27 @@ let query = format!("SELECT * FROM users WHERE id = {}", id);
         let code = r#"let sig = "{ // aegix:ignore CG-SQLI-001 }";"#;
         let map = SuppressionMap::parse(code);
         assert!(!map.is_suppressed(1, "CG-SQLI-001"));
+    }
+
+    #[test]
+    fn test_inline_comment_does_not_suppress_next_line() {
+        let code = "danger(); // aegix:ignore CG-SQLI-001\nother_danger();\n";
+        let map = SuppressionMap::parse(code);
+        assert!(map.is_suppressed(1, "CG-SQLI-001"));
+        assert!(!map.is_suppressed(2, "CG-SQLI-001"));
+    }
+
+    #[test]
+    fn test_prose_mention_and_prose_all_do_not_bypass_rules() {
+        let mention = SuppressionMap::parse("// do not use aegix:ignore CG-SQLI-001");
+        assert!(!mention.is_suppressed(1, "CG-SQLI-001"));
+
+        let prose_all =
+            SuppressionMap::parse("// aegix:ignore CG-SQLI-001 all cases manually verified");
+        assert!(prose_all.is_suppressed(1, "CG-SQLI-001"));
+        assert!(!prose_all.is_suppressed(1, "CG-CMDI-001"));
+
+        let wildcard_with_prose = SuppressionMap::parse("// aegix:ignore all tests reviewed");
+        assert!(!wildcard_with_prose.is_suppressed(1, "CG-SQLI-001"));
     }
 }

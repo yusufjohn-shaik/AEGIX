@@ -14,8 +14,8 @@ fn sample_report() -> RiskPrioritizationReport {
         workspace_packages: 12,
         analyzed_nodes: 8,
         findings: vec![PrioritizedFinding {
-            id: "RUSTSEC-2020-0071:chrono@0.4.19".to_string(),
-            rule_id: "RUSTSEC-2020-0071".to_string(),
+            id: "RUSTSEC-2020-0159:chrono@0.4.19".to_string(),
+            rule_id: "RUSTSEC-2020-0159".to_string(),
             package_or_target: "chrono".to_string(),
             version: Some("0.4.19".to_string()),
             file_path: Some("Cargo.lock".to_string()),
@@ -80,7 +80,7 @@ fn test_sarif_exporter_properties_and_code_flows() {
     let sarif: SarifLog = serde_json::from_str(&sarif_str).expect("valid SARIF v2.1.0");
     assert_eq!(sarif.runs.len(), 1);
     let res = &sarif.runs[0].results[0];
-    assert_eq!(res.rule_id, "RUSTSEC-2020-0071");
+    assert_eq!(res.rule_id, "RUSTSEC-2020-0159");
     assert_eq!(res.level, SarifLevel::Error);
     assert_eq!(res.code_flows.len(), 1);
     assert_eq!(res.code_flows[0].thread_flows[0].locations.len(), 2);

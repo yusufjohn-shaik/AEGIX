@@ -1,15 +1,19 @@
-use crate::checks::{check_active_reflection, check_security_headers, check_sensitive_exposures};
+use crate::checks::{
+    check_active_reflection_with_headers, check_security_headers,
+    check_sensitive_exposures_with_headers,
+};
 use crate::client::{DastClient, DEFAULT_TIMEOUT_MS};
 use crate::error::DastError;
 use crate::models::{DastAuditReport, DastFinding, DastTarget, FindingSeverity};
-use crate::nuclei::run_supervised_nuclei;
-use crate::rules::{evaluate_rules, get_embedded_rules};
+use crate::nuclei::run_supervised_nuclei_with_options;
+use crate::rules::{evaluate_rules_with_headers, get_embedded_rules};
 use crate::traits::DastScanner;
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
 use aegix_net::ScopeGate;
 use async_trait::async_trait;
 use reqwest::Method;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Semaphore;
 
 pub struct DastEngine {
@@ -93,6 +97,12 @@ impl DastEngine {
 
             let loc_uri = format!("{}{}", target_url.trim_end_matches('/'), finding.endpoint);
             result.add_location(loc_uri, 1, None, None, None);
+            result.properties = Some(serde_json::json!({
+                "ruleName": finding.title,
+                "remediation": finding.remediation,
+                "targetAsset": target_url,
+                "endpoint": finding.endpoint,
+            }));
             result.compute_deterministic_fingerprint();
 
             if let Some(ref mut map) = result.partial_fingerprints {
@@ -139,37 +149,66 @@ impl DastScanner for DastEngine {
             Err(e) => return Err(e),
         }
 
+        // Compute inter-request pacing delay from configured max_rps.
+        let rate_delay = if self.max_rps > 0 {
+            Some(Duration::from_millis((1000 / self.max_rps as u64).max(1)))
+        } else {
+            None
+        };
+
         // Phase 2: Sensitive Endpoint Discovery
-        let semaphore = Arc::new(Semaphore::new(self.concurrency));
-        let exposure_findings =
-            check_sensitive_exposures(&client, &target.url, scope, semaphore.clone()).await?;
+        let semaphore = Arc::new(Semaphore::new(self.concurrency.max(1)));
+        let exposure_findings = check_sensitive_exposures_with_headers(
+            &client,
+            &target.url,
+            &target.headers,
+            scope,
+            semaphore.clone(),
+            rate_delay,
+        )
+        .await?;
         tested_count += 5; // 5 sensitive paths probed
         findings.extend(exposure_findings);
 
         // Phase 3: Active Parameter Reflection Probes
-        let reflection_findings = check_active_reflection(&client, &target.url, scope).await?;
+        let reflection_findings = check_active_reflection_with_headers(
+            &client,
+            &target.url,
+            &target.headers,
+            scope,
+            rate_delay,
+        )
+        .await?;
         tested_count += 6; // parameters tested
         findings.extend(reflection_findings);
 
         // Phase 4: Declarative Rules Evaluation
         let embedded_rules = get_embedded_rules();
         tested_count += embedded_rules.len();
-        let rule_findings = evaluate_rules(&client, &target.url, &embedded_rules, scope).await?;
+        let rule_findings = evaluate_rules_with_headers(
+            &client,
+            &target.url,
+            &embedded_rules,
+            &target.headers,
+            scope,
+            rate_delay,
+        )
+        .await?;
         findings.extend(rule_findings);
 
-        // Optional External Supervised Nuclei Runner
+        // Optional External Supervised Nuclei Runner (surface errors instead of swallowing them)
         if self.use_nuclei {
-            if let Ok(nuclei_findings) = run_supervised_nuclei(
+            let nuclei_findings = run_supervised_nuclei_with_options(
                 &target.url,
                 scope,
                 self.process_timeout_secs,
                 self.max_output_bytes,
+                self.max_rps,
+                &target.headers,
             )
-            .await
-            {
-                tested_count += nuclei_findings.len();
-                findings.extend(nuclei_findings);
-            }
+            .await?;
+            tested_count += nuclei_findings.len();
+            findings.extend(nuclei_findings);
         }
 
         // Phase 5: SARIF Synthesis

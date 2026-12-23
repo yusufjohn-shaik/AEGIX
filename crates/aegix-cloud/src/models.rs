@@ -50,18 +50,51 @@ impl StringOrVec {
         }
     }
 
-    /// Checks if any item matches the wildcard pattern or exact string.
+    /// Checks if any item matches the wildcard pattern or exact string (case-insensitive).
+    ///
+    /// Supports AWS IAM `*` (zero or more chars, including `*:*` matching any action)
+    /// and `?` (single char) wildcards.
     pub fn matches_pattern(&self, pattern: &str) -> bool {
-        self.as_slice_strings().iter().any(|val| {
-            if *val == "*" || *val == pattern {
-                true
-            } else if let Some(prefix) = val.strip_suffix('*') {
-                pattern.starts_with(prefix)
-            } else {
-                false
-            }
-        })
+        self.as_slice_strings()
+            .iter()
+            .any(|val| iam_wildcard_match(val, pattern))
     }
+}
+
+/// Case-insensitive IAM wildcard matcher supporting `*` and `?`.
+///
+/// Treats `*:*` equivalently to `*` so `"Action": "*:*"` matches all actions.
+fn iam_wildcard_match(pattern: &str, candidate: &str) -> bool {
+    let pattern = if pattern == "*:*" { "*" } else { pattern };
+    let p: Vec<u8> = pattern.bytes().map(|b| b.to_ascii_lowercase()).collect();
+    let c: Vec<u8> = candidate.bytes().map(|b| b.to_ascii_lowercase()).collect();
+
+    let (mut pi, mut ci) = (0usize, 0usize);
+    let mut star_idx: Option<usize> = None;
+    let mut match_idx = 0usize;
+
+    while ci < c.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == c[ci]) {
+            pi += 1;
+            ci += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star_idx = Some(pi);
+            match_idx = ci;
+            pi += 1;
+        } else if let Some(si) = star_idx {
+            pi = si + 1;
+            match_idx += 1;
+            ci = match_idx;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+
+    pi == p.len()
 }
 
 /// Representation of AWS IAM Principal duality (Wildcard "*" vs. Structured Object).
@@ -104,6 +137,8 @@ pub struct Statement {
     #[serde(default)]
     pub principal: Option<Principal>,
     #[serde(default)]
+    pub not_principal: Option<Principal>,
+    #[serde(default)]
     pub action: Option<StringOrVec>,
     #[serde(default)]
     pub not_action: Option<StringOrVec>,
@@ -117,34 +152,58 @@ pub struct Statement {
 
 impl Statement {
     /// Checks whether this statement grants the specified action.
+    ///
+    /// Evaluates `Action` case-insensitively with `*` / `*:*` / `?` wildcards and
+    /// treats `Allow` + `NotAction` as granting any action not matched by `NotAction`.
     pub fn allows_action(&self, target_action: &str) -> bool {
         if self.effect != StatementEffect::Allow {
             return false;
         }
         if let Some(ref action) = self.action {
             action.matches_pattern(target_action)
+        } else if let Some(ref not_action) = self.not_action {
+            // An Allow statement with NotAction grants every action outside the exclusion list.
+            !not_action.matches_pattern(target_action)
         } else {
             false
         }
     }
 
-    /// Checks whether this statement targets the wildcard resource ("*").
+    /// Checks whether this statement targets the wildcard resource (`"*"`) or uses `NotResource`.
     pub fn allows_wildcard_resource(&self) -> bool {
         if self.effect != StatementEffect::Allow {
             return false;
         }
+        if self.not_resource.is_some() {
+            return true;
+        }
         if let Some(ref res) = self.resource {
-            res.as_slice_strings().contains(&"*")
+            res.as_slice_strings()
+                .iter()
+                .any(|r| *r == "*" || *r == "*/*")
         } else {
             false
         }
+    }
+
+    /// Checks whether this statement effectively targets a public principal (`*` or `NotPrincipal`).
+    pub fn has_public_principal(&self) -> bool {
+        if self.effect != StatementEffect::Allow {
+            return false;
+        }
+        self.not_principal.is_some()
+            || self
+                .principal
+                .as_ref()
+                .is_some_and(Principal::is_public_wildcard)
     }
 
     /// Checks whether the statement contains conditions that actually narrow
     /// access. A non-empty `Condition` block is not proof of restriction:
     /// `{"StringLike": {"aws:PrincipalArn": "*"}}` matches every principal and
-    /// must not suppress a wildcard-grant finding. Unknown operators fail
-    /// closed (reported), and every condition key must be a real constraint.
+    /// `{"Bool": {"aws:MultiFactorAuthPresent": false}}` permits requests without
+    /// MFA. Unknown operators fail closed (reported), and every condition entry
+    /// must be a real constraint.
     pub fn has_restricting_conditions(&self) -> bool {
         let Some(cond) = self.condition.as_ref() else {
             return false;
@@ -163,8 +222,8 @@ impl Statement {
             if map.is_empty() {
                 return false;
             }
-            for value in map.values() {
-                if !condition_value_is_restricting(value) {
+            for (key, value) in map {
+                if !condition_entry_is_restricting(operator, key, value) {
                     return false;
                 }
             }
@@ -209,15 +268,49 @@ fn is_known_condition_operator(operator: &str) -> bool {
     )
 }
 
-/// Returns true only when a condition value genuinely narrows the match.
-fn condition_value_is_restricting(value: &serde_json::Value) -> bool {
+/// Returns true only when a condition entry genuinely narrows access.
+fn condition_entry_is_restricting(operator: &str, key: &str, value: &serde_json::Value) -> bool {
+    if let serde_json::Value::Array(values) = value {
+        return !values.is_empty()
+            && values
+                .iter()
+                .all(|v| condition_entry_is_restricting(operator, key, v));
+    }
+
+    let as_bool = match value {
+        serde_json::Value::Bool(b) => Some(*b),
+        serde_json::Value::String(s) if s.eq_ignore_ascii_case("true") => Some(true),
+        serde_json::Value::String(s) if s.eq_ignore_ascii_case("false") => Some(false),
+        _ => None,
+    };
+
+    if operator == "Bool" {
+        let key_lower = key.to_ascii_lowercase();
+        let security_true_key = matches!(
+            key_lower.as_str(),
+            "aws:multifactorauthpresent"
+                | "aws:securetransport"
+                | "aws:principalisawsservice"
+                | "aws:viaawsservice"
+        );
+        if security_true_key && as_bool == Some(false) {
+            return false;
+        }
+        return as_bool.is_some();
+    }
+
+    if operator == "Null" {
+        // `{"Null": {"key": true}}` matches when the key is absent (fail closed).
+        return as_bool == Some(false);
+    }
+
     match value {
         serde_json::Value::String(text) => {
             let trimmed = text.trim();
-            !trimmed.is_empty() && !trimmed.chars().all(|c| c == '*' || c.is_whitespace())
-        }
-        serde_json::Value::Array(values) => {
-            !values.is_empty() && values.iter().all(condition_value_is_restricting)
+            !trimmed.is_empty()
+                && !trimmed
+                    .chars()
+                    .all(|c| c == '*' || c == '?' || c == ':' || c.is_whitespace())
         }
         serde_json::Value::Bool(_) | serde_json::Value::Number(_) => true,
         _ => false,
@@ -386,5 +479,65 @@ mod p1_condition_tests {
             "StringEquals": { "aws:PrincipalAccount": [] }
         }));
         assert!(!empty_array.has_restricting_conditions());
+    }
+
+    #[test]
+    fn bool_false_on_security_key_and_null_true_do_not_restrict() {
+        let no_mfa = statement(serde_json::json!({
+            "Bool": { "aws:MultiFactorAuthPresent": false }
+        }));
+        assert!(!no_mfa.has_restricting_conditions());
+
+        let insecure_transport = statement(serde_json::json!({
+            "Bool": { "aws:SecureTransport": "false" }
+        }));
+        assert!(!insecure_transport.has_restricting_conditions());
+
+        let mfa_required = statement(serde_json::json!({
+            "Bool": { "aws:MultiFactorAuthPresent": true }
+        }));
+        assert!(mfa_required.has_restricting_conditions());
+
+        let null_absent = statement(serde_json::json!({
+            "Null": { "aws:MultiFactorAuthPresent": true }
+        }));
+        assert!(!null_absent.has_restricting_conditions());
+
+        let null_present = statement(serde_json::json!({
+            "Null": { "aws:MultiFactorAuthPresent": false }
+        }));
+        assert!(null_present.has_restricting_conditions());
+    }
+
+    #[test]
+    fn action_matching_handles_colon_wildcard_case_and_not_fields() {
+        let colon_star: Statement = serde_json::from_value(serde_json::json!({
+            "Effect": "Allow",
+            "Action": "*:*",
+            "Resource": "*"
+        }))
+        .unwrap();
+        assert!(colon_star.allows_action("*"));
+        assert!(colon_star.allows_action("IAM:PassRole"));
+
+        let case_stmt: Statement = serde_json::from_value(serde_json::json!({
+            "Effect": "Allow",
+            "Action": "IAM:pass*",
+            "Resource": "*"
+        }))
+        .unwrap();
+        assert!(case_stmt.allows_action("iam:PassRole"));
+
+        let not_stmt: Statement = serde_json::from_value(serde_json::json!({
+            "Effect": "Allow",
+            "NotAction": "s3:*",
+            "NotResource": "arn:aws:s3:::audit-logs/*",
+            "NotPrincipal": { "AWS": "arn:aws:iam::123456789012:root" }
+        }))
+        .unwrap();
+        assert!(not_stmt.allows_action("iam:CreateAccessKey"));
+        assert!(!not_stmt.allows_action("s3:GetObject"));
+        assert!(not_stmt.allows_wildcard_resource());
+        assert!(not_stmt.has_public_principal());
     }
 }

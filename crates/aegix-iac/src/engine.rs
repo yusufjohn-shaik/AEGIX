@@ -44,6 +44,35 @@ impl IacEngine {
         let mut findings = Vec::new();
         let mut total_resources = 0;
 
+        let mut global_encrypted_buckets: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut global_logging_buckets: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for doc in documents {
+            for res in &doc.resources {
+                if let IacResource::Terraform(tf) = res {
+                    let bucket_ref =
+                        tf.properties
+                            .get("bucket")
+                            .and_then(|v| v.as_str())
+                            .map(|s| {
+                                s.trim_start_matches("aws_s3_bucket.")
+                                    .trim_end_matches(".id")
+                                    .trim_end_matches(".bucket")
+                                    .to_string()
+                            });
+                    if let Some(b) = bucket_ref {
+                        if tf.resource_type == "aws_s3_bucket_server_side_encryption_configuration"
+                        {
+                            global_encrypted_buckets.insert(b);
+                        } else if tf.resource_type == "aws_s3_bucket_logging" {
+                            global_logging_buckets.insert(b);
+                        }
+                    }
+                }
+            }
+        }
+
         for doc in documents {
             let mut k8s_manifests = Vec::new();
             let mut tf_resources = Vec::new();
@@ -77,7 +106,19 @@ impl IacEngine {
                     &doc.file_path,
                     &doc.raw_content,
                 )?;
-                findings.extend(f);
+                findings.extend(f.into_iter().filter(|finding| {
+                    if finding.rule_id == "CG-IAC-008"
+                        && global_encrypted_buckets.contains(&finding.resource_id)
+                    {
+                        return false;
+                    }
+                    if finding.rule_id == "CG-IAC-010"
+                        && global_logging_buckets.contains(&finding.resource_id)
+                    {
+                        return false;
+                    }
+                    true
+                }));
             }
         }
 
@@ -158,6 +199,15 @@ impl IacEngine {
                 Some(finding.line),
                 Some(finding.column + 10),
             );
+            sarif_result.properties = Some(serde_json::json!({
+                "ruleName": finding.title,
+                "cwe": finding.cwe,
+                "cwes": [finding.cwe],
+                "resource_id": finding.resource_id,
+                "targetAsset": finding.resource_id,
+                "resourceType": finding.resource_type,
+                "remediation": finding.remediation,
+            }));
 
             let mut fp_map = HashMap::new();
             fp_map.insert("sha256/v1".to_string(), finding.fingerprint.clone());
@@ -309,8 +359,11 @@ impl IacScanner for IacEngine {
                     .to_ascii_lowercase();
                 let is_iac = ext == "yaml" || ext == "yml" || ext == "json" || ext == "tf";
                 if is_iac {
-                    let docs = IacParser::parse_file(p)?;
-                    all_docs.extend(docs);
+                    match IacParser::parse_file(p) {
+                        Ok(docs) => all_docs.extend(docs),
+                        Err(IacError::UnrecognizedFormat(_)) if ext == "json" => continue,
+                        Err(e) => return Err(e),
+                    }
                 }
             }
         } else if metadata.file_type().is_file() {

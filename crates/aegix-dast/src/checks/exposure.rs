@@ -107,7 +107,39 @@ pub async fn check_sensitive_exposures(
     scope: &ScopeGate,
     semaphore: Arc<Semaphore>,
 ) -> Result<Vec<DastFinding>, DastError> {
+    let empty_headers = std::collections::HashMap::new();
+    check_sensitive_exposures_with_headers(client, base_url, &empty_headers, scope, semaphore, None)
+        .await
+}
+
+pub async fn check_sensitive_exposures_with_headers(
+    client: &DastClient,
+    base_url: &Url,
+    headers: &std::collections::HashMap<String, String>,
+    scope: &ScopeGate,
+    semaphore: Arc<Semaphore>,
+    rate_delay: Option<std::time::Duration>,
+) -> Result<Vec<DastFinding>, DastError> {
     let mut findings = Vec::new();
+    let headers_opt = if headers.is_empty() {
+        None
+    } else {
+        Some(headers)
+    };
+
+    // Fetch a guaranteed-nonexistent path baseline to detect SPA soft-404 fallbacks.
+    let soft404_body: Option<Vec<u8>> =
+        if let Ok(canary_url) = base_url.join("/.aegix-nonexistent-soft404-probe-9b7e2f") {
+            match client
+                .send_request(Method::GET, &canary_url, headers_opt, scope)
+                .await
+            {
+                Ok((status, _, body)) if status.is_success() => Some(body),
+                _ => None,
+            }
+        } else {
+            None
+        };
 
     for check in SENSITIVE_PATHS {
         let _permit = semaphore
@@ -115,15 +147,24 @@ pub async fn check_sensitive_exposures(
             .await
             .map_err(|e| DastError::Subprocess(format!("Semaphore acquisition failed: {}", e)))?;
 
+        if let Some(delay) = rate_delay {
+            tokio::time::sleep(delay).await;
+        }
+
         let probe_url = match base_url.join(check.path) {
             Ok(u) => u,
             Err(_) => continue,
         };
 
         if let Ok((status, _headers, body)) = client
-            .send_request(Method::GET, &probe_url, None, scope)
+            .send_request(Method::GET, &probe_url, headers_opt, scope)
             .await
         {
+            if let Some(ref baseline) = soft404_body {
+                if &body == baseline {
+                    continue;
+                }
+            }
             if status.is_success() && (check.validator)(&body) {
                 let snippet = String::from_utf8_lossy(&body);
                 findings.push(DastFinding::new(

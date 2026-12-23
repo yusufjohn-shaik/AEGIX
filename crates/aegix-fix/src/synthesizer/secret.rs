@@ -16,7 +16,14 @@ pub fn synthesize_secret_patch(
     let indent = original_line.len() - original_line.trim_start().len();
     let indent_str = " ".repeat(indent);
 
-    let var_name = &taint.source_identifier;
+    let var_name = taint
+        .source_identifier
+        .trim()
+        .trim_start_matches("const ")
+        .trim_start_matches("let mut ")
+        .trim_start_matches("let ")
+        .trim_start_matches("var ")
+        .trim();
 
     let (replacement_line, req_imports) = match ast.language {
         SourceLanguage::Python => {

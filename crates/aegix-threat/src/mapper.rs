@@ -52,9 +52,10 @@ impl<'a> ThreatMapper<'a> {
             }
         }
 
-        // 2. Extract CVSS, Tri-Factor, and CWEs from properties bag if available
+        // 2. Extract CVSS, Tri-Factor, ruleName, and CWEs (plural `cwes` and singular `cwe`) from properties bag if available
         let mut cvss_score = None;
         let mut tri_factor_score = None;
+        let mut title = result.rule_id.clone();
 
         if let Some(props) = &result.properties {
             if let Some(c) = props.get("cvss").and_then(|v| v.as_f64()) {
@@ -62,6 +63,24 @@ impl<'a> ThreatMapper<'a> {
             }
             if let Some(tf) = props.get("triFactorScore").and_then(|v| v.as_f64()) {
                 tri_factor_score = Some(tf);
+            }
+            if let Some(name) = props.get("ruleName").and_then(|v| v.as_str()) {
+                if !name.trim().is_empty() {
+                    title = name.to_string();
+                }
+            }
+            if let Some(cwe_val) = props.get("cwe") {
+                if let Some(n) = cwe_val.as_u64() {
+                    cwe_ids.push(n as u32);
+                } else if let Some(s) = cwe_val.as_str() {
+                    for cap in re.captures_iter(s) {
+                        if let Some(m) = cap.get(1) {
+                            if let Ok(parsed) = m.as_str().parse::<u32>() {
+                                cwe_ids.push(parsed);
+                            }
+                        }
+                    }
+                }
             }
             if let Some(cwes_val) = props.get("cwes").and_then(|v| v.as_array()) {
                 for c in cwes_val {
@@ -122,7 +141,7 @@ impl<'a> ThreatMapper<'a> {
         ThreatFinding {
             id: format!("TF-{}", &fingerprint[..12.min(fingerprint.len())]),
             source_rule_id: result.rule_id.clone(),
-            title: result.rule_id.clone(),
+            title,
             description: result.message.text.clone(),
             severity: result.level,
             confidence,

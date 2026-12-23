@@ -118,6 +118,15 @@ impl CloudEngine {
                 SarifResult::new(&finding.rule_id, finding.severity, &finding.description);
             sarif_result.set_confidence(finding.confidence);
             sarif_result.add_location(finding.resource_id.clone(), 1, Some(1), None, None);
+            sarif_result.properties = Some(serde_json::json!({
+                "ruleName": finding.title,
+                "cwe": finding.cwe,
+                "cwes": [finding.cwe],
+                "resource_id": finding.resource_id,
+                "targetAsset": finding.resource_id,
+                "configurationPath": finding.configuration_path,
+                "remediation": finding.remediation,
+            }));
 
             let mut fp_map = HashMap::new();
             fp_map.insert("sha256/v1".to_string(), fingerprint);

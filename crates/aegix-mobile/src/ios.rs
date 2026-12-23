@@ -12,8 +12,9 @@ static AWS_KEY_REGEX: LazyLock<Regex> =
 static GOOGLE_API_KEY_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"AIza[0-9A-Za-z\-_]{35}"#).expect("valid regex"));
 
-static PRIVATE_KEY_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"-----BEGIN [A-Z ]+ PRIVATE KEY-----"#).expect("valid regex"));
+static PRIVATE_KEY_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"#).expect("valid regex")
+});
 
 static GENERIC_SECRET_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(?:secret|api_key|access_token|password|auth_token)\s*[:=]\s*["']([a-zA-Z0-9_\-\.]{24,})["']"#)
@@ -101,7 +102,11 @@ impl IosAuditor for DefaultIosAuditor {
                     rule_id: rule.as_str().to_string(),
                     title: rule.title().to_string(),
                     description: desc,
-                    severity: SarifLevel::Warning,
+                    severity: if self.release_mode {
+                        SarifLevel::Error
+                    } else {
+                        SarifLevel::Warning
+                    },
                     confidence: rule.confidence(),
                     cwe: rule.cwe(),
                     file_path: file_path.to_string(),
@@ -134,7 +139,11 @@ impl IosAuditor for DefaultIosAuditor {
                         rule_id: rule.as_str().to_string(),
                         title: rule.title().to_string(),
                         description: desc,
-                        severity: rule.severity(),
+                        severity: if self.release_mode {
+                            SarifLevel::Error
+                        } else {
+                            rule.severity()
+                        },
                         confidence: rule.confidence(),
                         cwe: rule.cwe(),
                         file_path: file_path.to_string(),
@@ -147,6 +156,44 @@ impl IosAuditor for DefaultIosAuditor {
                         ),
                         fingerprint: fp,
                     });
+                }
+
+                if let Some(min_tls) = exc.exception_minimum_tls_version.as_deref() {
+                    let lower_tls = min_tls.to_ascii_lowercase();
+                    if lower_tls == "tlsv1.0" || lower_tls == "tlsv1.1" {
+                        let rule = MobileRuleId::CgMob006;
+                        let location = format!(
+                            "/plist/dict/key[NSAppTransportSecurity]/dict/key[NSExceptionDomains]/dict/key[{}]/key[NSExceptionMinimumTLSVersion]",
+                            domain
+                        );
+                        let desc = format!(
+                            "Domain '{}' permits deprecated minimum TLS version '{}' via ATS exception.",
+                            domain, min_tls
+                        );
+                        let fp =
+                            Self::calculate_fingerprint(rule.as_str(), file_path, &location, &desc);
+                        findings.push(MobileFinding {
+                            rule_id: rule.as_str().to_string(),
+                            title: rule.title().to_string(),
+                            description: desc,
+                            severity: if self.release_mode {
+                                SarifLevel::Error
+                            } else {
+                                SarifLevel::Warning
+                            },
+                            confidence: rule.confidence(),
+                            cwe: rule.cwe(),
+                            file_path: file_path.to_string(),
+                            line: 1,
+                            column: 1,
+                            location_path: location,
+                            remediation: format!(
+                                "Upgrade minimum TLS version for domain '{}' to TLSv1.2 or TLSv1.3.",
+                                domain
+                            ),
+                            fingerprint: fp,
+                        });
+                    }
                 }
             }
         }

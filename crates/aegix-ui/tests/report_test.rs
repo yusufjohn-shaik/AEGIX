@@ -207,3 +207,61 @@ fn test_html_report_escapes_untrusted_fields() {
         "rule IDs must be escaped in the findings table"
     );
 }
+
+#[test]
+fn test_engine_detection_compliance_and_no_fabricated_choke_points() {
+    let mut sarif = SarifLog::new("aegix-all", "1.1.1");
+
+    let mut iac = SarifResult::new("CG-IAC-001", SarifLevel::Error, "Privileged pod");
+    iac.properties = Some(serde_json::json!({ "cwe": 250, "cwes": [250] }));
+    sarif.add_result(iac);
+
+    let mut pipe = SarifResult::new("CG-PIPE-002", SarifLevel::Error, "Script injection");
+    pipe.properties = Some(serde_json::json!({ "cwe": 78 }));
+    sarif.add_result(pipe);
+
+    let mut sca = SarifResult::new("RUSTSEC-2023-0001", SarifLevel::Error, "Memory bug");
+    sca.properties = Some(serde_json::json!({ "cwe": 1395 }));
+    sarif.add_result(sca);
+
+    let mob = SarifResult::new("CG-MOB-004", SarifLevel::Warning, "Exported IPC");
+    sarif.add_result(mob);
+
+    let mut api = SarifResult::new("CG-API-001", SarifLevel::Error, "Missing auth");
+    api.properties = Some(serde_json::json!({ "cwe": 306 }));
+    sarif.add_result(api);
+
+    let report = DefaultMetricsAggregator::new()
+        .aggregate_sarif(&sarif, "polyglot")
+        .expect("aggregation succeeds");
+
+    for expected in [
+        "IaC Security",
+        "CI/CD Pipeline",
+        "SCA",
+        "Mobile App",
+        "API Contract",
+    ] {
+        assert!(
+            report.engine_breakdown.iter().any(|e| e.engine == expected),
+            "missing engine {expected} in {:?}",
+            report.engine_breakdown
+        );
+    }
+    // No choke-point property set -> must be 0, never fabricated from critical/2.
+    assert_eq!(report.attack_choke_points, 0);
+
+    // Compliance counts reflect matching findings, not blanket severity buckets.
+    let owasp_a03 = report
+        .compliance
+        .iter()
+        .find(|c| c.requirement.contains("A03:2021"))
+        .unwrap();
+    assert_eq!(owasp_a03.finding_count, 1); // CG-PIPE-002 (CWE-78)
+    let cis = report
+        .compliance
+        .iter()
+        .find(|c| c.framework == "CIS Benchmarks")
+        .unwrap();
+    assert_eq!(cis.finding_count, 2); // CG-IAC-001 + CG-PIPE-002
+}

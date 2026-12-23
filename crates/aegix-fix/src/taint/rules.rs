@@ -58,7 +58,7 @@ pub static PATH_TRAVERSAL_RULE: TaintRule = TaintRule {
     name: "CG-PATH-001",
     source_indicators: &["request.", "req.", "file", "path", "filename"],
     sink_indicators: &[
-        "open(",
+        "open",
         "fs.readFile",
         "os.Open",
         "os.ReadFile",

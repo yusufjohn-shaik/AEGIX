@@ -136,7 +136,7 @@ impl SlsaAuditor for DefaultSlsaAuditor {
             let is_untrusted = if !trusted_builders.is_empty() {
                 !trusted_builders
                     .iter()
-                    .any(|tb| builder_id.contains(tb) || tb == "*")
+                    .any(|tb| builder_matches_trusted(builder_id, tb))
             } else {
                 // Default heuristic: flag empty, local, or placeholder builder IDs
                 builder_id.is_empty()
@@ -178,12 +178,11 @@ impl SlsaAuditor for DefaultSlsaAuditor {
         // --------------------------------------------------------------------
         let materials = statement.predicate.materials();
         if let Some(expected_repo) = expected_source_repo {
-            let clean_expected = expected_repo.trim().to_ascii_lowercase();
             let has_matching_source = materials
                 .iter()
-                .any(|(uri, _)| uri.to_ascii_lowercase().contains(&clean_expected));
+                .any(|(uri, _)| material_matches_repo(uri, expected_repo));
 
-            if !materials.is_empty() && !has_matching_source {
+            if materials.is_empty() || !has_matching_source {
                 let (line, col) = PipelineParser::calculate_line_hint(raw_content, "materials");
                 findings.push(Self::build_finding(
                     PipelineRuleId::CgPipe010,
@@ -192,7 +191,7 @@ impl SlsaAuditor for DefaultSlsaAuditor {
                     col,
                     "/predicate/materials",
                     format!(
-                        "SLSA materials do not include expected source repository '{}'.",
+                        "SLSA materials do not match expected source repository '{}'.",
                         expected_repo
                     ),
                     "Verify that the build attestation originated from the official source repository.".to_string(),
@@ -202,6 +201,49 @@ impl SlsaAuditor for DefaultSlsaAuditor {
 
         Ok(findings)
     }
+}
+
+/// Match a SLSA builder URI against a trusted builder identity without substring spoofing.
+///
+/// Allows exact matches or a trusted prefix bounded by `/` or `@`
+/// (for example `https://github.com/slsa-framework/slsa-github-generator` matches
+/// `.../slsa-github-generator/.github/workflows/...` but never `https://evil.test/?x=...`).
+fn builder_matches_trusted(builder_id: &str, trusted: &str) -> bool {
+    let builder = builder_id.trim();
+    let trusted = trusted.trim().trim_end_matches('/');
+    if builder.is_empty() || trusted.is_empty() || trusted == "*" {
+        return false;
+    }
+    if builder.eq_ignore_ascii_case(trusted) {
+        return true;
+    }
+    let builder_lower = builder.to_ascii_lowercase();
+    let trusted_lower = trusted.to_ascii_lowercase();
+    builder_lower
+        .strip_prefix(&trusted_lower)
+        .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('@'))
+}
+
+/// Normalize a source repository URI for exact repo comparison.
+fn normalize_repo_uri(uri: &str) -> String {
+    let s = uri.trim();
+    let s = s
+        .strip_prefix("git+")
+        .or_else(|| s.strip_prefix("GIT+"))
+        .unwrap_or(s);
+    let s = s.split_once('@').map(|(base, _)| base).unwrap_or(s);
+    let s = s.split_once('#').map(|(base, _)| base).unwrap_or(s);
+    let s = s.trim_end_matches('/');
+    let s = s
+        .strip_suffix(".git")
+        .or_else(|| s.strip_suffix(".GIT"))
+        .unwrap_or(s);
+    s.to_ascii_lowercase()
+}
+
+fn material_matches_repo(material_uri: &str, expected_repo: &str) -> bool {
+    let expected = normalize_repo_uri(expected_repo);
+    !expected.is_empty() && normalize_repo_uri(material_uri) == expected
 }
 
 impl DefaultSlsaAuditor {

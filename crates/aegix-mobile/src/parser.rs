@@ -12,6 +12,8 @@ use std::borrow::Cow;
 use std::io::{Cursor, Read};
 use std::path::Path;
 
+type ZipEntries = Vec<(String, Vec<u8>)>;
+
 /// Maximum allowed decompressed manifest entry size (10 MB).
 pub const MAX_MANIFEST_SIZE: usize = 10 * 1024 * 1024;
 
@@ -23,6 +25,12 @@ pub const MAX_ZIP_ENTRY_COMPRESSED: usize = 64 * 1024 * 1024;
 
 /// Maximum total decompressed bytes retained from one archive (64 MB).
 pub const MAX_ARCHIVE_EXTRACTED_TOTAL: usize = 64 * 1024 * 1024;
+
+/// Maximum total archive size buffered when reading the Central Directory (128 MB).
+pub const MAX_ARCHIVE_BYTES: usize = 128 * 1024 * 1024;
+
+/// Maximum compression ratio permitted when inflating an archive entry (> 1 KiB).
+const MAX_DECOMPRESSION_RATIO: usize = 100;
 
 /// Maximum number of strings accepted from an AXML string pool.
 pub const MAX_AXML_STRING_COUNT: usize = 100_000;
@@ -42,6 +50,19 @@ pub const ATTR_DATA_EXTRACTION_RULES: u32 = 0x01010667;
 pub const ATTR_NETWORK_SECURITY_CONFIG: u32 = 0x0101052b;
 
 /// Ingestion parser for mobile packages (APK/IPA), manifests, and configuration files.
+/// Decode one Android AXML UTF-8 string pool length prefix (1 or 2 bytes).
+fn read_axml_utf8_len(chunk: &[u8], pos: &mut usize) -> Option<usize> {
+    let first = *chunk.get(*pos)? as usize;
+    *pos += 1;
+    if (first & 0x80) != 0 {
+        let second = *chunk.get(*pos)? as usize;
+        *pos += 1;
+        Some(((first & 0x7F) << 8) | second)
+    } else {
+        Some(first)
+    }
+}
+
 /// Find a byte substring using a bounded window scan.
 fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {
@@ -292,19 +313,297 @@ impl MobileParser {
         Ok(documents)
     }
 
-    /// Extract targeted files from a ZIP stream sequentially.
-    /// Safely skips non-matching entries and protects against zip bombs.
+    /// Extract targeted files from a ZIP archive using its Central Directory
+    /// (supporting bit-3 data descriptors and ZIP64 sizes), with a fallback to
+    /// sequential Local File Header scanning for synthetic streams without an EOCD.
     pub fn extract_targeted_zip_entries(
         reader: &mut (dyn Read + Send),
         match_suffixes: &[&str],
     ) -> Result<Vec<(String, Vec<u8>)>, MobileError> {
+        let mut archive = Vec::new();
+        reader
+            .take((MAX_ARCHIVE_BYTES + 1) as u64)
+            .read_to_end(&mut archive)?;
+        if archive.len() > MAX_ARCHIVE_BYTES {
+            return Err(MobileError::ZipArchive(format!(
+                "Archive exceeds the {} byte size limit",
+                MAX_ARCHIVE_BYTES
+            )));
+        }
+
+        if let Some(entries) = Self::extract_from_central_directory(&archive, match_suffixes)? {
+            return Ok(entries);
+        }
+
+        Self::extract_from_local_headers(&archive, match_suffixes)
+    }
+
+    fn extract_from_central_directory(
+        archive: &[u8],
+        match_suffixes: &[&str],
+    ) -> Result<Option<ZipEntries>, MobileError> {
+        const EOCD_SIG: &[u8; 4] = b"PK\x05\x06";
+        const ZIP64_LOC_SIG: &[u8; 4] = b"PK\x06\x07";
+        const ZIP64_EOCD_SIG: &[u8; 4] = b"PK\x06\x06";
+        const CD_SIG: &[u8; 4] = b"PK\x01\x02";
+        const LFH_SIG: &[u8; 4] = b"PK\x03\x04";
+
+        if archive.len() < 22 {
+            return Ok(None);
+        }
+        let search_start = archive.len().saturating_sub(22 + 65_535);
+        let Some(rel_eocd) = archive[search_start..]
+            .windows(4)
+            .rposition(|w| w == EOCD_SIG)
+        else {
+            return Ok(None);
+        };
+        let eocd_off = search_start + rel_eocd;
+        if eocd_off + 22 > archive.len() {
+            return Ok(None);
+        }
+
+        let mut total_entries =
+            u16::from_le_bytes([archive[eocd_off + 10], archive[eocd_off + 11]]) as u64;
+        let mut cd_size = u32::from_le_bytes([
+            archive[eocd_off + 12],
+            archive[eocd_off + 13],
+            archive[eocd_off + 14],
+            archive[eocd_off + 15],
+        ]) as u64;
+        let mut cd_offset = u32::from_le_bytes([
+            archive[eocd_off + 16],
+            archive[eocd_off + 17],
+            archive[eocd_off + 18],
+            archive[eocd_off + 19],
+        ]) as u64;
+
+        // Check ZIP64 locator immediately preceding classic EOCD.
+        if (total_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_offset == 0xFFFF_FFFF)
+            && eocd_off >= 20
+            && &archive[eocd_off - 20..eocd_off - 16] == ZIP64_LOC_SIG
+        {
+            let z64_off = u64::from_le_bytes([
+                archive[eocd_off - 12],
+                archive[eocd_off - 11],
+                archive[eocd_off - 10],
+                archive[eocd_off - 9],
+                archive[eocd_off - 8],
+                archive[eocd_off - 7],
+                archive[eocd_off - 6],
+                archive[eocd_off - 5],
+            ]) as usize;
+            if z64_off + 56 <= archive.len() && &archive[z64_off..z64_off + 4] == ZIP64_EOCD_SIG {
+                total_entries =
+                    u64::from_le_bytes(archive[z64_off + 32..z64_off + 40].try_into().unwrap());
+                cd_size =
+                    u64::from_le_bytes(archive[z64_off + 40..z64_off + 48].try_into().unwrap());
+                cd_offset =
+                    u64::from_le_bytes(archive[z64_off + 48..z64_off + 56].try_into().unwrap());
+            }
+        }
+
+        if total_entries as usize > MAX_ZIP_ENTRIES {
+            return Err(MobileError::ZipArchive(format!(
+                "Archive declares more than {} entries; refusing to continue",
+                MAX_ZIP_ENTRIES
+            )));
+        }
+
+        let cd_start = cd_offset as usize;
+        let cd_end = cd_start
+            .checked_add(cd_size as usize)
+            .filter(|&end| end <= archive.len())
+            .ok_or_else(|| MobileError::ZipArchive("Invalid Central Directory bounds".into()))?;
+
+        let mut pos = cd_start;
+        let mut extracted = Vec::new();
+        let mut extracted_total = 0usize;
+
+        for _ in 0..total_entries {
+            if pos + 46 > cd_end || &archive[pos..pos + 4] != CD_SIG {
+                break;
+            }
+            let compression_method = u16::from_le_bytes([archive[pos + 10], archive[pos + 11]]);
+            let mut compressed_size = u32::from_le_bytes([
+                archive[pos + 20],
+                archive[pos + 21],
+                archive[pos + 22],
+                archive[pos + 23],
+            ]) as u64;
+            let mut uncompressed_size = u32::from_le_bytes([
+                archive[pos + 24],
+                archive[pos + 25],
+                archive[pos + 26],
+                archive[pos + 27],
+            ]) as u64;
+            let name_len = u16::from_le_bytes([archive[pos + 28], archive[pos + 29]]) as usize;
+            let extra_len = u16::from_le_bytes([archive[pos + 30], archive[pos + 31]]) as usize;
+            let comment_len = u16::from_le_bytes([archive[pos + 32], archive[pos + 33]]) as usize;
+            let mut local_header_off = u32::from_le_bytes([
+                archive[pos + 42],
+                archive[pos + 43],
+                archive[pos + 44],
+                archive[pos + 45],
+            ]) as u64;
+
+            let name_start = pos + 46;
+            let extra_start = name_start + name_len;
+            let next_pos = extra_start + extra_len + comment_len;
+            if next_pos > cd_end {
+                return Err(MobileError::ZipArchive(
+                    "Truncated Central Directory entry".into(),
+                ));
+            }
+            let file_name = String::from_utf8_lossy(&archive[name_start..extra_start]).to_string();
+
+            // Parse ZIP64 extended information extra field (header ID 0x0001).
+            let mut ex = extra_start;
+            while ex + 4 <= extra_start + extra_len {
+                let tag = u16::from_le_bytes([archive[ex], archive[ex + 1]]);
+                let sz = u16::from_le_bytes([archive[ex + 2], archive[ex + 3]]) as usize;
+                ex += 4;
+                if ex + sz > extra_start + extra_len {
+                    break;
+                }
+                if tag == 0x0001 {
+                    let mut z = ex;
+                    if uncompressed_size == 0xFFFF_FFFF && z + 8 <= ex + sz {
+                        uncompressed_size =
+                            u64::from_le_bytes(archive[z..z + 8].try_into().unwrap());
+                        z += 8;
+                    }
+                    if compressed_size == 0xFFFF_FFFF && z + 8 <= ex + sz {
+                        compressed_size = u64::from_le_bytes(archive[z..z + 8].try_into().unwrap());
+                        z += 8;
+                    }
+                    if local_header_off == 0xFFFF_FFFF && z + 8 <= ex + sz {
+                        local_header_off =
+                            u64::from_le_bytes(archive[z..z + 8].try_into().unwrap());
+                    }
+                }
+                ex += sz;
+            }
+            pos = next_pos;
+
+            let lower_name = file_name.to_ascii_lowercase();
+            if !match_suffixes.iter().any(|s| lower_name.ends_with(s)) {
+                continue;
+            }
+
+            if uncompressed_size > MAX_MANIFEST_SIZE as u64 {
+                return Err(MobileError::ManifestSizeLimitExceeded {
+                    size: uncompressed_size as usize,
+                    max_allowed: MAX_MANIFEST_SIZE,
+                });
+            }
+            if compressed_size > MAX_ZIP_ENTRY_COMPRESSED as u64 {
+                return Err(MobileError::ZipArchive(format!(
+                    "Entry '{}' declares a compressed size of {} bytes, exceeding the {} byte limit",
+                    file_name, compressed_size, MAX_ZIP_ENTRY_COMPRESSED
+                )));
+            }
+
+            let lfh = local_header_off as usize;
+            if lfh + 30 > archive.len() || &archive[lfh..lfh + 4] != LFH_SIG {
+                return Err(MobileError::ZipArchive(format!(
+                    "Invalid local file header for entry '{}'",
+                    file_name
+                )));
+            }
+            let lfh_name_len = u16::from_le_bytes([archive[lfh + 26], archive[lfh + 27]]) as usize;
+            let lfh_extra_len = u16::from_le_bytes([archive[lfh + 28], archive[lfh + 29]]) as usize;
+            let data_start = lfh + 30 + lfh_name_len + lfh_extra_len;
+            let data_end = data_start
+                .checked_add(compressed_size as usize)
+                .filter(|&end| end <= archive.len())
+                .ok_or_else(|| {
+                    MobileError::ZipArchive(format!(
+                        "Compressed payload out of bounds for entry '{}'",
+                        file_name
+                    ))
+                })?;
+
+            let decompressed = Self::decompress_zip_entry(
+                &file_name,
+                compression_method,
+                &archive[data_start..data_end],
+            )?;
+            extracted_total = extracted_total
+                .checked_add(decompressed.len())
+                .ok_or_else(|| MobileError::ZipArchive("Archive extracted size overflow".into()))?;
+            if extracted_total > MAX_ARCHIVE_EXTRACTED_TOTAL {
+                return Err(MobileError::ZipArchive(format!(
+                    "Archive extracted content exceeds the {} byte limit",
+                    MAX_ARCHIVE_EXTRACTED_TOTAL
+                )));
+            }
+            extracted.push((file_name, decompressed));
+        }
+
+        Ok(Some(extracted))
+    }
+
+    fn decompress_zip_entry(
+        file_name: &str,
+        compression_method: u16,
+        compressed_data: &[u8],
+    ) -> Result<Vec<u8>, MobileError> {
+        let out = match compression_method {
+            0 => {
+                if compressed_data.len() > MAX_MANIFEST_SIZE {
+                    return Err(MobileError::ManifestSizeLimitExceeded {
+                        size: compressed_data.len(),
+                        max_allowed: MAX_MANIFEST_SIZE,
+                    });
+                }
+                compressed_data.to_vec()
+            }
+            8 => {
+                let decoder = DeflateDecoder::new(Cursor::new(compressed_data));
+                let mut out = Vec::new();
+                let mut limited = decoder.take((MAX_MANIFEST_SIZE + 1) as u64);
+                limited
+                    .read_to_end(&mut out)
+                    .map_err(|e| MobileError::ZipArchive(e.to_string()))?;
+                if out.len() > MAX_MANIFEST_SIZE {
+                    return Err(MobileError::ManifestSizeLimitExceeded {
+                        size: out.len(),
+                        max_allowed: MAX_MANIFEST_SIZE,
+                    });
+                }
+                if out.len() > 1024
+                    && !compressed_data.is_empty()
+                    && out.len() / compressed_data.len() > MAX_DECOMPRESSION_RATIO
+                {
+                    return Err(MobileError::ZipArchive(format!(
+                        "Entry '{}' exceeds maximum decompression ratio ({MAX_DECOMPRESSION_RATIO}:1)",
+                        file_name
+                    )));
+                }
+                out
+            }
+            other => {
+                return Err(MobileError::ZipArchive(format!(
+                    "Unsupported compression method {} in entry '{}'",
+                    other, file_name
+                )))
+            }
+        };
+        Ok(out)
+    }
+
+    fn extract_from_local_headers(
+        archive: &[u8],
+        match_suffixes: &[&str],
+    ) -> Result<Vec<(String, Vec<u8>)>, MobileError> {
+        let mut reader = Cursor::new(archive);
         let mut extracted = Vec::new();
         let mut extracted_total = 0usize;
         let mut entries_seen = 0usize;
         let mut header_buf = [0u8; 30];
 
         loop {
-            // Read local file header signature
             match reader.read_exact(&mut header_buf) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
@@ -318,10 +617,7 @@ impl MobileParser {
                     MAX_ZIP_ENTRIES
                 )));
             }
-
-            // Check signature: 0x04034b50 (PK\x03\x04)
             if &header_buf[0..4] != b"PK\x03\x04" {
-                // Not a local file header; might be Central Directory header (0x02014b50) or end
                 break;
             }
 
@@ -345,7 +641,6 @@ impl MobileParser {
             reader.read_exact(&mut name_buf)?;
             let file_name = String::from_utf8_lossy(&name_buf).to_string();
 
-            // Skip extra field
             if extra_field_len > 0 {
                 let mut extra_buf = vec![0u8; extra_field_len];
                 reader.read_exact(&mut extra_buf)?;
@@ -361,44 +656,16 @@ impl MobileParser {
                         max_allowed: MAX_MANIFEST_SIZE,
                     });
                 }
-
-                // Never allocate from an attacker-declared 32-bit size. A 40-byte
-                // header can otherwise request a 4 GiB allocation.
                 if compressed_size > MAX_ZIP_ENTRY_COMPRESSED {
                     return Err(MobileError::ZipArchive(format!(
                         "Entry '{}' declares a compressed size of {} bytes, exceeding the {} byte limit",
                         file_name, compressed_size, MAX_ZIP_ENTRY_COMPRESSED
                     )));
                 }
-
                 let mut compressed_data = vec![0u8; compressed_size];
                 reader.read_exact(&mut compressed_data)?;
-
-                let decompressed = match compression_method {
-                    0 => compressed_data, // Stored
-                    8 => {
-                        let decoder = DeflateDecoder::new(Cursor::new(compressed_data));
-                        let mut out = Vec::new();
-                        let mut limited = decoder.take((MAX_MANIFEST_SIZE + 1) as u64);
-                        limited
-                            .read_to_end(&mut out)
-                            .map_err(|e| MobileError::ZipArchive(e.to_string()))?;
-                        if out.len() > MAX_MANIFEST_SIZE {
-                            return Err(MobileError::ManifestSizeLimitExceeded {
-                                size: out.len(),
-                                max_allowed: MAX_MANIFEST_SIZE,
-                            });
-                        }
-                        out
-                    }
-                    other => {
-                        return Err(MobileError::ZipArchive(format!(
-                            "Unsupported compression method {} in entry '{}'",
-                            other, file_name
-                        )))
-                    }
-                };
-
+                let decompressed =
+                    Self::decompress_zip_entry(&file_name, compression_method, &compressed_data)?;
                 extracted_total =
                     extracted_total
                         .checked_add(decompressed.len())
@@ -411,10 +678,8 @@ impl MobileParser {
                         MAX_ARCHIVE_EXTRACTED_TOTAL
                     )));
                 }
-
                 extracted.push((file_name, decompressed));
             } else {
-                // Skip payload without allocating it into memory
                 let mut skipped = 0;
                 let mut discard = [0u8; 8192];
                 while skipped < compressed_size {
@@ -474,9 +739,9 @@ impl MobileParser {
                         "application" => {
                             Self::parse_application_attributes(e, &mut manifest.application);
                         }
-                        "activity" | "service" | "receiver" | "provider" => {
+                        "activity" | "activity-alias" | "service" | "receiver" | "provider" => {
                             let ctype = match tag_name {
-                                "activity" => AndroidComponentType::Activity,
+                                "activity" | "activity-alias" => AndroidComponentType::Activity,
                                 "service" => AndroidComponentType::Service,
                                 "receiver" => AndroidComponentType::Receiver,
                                 _ => AndroidComponentType::Provider,
@@ -563,9 +828,9 @@ impl MobileParser {
                         "application" => {
                             Self::parse_application_attributes(e, &mut manifest.application);
                         }
-                        "activity" | "service" | "receiver" | "provider" => {
+                        "activity" | "activity-alias" | "service" | "receiver" | "provider" => {
                             let ctype = match tag_name {
-                                "activity" => AndroidComponentType::Activity,
+                                "activity" | "activity-alias" => AndroidComponentType::Activity,
                                 "service" => AndroidComponentType::Service,
                                 "receiver" => AndroidComponentType::Receiver,
                                 _ => AndroidComponentType::Provider,
@@ -623,7 +888,7 @@ impl MobileParser {
                             }
                             in_intent_filter = false;
                         }
-                        "activity" | "service" | "receiver" | "provider" => {
+                        "activity" | "activity-alias" | "service" | "receiver" | "provider" => {
                             if let Some(comp) = current_component.take() {
                                 manifest.application.components.push(comp);
                             }
@@ -1023,9 +1288,9 @@ impl MobileParser {
                                     }
                                 }
                             }
-                            "activity" | "service" | "receiver" | "provider" => {
+                            "activity" | "activity-alias" | "service" | "receiver" | "provider" => {
                                 let ctype = match tag_name.as_str() {
-                                    "activity" => AndroidComponentType::Activity,
+                                    "activity" | "activity-alias" => AndroidComponentType::Activity,
                                     "service" => AndroidComponentType::Service,
                                     "receiver" => AndroidComponentType::Receiver,
                                     _ => AndroidComponentType::Provider,
@@ -1109,7 +1374,7 @@ impl MobileParser {
                             }
                             in_intent_filter = false;
                         }
-                        "activity" | "service" | "receiver" | "provider" => {
+                        "activity" | "activity-alias" | "service" | "receiver" | "provider" => {
                             if let Some(comp) = current_component.take() {
                                 manifest.application.components.push(comp);
                             }
@@ -1169,17 +1434,22 @@ impl MobileParser {
             };
             if start < chunk.len() {
                 if is_utf8 {
-                    // In UTF-8 string pool: 1 byte len or 2 bytes, then bytes
+                    // Android AXML UTF-8 string pool entries have TWO variable-length prefixes:
+                    // first the UTF-16 character length, then the UTF-8 byte length.
                     let mut s_pos = start;
-                    let mut str_len = chunk[s_pos] as usize;
-                    s_pos += 1;
-                    if (str_len & 0x80) != 0 && s_pos < chunk.len() {
-                        str_len = ((str_len & 0x7F) << 8) | (chunk[s_pos] as usize);
-                        s_pos += 1;
-                    }
-                    if s_pos + str_len <= chunk.len() {
-                        let s = String::from_utf8_lossy(&chunk[s_pos..s_pos + str_len]).to_string();
-                        strings.push(s);
+                    let utf16_len = read_axml_utf8_len(chunk, &mut s_pos);
+                    let byte_len = read_axml_utf8_len(chunk, &mut s_pos);
+                    if let (Some(_), Some(str_len)) = (utf16_len, byte_len) {
+                        if s_pos
+                            .checked_add(str_len)
+                            .is_some_and(|end| end <= chunk.len())
+                        {
+                            let s =
+                                String::from_utf8_lossy(&chunk[s_pos..s_pos + str_len]).to_string();
+                            strings.push(s);
+                        } else {
+                            strings.push(String::new());
+                        }
                     } else {
                         strings.push(String::new());
                     }

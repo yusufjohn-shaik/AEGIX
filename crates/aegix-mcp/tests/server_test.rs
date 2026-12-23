@@ -67,7 +67,7 @@ async fn test_router_tools_list_and_call() {
     let list_resp = router.handle_request(list_req).await.expect("list tools");
     let tools_val = list_resp.result.expect("tools result");
     let tools = tools_val["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 19);
 
     // 2. tools/call
     let call_req = JsonRpcRequest {
@@ -268,4 +268,29 @@ async fn test_server_event_loop_duplex_e2e() {
     drop(client_tx);
     let server_res = server_handle.await.expect("join server");
     assert!(server_res.is_ok(), "Server must exit cleanly on EOF");
+}
+
+#[tokio::test]
+async fn test_router_negotiates_mcp_protocol_versions() {
+    let router = McpRouter::default();
+
+    for (requested, expected) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("1999-01-01", "2024-11-05"),
+    ] {
+        let req = JsonRpcRequest {
+            jsonrpc: "2.0".to_string(),
+            id: Some(RequestId::Int(1)),
+            method: "initialize".to_string(),
+            params: Some(json!({
+                "protocolVersion": requested,
+                "capabilities": {},
+                "clientInfo": { "name": "test-client", "version": "1.0.0" }
+            })),
+        };
+        let resp = router.handle_request(req).await.expect("response");
+        assert_eq!(resp.result.unwrap()["protocolVersion"], expected);
+    }
 }

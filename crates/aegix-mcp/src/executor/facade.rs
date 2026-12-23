@@ -6,15 +6,19 @@ use crate::error::McpError;
 use crate::executor::schemas::get_tool_catalog;
 use crate::protocol::{CallToolResult, Tool};
 use crate::traits::ToolExecutor;
+use aegix_api::{ApiConfig, ApiEngine, ApiScanner};
+use aegix_cloud::{CloudEngine, CloudScanner};
 use aegix_container::{ContainerAuditReport, ContainerEngine, ContainerScanner};
 use aegix_core::baseline::AegixBaseline;
 use aegix_core::read_to_string_bounded;
+use aegix_core::sanitize_markdown_cell;
 use aegix_core::sarif::{SarifLevel, SarifLog, SarifResult};
+use aegix_dast::{DastEngine, DastScanner, DastTarget};
 use aegix_dist::{
     DefaultManifestEngine, DefaultPackageGenerator, PackageGenerator, PackageMetadata,
     ReleaseManifest, ReleaseVerifier, TargetTriple,
 };
-use aegix_fix::{FixEngine, FixScanOptions, RemediationEngine, RemediationPlan};
+use aegix_fix::{FixEngine, FixScanOptions, PatchCategory, RemediationEngine, RemediationPlan};
 use aegix_graph::{
     AttackGraph, ChokePointAnalyzer, GraphCorrelator, GraphExporter, JsonExporter, MermaidExporter,
     PathFinder, SarifExporter, StandardChokePointAnalyzer, StandardGraphCorrelator,
@@ -24,6 +28,7 @@ use aegix_iac::traits::IacScanner;
 use aegix_iac::IacEngine;
 use aegix_mobile::traits::MobileScanner;
 use aegix_mobile::MobileEngine;
+use aegix_net::{NetworkEngine, NetworkScanner, ScopeGate};
 use aegix_pipeline::traits::PipelineScanner;
 use aegix_pipeline::PipelineEngine;
 use aegix_risk::{
@@ -44,6 +49,97 @@ use std::path::{Component, Path, PathBuf};
 
 /// Default finding limit to protect LLM context windows.
 pub const DEFAULT_FINDINGS_LIMIT: usize = 50;
+
+/// Hard ceiling on finding/path counts returned in a single MCP response.
+pub const MAX_FINDINGS_LIMIT: usize = 500;
+
+/// Hard ceiling on attack-path traversal depth accepted through MCP tools.
+pub const MAX_GRAPH_DEPTH: usize = 32;
+
+fn shared_secret_engine() -> &'static SecretEngine {
+    static ENGINE: std::sync::OnceLock<SecretEngine> = std::sync::OnceLock::new();
+    ENGINE.get_or_init(SecretEngine::default)
+}
+
+/// Redact credential patterns from text before sending it into LLM context.
+fn redact_secrets_for_mcp(text: &str) -> String {
+    shared_secret_engine().redact_text(text)
+}
+
+/// Strip ANSI escape sequences and control characters while keeping `\n` and `\t`.
+fn strip_control_preserving_layout(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\x07' {
+                            break;
+                        }
+                        if next == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
+        if ch == '\n' || ch == '\t' || !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Return a backtick fence strictly longer than any backtick run in `content`.
+fn markdown_fence_for(content: &str) -> String {
+    let mut max_run = 0usize;
+    let mut current = 0usize;
+    for ch in content.chars() {
+        if ch == '`' {
+            current += 1;
+            if current > max_run {
+                max_run = current;
+            }
+        } else {
+            current = 0;
+        }
+    }
+    "`".repeat(max_run.max(2) + 1)
+}
+
+/// Sanitize and redact a unified diff before embedding it in a Markdown fence.
+fn redact_diff_for_mcp(raw_diff: &str, secret_lines: &std::collections::HashSet<&str>) -> String {
+    let mut sanitized = String::with_capacity(raw_diff.len());
+    for line in raw_diff.lines() {
+        let cleaned_line = if let Some(removed) = line.strip_prefix('-') {
+            if !line.starts_with("---") && secret_lines.contains(removed.trim()) {
+                "-<redacted hardcoded secret line>".to_string()
+            } else {
+                redact_secrets_for_mcp(line)
+            }
+        } else {
+            redact_secrets_for_mcp(line)
+        };
+        let stripped = strip_control_preserving_layout(&cleaned_line);
+        sanitized.push_str(&stripped);
+        sanitized.push('\n');
+    }
+    sanitized.trim_end().to_string()
+}
 
 /// Hard ceiling for SARIF and manifest files accepted through MCP tools.
 pub const MAX_MCP_INPUT_BYTES: u64 = 64 * 1024 * 1024;
@@ -126,12 +222,12 @@ impl AegixEngineFacade {
         self.read_only
     }
 
-    /// Extract an optional integer limit argument, defaulting to `DEFAULT_FINDINGS_LIMIT`.
+    /// Extract an optional integer limit argument, clamped to `[1, MAX_FINDINGS_LIMIT]`.
     fn extract_limit(args: &Option<serde_json::Map<String, serde_json::Value>>) -> usize {
         args.as_ref()
             .and_then(|m| m.get("limit"))
             .and_then(|v| v.as_u64())
-            .map(|u| u as usize)
+            .map(|u| (u as usize).clamp(1, MAX_FINDINGS_LIMIT))
             .unwrap_or(DEFAULT_FINDINGS_LIMIT)
     }
 
@@ -810,7 +906,9 @@ impl AegixEngineFacade {
             Ok(report) => {
                 let terminal_view =
                     ThreatReportFormatter::render_terminal(&report, engine.catalog());
-                CallToolResult::success(terminal_view)
+                CallToolResult::success(strip_control_preserving_layout(&redact_secrets_for_mcp(
+                    &terminal_view,
+                )))
             }
             Err(e) => CallToolResult::failure(format!("Threat modeling failed: {}", e)),
         }
@@ -991,9 +1089,9 @@ USER appuser
 "#
             }
             other => {
+                let safe_id = sanitize_markdown_cell(other, 128);
                 return CallToolResult::success(format!(
-                    "## Rule Information: {}\n\n*Rule ID '{}' is a recognized Aegix detection signature.* For detailed remediation templates or automated code fixes, run `aegix fix` or inspect the SARIF telemetry output.",
-                    other, other
+                    "## Rule Information: {safe_id}\n\nNo built-in explanation is available for rule ID `{safe_id}`. It may be a custom rule, an external advisory ID, or an unrecognized identifier. Inspect the SARIF telemetry output or run `aegix scan` for details."
                 ));
             }
         };
@@ -1015,20 +1113,21 @@ USER appuser
             .as_ref()
             .and_then(|m| m.get("max_depth"))
             .and_then(|v| v.as_u64())
-            .map(|u| u as usize)
+            .map(|u| (u as usize).clamp(1, MAX_GRAPH_DEPTH))
             .unwrap_or(10);
 
         let min_risk = args
             .as_ref()
             .and_then(|m| m.get("min_risk"))
             .and_then(|v| v.as_f64())
+            .filter(|v| v.is_finite())
             .unwrap_or(0.0);
 
         let limit = args
             .as_ref()
             .and_then(|m| m.get("limit"))
             .and_then(|v| v.as_u64())
-            .map(|u| u as usize)
+            .map(|u| (u as usize).clamp(1, MAX_FINDINGS_LIMIT))
             .unwrap_or(10);
 
         let format_choice = args
@@ -1092,28 +1191,32 @@ USER appuser
             "mermaid" => {
                 let exporter = MermaidExporter::new();
                 match exporter.export(&graph, &paths, &choke_points) {
-                    Ok(rendered) => CallToolResult::success(rendered),
+                    Ok(rendered) => CallToolResult::success(strip_control_preserving_layout(
+                        &redact_secrets_for_mcp(&rendered),
+                    )),
                     Err(e) => CallToolResult::failure(format!("Mermaid export error: {}", e)),
                 }
             }
             "json" => {
                 let exporter = JsonExporter::new();
                 match exporter.export(&graph, &paths, &choke_points) {
-                    Ok(rendered) => CallToolResult::success(rendered),
+                    Ok(rendered) => CallToolResult::success(redact_secrets_for_mcp(&rendered)),
                     Err(e) => CallToolResult::failure(format!("JSON export error: {}", e)),
                 }
             }
             "sarif" => {
                 let exporter = SarifExporter::new();
                 match exporter.export(&graph, &paths, &choke_points) {
-                    Ok(rendered) => CallToolResult::success(rendered),
+                    Ok(rendered) => CallToolResult::success(redact_secrets_for_mcp(&rendered)),
                     Err(e) => CallToolResult::failure(format!("SARIF export error: {}", e)),
                 }
             }
             _ => {
                 let exporter = TerminalExporter::new(false);
                 match exporter.export(&graph, &paths, &choke_points) {
-                    Ok(rendered) => CallToolResult::success(rendered),
+                    Ok(rendered) => CallToolResult::success(strip_control_preserving_layout(
+                        &redact_secrets_for_mcp(&rendered),
+                    )),
                     Err(e) => CallToolResult::failure(format!("Export error: {}", e)),
                 }
             }
@@ -1211,13 +1314,15 @@ USER appuser
         if format_choice == "json" {
             let exporter = RiskJsonExporter::new();
             match exporter.export(&report) {
-                Ok(rendered) => CallToolResult::success(rendered),
+                Ok(rendered) => CallToolResult::success(redact_secrets_for_mcp(&rendered)),
                 Err(e) => CallToolResult::failure(format!("JSON export error: {}", e)),
             }
         } else {
             let exporter = RiskTerminalExporter::new(false);
             match exporter.export(&report) {
-                Ok(rendered) => CallToolResult::success(rendered),
+                Ok(rendered) => CallToolResult::success(strip_control_preserving_layout(
+                    &redact_secrets_for_mcp(&rendered),
+                )),
                 Err(e) => CallToolResult::failure(format!("Terminal export error: {}", e)),
             }
         }
@@ -1317,7 +1422,7 @@ USER appuser
         let mut out = String::new();
         out.push_str(&format!(
             "### 🛠️ Aegix AST Remediation Report: `{}`\n\n",
-            canonical.display()
+            sanitize_markdown_cell(&canonical.display().to_string(), 500)
         ));
         out.push_str(&format!(
             "- **Vulnerabilities Detected:** {}\n- **Surgical Patches Planned:** {}\n- **Unfixable Findings:** {}\n- **Eradication Tests Planned:** {}\n\n",
@@ -1343,12 +1448,18 @@ USER appuser
                     ));
                     out.push_str("#### Modified Files\n");
                     for f in &res.modified_files {
-                        out.push_str(&format!("- `{}`\n", f.display()));
+                        out.push_str(&format!(
+                            "- `{}`\n",
+                            sanitize_markdown_cell(&f.display().to_string(), 500)
+                        ));
                     }
                     if !res.written_test_files.is_empty() {
                         out.push_str("\n#### Generated Eradication Tests\n");
                         for t in &res.written_test_files {
-                            out.push_str(&format!("- `{}`\n", t.display()));
+                            out.push_str(&format!(
+                                "- `{}`\n",
+                                sanitize_markdown_cell(&t.display().to_string(), 500)
+                            ));
                         }
                     }
                 }
@@ -1360,9 +1471,17 @@ USER appuser
                 }
             }
         } else {
+            let secret_lines: std::collections::HashSet<&str> = plan
+                .patches
+                .iter()
+                .filter(|patch| patch.category == PatchCategory::EnvVarSecretExtraction)
+                .map(|patch| patch.original_content.trim())
+                .collect();
             out.push_str("#### Proposed Unified Diffs (Dry-Run Preview)\n\n");
             for diff in &plan.diffs {
-                out.push_str(&format!("```diff\n{}\n```\n\n", diff.raw_diff.trim()));
+                let redacted = redact_diff_for_mcp(&diff.raw_diff, &secret_lines);
+                let fence = markdown_fence_for(&redacted);
+                out.push_str(&format!("{fence}diff\n{redacted}\n{fence}\n\n"));
             }
             out.push_str("> 💡 *Dry-run mode active. Set `auto_apply: true` to atomically write these patches to disk.*\n");
         }
@@ -1445,18 +1564,27 @@ USER appuser
             "html" => {
                 let generator = DefaultHtmlReportGenerator::new();
                 match generator.generate_html(&report) {
-                    Ok(html) => CallToolResult::success(html),
+                    Ok(html) => CallToolResult::success(redact_secrets_for_mcp(&html)),
                     Err(e) => CallToolResult::failure(format!("HTML generation failed: {}", e)),
                 }
             }
             "json" => match serde_json::to_string_pretty(&report) {
-                Ok(json_str) => CallToolResult::success(json_str),
+                Ok(json_str) => {
+                    let redacted = redact_secrets_for_mcp(&json_str);
+                    let structured = serde_json::from_str(&redacted).ok();
+                    match structured {
+                        Some(val) => CallToolResult::success_with_structured(redacted, val),
+                        None => CallToolResult::success(redacted),
+                    }
+                }
                 Err(e) => CallToolResult::failure(format!("JSON serialization failed: {}", e)),
             },
             _ => {
                 let dashboard = DefaultTerminalDashboard::new(false);
                 match dashboard.render_dashboard(&report) {
-                    Ok(rendered) => CallToolResult::success(rendered),
+                    Ok(rendered) => CallToolResult::success(strip_control_preserving_layout(
+                        &redact_secrets_for_mcp(&rendered),
+                    )),
                     Err(e) => CallToolResult::failure(format!("Dashboard rendering failed: {}", e)),
                 }
             }
@@ -1487,8 +1615,9 @@ USER appuser
                     "host_target_triple": target_triple,
                     "container_environment": container_env,
                 });
-                CallToolResult::success(
+                CallToolResult::success_with_structured(
                     serde_json::to_string_pretty(&status_json).unwrap_or_default(),
+                    status_json,
                 )
             }
             "verify" => {
@@ -1542,8 +1671,9 @@ USER appuser
                             "manifest_version": manifest.platform_version,
                             "verified_assets": verified,
                         });
-                        CallToolResult::success(
+                        CallToolResult::success_with_structured(
                             serde_json::to_string_pretty(&res).unwrap_or_default(),
+                            res,
                         )
                     }
                     Err(e) => {
@@ -1596,6 +1726,256 @@ USER appuser
             )),
         }
     }
+
+    fn load_verified_scope_gate(
+        &self,
+        args: &Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> Result<ScopeGate, CallToolResult> {
+        let scope_raw = args
+            .as_ref()
+            .and_then(|m| m.get("scope_file"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                CallToolResult::failure(
+                    "Missing required parameter 'scope_file'. Network/DAST tools require a signed Scope YAML file inside the workspace.".to_string(),
+                )
+            })?;
+        let scope_path = self.resolve_workspace_path(scope_raw, "scope_file")?;
+        let key = std::env::var("AEGIX_SCOPE_KEY").map_err(|_| {
+            CallToolResult::failure(
+                "AEGIX_SCOPE_KEY environment variable is required to verify signed scope files for active network/DAST MCP tools.".to_string(),
+            )
+        })?;
+        if key.trim().is_empty() {
+            return Err(CallToolResult::failure(
+                "AEGIX_SCOPE_KEY must not be empty.".to_string(),
+            ));
+        }
+        ScopeGate::from_file_verified(&scope_path, key.as_bytes())
+            .map_err(|e| CallToolResult::failure(format!("Scope verification failed: {e}")))
+    }
+
+    async fn run_aegix_cloud(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let target_path = match self.extract_path(&arguments) {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
+        let limit = Self::extract_limit(&arguments);
+        let engine = CloudEngine::default();
+        let report = match engine.scan_file(&target_path).await {
+            Ok(r) => r,
+            Err(e) => return CallToolResult::failure(format!("Cloud posture scan failed: {e}")),
+        };
+        let sarif = engine.to_sarif(&report, &target_path, None);
+        let results: Vec<SarifResult> = sarif.runs.into_iter().flat_map(|r| r.results).collect();
+        let text =
+            Self::format_sarif_results(&results, &target_path.display().to_string(), limit, &[]);
+        let structured = serde_json::json!({
+            "provider": report.provider.to_string(),
+            "total_resources_evaluated": report.total_resources_evaluated,
+            "total_policies_evaluated": report.total_policies_evaluated,
+            "total_findings": report.findings.len(),
+            "truncated": report.findings.len() > limit,
+        });
+        CallToolResult::success_with_structured(text, structured)
+    }
+
+    async fn run_aegix_api(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let target_path = match self.extract_path(&arguments) {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
+        let limit = Self::extract_limit(&arguments);
+        let config = ApiConfig {
+            spec_path: target_path.clone(),
+            target: None,
+            fuzz: false,
+            allow_destructive: false,
+            dry_run: true,
+            scope_path: None,
+            scope_key: None,
+            allow_localhost_unverified: false,
+            max_rps: 5,
+            timeout_ms: 5000,
+            headers: Vec::new(),
+            insecure: false,
+            schemathesis: false,
+            baseline_path: None,
+            format: "sarif".to_string(),
+        };
+        let engine = ApiEngine::new();
+        let report = match engine.scan(&config).await {
+            Ok(r) => r,
+            Err(e) => return CallToolResult::failure(format!("API spec lint failed: {e}")),
+        };
+        let sarif = engine.generate_sarif(&report);
+        let results: Vec<SarifResult> = sarif.runs.into_iter().flat_map(|r| r.results).collect();
+        let text =
+            Self::format_sarif_results(&results, &target_path.display().to_string(), limit, &[]);
+        let structured = serde_json::json!({
+            "spec_path": report.spec_path,
+            "operations_count": report.operations_count,
+            "total_findings": report.findings.len(),
+            "truncated": report.findings.len() > limit,
+        });
+        CallToolResult::success_with_structured(text, structured)
+    }
+
+    async fn run_aegix_container(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let target_path = match self.extract_path(&arguments) {
+            Ok(p) => p,
+            Err(fail) => return fail,
+        };
+        let limit = Self::extract_limit(&arguments);
+        let engine = ContainerEngine::new();
+        let path_str = target_path.to_string_lossy();
+        let report = if path_str.ends_with(".tar")
+            || path_str.ends_with(".tar.gz")
+            || path_str.ends_with(".tgz")
+        {
+            match engine.scan_image_archive(&target_path).await {
+                Ok(r) => r,
+                Err(e) => {
+                    return CallToolResult::failure(format!("Container archive scan failed: {e}"))
+                }
+            }
+        } else {
+            match engine.scan_dockerfile(&target_path).await {
+                Ok(dockerfile_findings) => ContainerAuditReport {
+                    dockerfile_findings,
+                    packages: Vec::new(),
+                },
+                Err(e) => return CallToolResult::failure(format!("Dockerfile scan failed: {e}")),
+            }
+        };
+        let results = engine.to_sarif(&report);
+        let text = if !results.is_empty() || report.packages.is_empty() {
+            Self::format_sarif_results(&results, &target_path.display().to_string(), limit, &[])
+        } else {
+            format!(
+                "Inspected container image '{}': discovered {} OS package(s), 0 Dockerfile lint findings.",
+                sanitize_markdown_cell(&target_path.display().to_string(), 300),
+                report.packages.len()
+            )
+        };
+        let structured = serde_json::json!({
+            "dockerfile_findings": report.dockerfile_findings.len(),
+            "packages_discovered": report.packages.len(),
+            "truncated": report.dockerfile_findings.len() > limit,
+        });
+        CallToolResult::success_with_structured(text, structured)
+    }
+
+    async fn run_aegix_dast(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let scope = match self.load_verified_scope_gate(&arguments) {
+            Ok(s) => s,
+            Err(fail) => return fail,
+        };
+        let target_raw = match arguments
+            .as_ref()
+            .and_then(|m| m.get("target_url"))
+            .and_then(|v| v.as_str())
+        {
+            Some(u) => u,
+            None => {
+                return CallToolResult::failure(
+                    "Missing required parameter 'target_url'.".to_string(),
+                )
+            }
+        };
+        let url = match url::Url::parse(target_raw) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+            _ => {
+                return CallToolResult::failure(
+                    "Parameter 'target_url' must be a valid http:// or https:// URL.".to_string(),
+                )
+            }
+        };
+        let target = DastTarget::new(url);
+        let engine = DastEngine::new();
+        let report = match engine.scan(&target, &scope).await {
+            Ok(r) => r,
+            Err(e) => return CallToolResult::failure(format!("DAST scan failed: {e}")),
+        };
+        let results: Vec<SarifResult> = report
+            .sarif_log
+            .runs
+            .into_iter()
+            .flat_map(|r| r.results)
+            .collect();
+        let text =
+            Self::format_sarif_results(&results, &report.target, DEFAULT_FINDINGS_LIMIT, &[]);
+        let structured = serde_json::json!({
+            "target": report.target,
+            "tested_endpoints_count": report.tested_endpoints_count,
+            "total_findings": report.findings.len(),
+        });
+        CallToolResult::success_with_structured(text, structured)
+    }
+
+    async fn run_aegix_net(
+        &self,
+        arguments: Option<serde_json::Map<String, serde_json::Value>>,
+    ) -> CallToolResult {
+        let scope = match self.load_verified_scope_gate(&arguments) {
+            Ok(s) => s,
+            Err(fail) => return fail,
+        };
+        let target = match arguments
+            .as_ref()
+            .and_then(|m| m.get("target"))
+            .and_then(|v| v.as_str())
+        {
+            Some(t) if !t.trim().is_empty() => t.trim(),
+            _ => {
+                return CallToolResult::failure("Missing required parameter 'target'.".to_string())
+            }
+        };
+        let ports: Vec<u16> = arguments
+            .as_ref()
+            .and_then(|m| m.get("ports"))
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|p| p.as_u64().and_then(|n| u16::try_from(n).ok()))
+                    .filter(|&p| p > 0)
+                    .take(1024)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec![80, 443]);
+
+        let engine = NetworkEngine::new(scope);
+        let report = match engine.scan(target, &ports).await {
+            Ok(r) => r,
+            Err(e) => return CallToolResult::failure(format!("Network scan failed: {e}")),
+        };
+        let sarif = report.sarif.unwrap_or_else(|| {
+            engine.generate_sarif(&report.target, &report.pinned_ip, &report.findings)
+        });
+        let results: Vec<SarifResult> = sarif.runs.into_iter().flat_map(|r| r.results).collect();
+        let text =
+            Self::format_sarif_results(&results, &report.target, DEFAULT_FINDINGS_LIMIT, &[]);
+        let structured = serde_json::json!({
+            "target": report.target,
+            "pinned_ip": report.pinned_ip,
+            "open_ports": report.open_ports,
+            "total_findings": report.findings.len(),
+        });
+        CallToolResult::success_with_structured(text, structured)
+    }
 }
 
 #[async_trait]
@@ -1609,6 +1989,7 @@ impl ToolExecutor for AegixEngineFacade {
         name: &str,
         arguments: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Result<CallToolResult, McpError> {
+        let started = std::time::Instant::now();
         let result = match name {
             "aegix_scan" => self.run_aegix_scan(arguments).await,
             "aegix_sast" => self.run_aegix_sast(arguments).await,
@@ -1623,9 +2004,23 @@ impl ToolExecutor for AegixEngineFacade {
             "aegix_fix" => self.run_aegix_fix(arguments).await,
             "aegix_report" => self.run_aegix_report(arguments).await,
             "aegix_dist" => self.run_aegix_dist(arguments).await,
+            "aegix_cloud" => self.run_aegix_cloud(arguments).await,
+            "aegix_api" => self.run_aegix_api(arguments).await,
+            "aegix_container" => self.run_aegix_container(arguments).await,
+            "aegix_dast" => self.run_aegix_dast(arguments).await,
+            "aegix_net" => self.run_aegix_net(arguments).await,
             "aegix_explain" => self.run_aegix_explain(arguments),
             unknown => CallToolResult::failure(format!("Unknown Aegix tool: '{}'", unknown)),
         };
+
+        tracing::info!(
+            target: "aegix_mcp::audit",
+            tool = %name,
+            read_only = self.read_only,
+            is_error = result.is_error,
+            duration_ms = started.elapsed().as_millis() as u64,
+            "mcp_tool_call"
+        );
 
         Ok(result)
     }

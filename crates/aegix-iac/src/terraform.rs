@@ -40,10 +40,26 @@ impl TerraformAuditor for DefaultTerraformAuditor {
     ) -> Result<Vec<IacFinding>, IacError> {
         let mut findings = Vec::new();
 
-        // Index standalone S3 encryption configurations to avoid false positives on modern S3
+        // Index standalone S3 encryption and logging configurations to avoid false positives on modern S3
         let standalone_encryption_buckets: Vec<String> = resources
             .iter()
             .filter(|r| r.resource_type == "aws_s3_bucket_server_side_encryption_configuration")
+            .filter_map(|r| {
+                r.properties
+                    .get("bucket")
+                    .and_then(|v| v.as_str())
+                    .map(|s| {
+                        s.trim_start_matches("aws_s3_bucket.")
+                            .trim_end_matches(".id")
+                            .trim_end_matches(".bucket")
+                            .to_string()
+                    })
+            })
+            .collect();
+
+        let standalone_logging_buckets: Vec<String> = resources
+            .iter()
+            .filter(|r| r.resource_type == "aws_s3_bucket_logging")
             .filter_map(|r| {
                 r.properties
                     .get("bucket")
@@ -203,7 +219,10 @@ impl TerraformAuditor for DefaultTerraformAuditor {
             // CG-IAC-010: Missing Audit / Access Logging
             // ----------------------------------------------------------------
             if res.resource_type == "aws_s3_bucket" {
-                let has_logging = res.properties.contains_key("logging");
+                let has_logging = res.properties.contains_key("logging")
+                    || standalone_logging_buckets
+                        .iter()
+                        .any(|b| b == &res.resource_name);
                 if !has_logging {
                     let (line, col) =
                         IacParser::calculate_line_hint(raw_content, &res.resource_name);

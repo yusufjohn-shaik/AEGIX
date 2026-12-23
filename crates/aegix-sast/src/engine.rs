@@ -64,6 +64,12 @@ impl NativeRuleEngine {
                     let start_col = mat.start() + 1;
                     let end_col = mat.end() + 1;
 
+                    // Skip relative module imports (e.g. `import x from '../utils'` or `require('../foo')`)
+                    // so CG-PATH-001 does not flood JS/TS codebases with false positives.
+                    if rule.id == "CG-PATH-001" && is_relative_import_line(line) {
+                        continue;
+                    }
+
                     // Skip if suppressed via inline comment directive
                     if suppressions.is_suppressed(start_line, &rule.id) {
                         continue;
@@ -80,6 +86,7 @@ impl NativeRuleEngine {
 
                     let mut props = serde_json::Map::new();
                     props.insert("cwe".to_string(), serde_json::json!(rule.cwe));
+                    props.insert("cwes".to_string(), serde_json::json!([rule.cwe]));
                     props.insert("ruleName".to_string(), serde_json::json!(rule.name));
                     props.insert("helpUri".to_string(), serde_json::json!(rule.help_uri));
                     result.properties = Some(serde_json::Value::Object(props));
@@ -198,4 +205,15 @@ impl SastAnalyzer for NativeRuleEngine {
 
         Ok(all_results)
     }
+}
+
+/// True for JS/TS/Rust/C module import/include lines using relative parent paths.
+fn is_relative_import_line(line: &str) -> bool {
+    let t = line.trim_start();
+    (t.starts_with("import ") && t.contains("from"))
+        || t.starts_with("export ") && t.contains("from")
+        || t.contains("require(\"../")
+        || t.contains("require('../")
+        || t.contains("include \"../")
+        || t.starts_with("from ..")
 }

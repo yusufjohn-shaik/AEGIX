@@ -710,10 +710,19 @@ fn parse_file_tokens(
                     }
                     i += 1;
                 }
-                if attr_words.iter().any(|w| w == "test")
-                    || (attr_words.contains(&"cfg".to_string())
-                        && attr_words.contains(&"test".to_string()))
-                {
+                let has_not_test_cfg = {
+                    let mut idx = 0;
+                    let mut found = false;
+                    while idx + 1 < attr_words.len() {
+                        if attr_words[idx] == "not" && attr_words[idx + 1] == "test" {
+                            found = true;
+                            break;
+                        }
+                        idx += 1;
+                    }
+                    found
+                };
+                if attr_words.iter().any(|w| w == "test") && !has_not_test_cfg {
                     pending_test_attr = true;
                 }
                 if attr_words.iter().any(|w| {
@@ -769,12 +778,24 @@ fn parse_file_tokens(
                 continue;
             }
 
-            // `use ...;` statement
+            // `use ...;` statement (track brace depth so nested `use a::{b::{c}, d};` isn't truncated)
             TokenKind::Ident(w) if w == "use" => {
                 i += 1;
                 let start = i;
-                while i < n && !matches!(tokens[i].kind, TokenKind::Semi | TokenKind::RBrace) {
-                    i += 1;
+                let mut use_brace_depth = 0usize;
+                while i < n {
+                    match &tokens[i].kind {
+                        TokenKind::LBrace => {
+                            use_brace_depth += 1;
+                            i += 1;
+                        }
+                        TokenKind::RBrace if use_brace_depth > 0 => {
+                            use_brace_depth -= 1;
+                            i += 1;
+                        }
+                        TokenKind::Semi | TokenKind::RBrace => break,
+                        _ => i += 1,
+                    }
                 }
                 let slice = &tokens[start..i];
                 let (crates_used, symbol_pairs) = extract_use_bindings(slice);
@@ -1070,12 +1091,16 @@ fn scan_function_body(
 
                 if known_dep_idents.contains_key(first) {
                     inline_crates.insert(first.clone());
-                    let display = chain.join("::");
-                    ext_calls.insert((first.clone(), display));
+                    if is_call_or_macro {
+                        let display = chain.join("::");
+                        ext_calls.insert((first.clone(), display));
+                    }
                 } else if let Some(root_crate) = sym_to_crate.get(first) {
                     inline_crates.insert(root_crate.clone());
-                    let display = format!("{}::{}", root_crate, chain.join("::"));
-                    ext_calls.insert((root_crate.clone(), display));
+                    if is_call_or_macro {
+                        let display = format!("{}::{}", root_crate, chain.join("::"));
+                        ext_calls.insert((root_crate.clone(), display));
+                    }
                 } else if is_call_or_macro && !chain.is_empty() {
                     if let Some(last) = chain.last() {
                         if !is_rust_keyword(last) {

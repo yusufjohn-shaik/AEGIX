@@ -141,6 +141,24 @@ impl SchemathesisRunner {
             .validate_target(host, port)
             .map_err(|e| ApiError::ScopeViolation(e.to_string()))?;
 
+        // A dry run must never bind a proxy or hand a live target to an external tool.
+        if config.dry_run {
+            let dry_args = build_schemathesis_args(config, target, "http://127.0.0.1:0");
+            info!(
+                "[DRY-RUN] Would execute Schemathesis: schemathesis {:?}",
+                redacted_schemathesis_args(&dry_args)
+            );
+            return Ok(Vec::new());
+        }
+
+        // Schemathesis exercises every operation in the spec, including
+        // POST/PUT/PATCH/DELETE. Enforce the destructive-method gate before
+        // binding the loopback proxy or spawning Schemathesis.
+        if !config.allow_destructive {
+            let spec = parse_spec_file(&config.spec_path)?;
+            reject_destructive_operations(&spec)?;
+        }
+
         // Schemathesis resolves hostnames itself. Route its traffic through a
         // loopback proxy that re-validates every connection against the scope
         // gate, so DNS rebinding cannot redirect the scanner after pre-flight.
@@ -148,23 +166,6 @@ impl SchemathesisRunner {
             .await
             .map_err(|e| ApiError::Proxy(e.to_string()))?;
         let args = build_schemathesis_args(config, target, &proxy.url());
-
-        // A dry run must never hand a live target to an external tool.
-        if config.dry_run {
-            info!(
-                "[DRY-RUN] Would execute Schemathesis: schemathesis {:?}",
-                redacted_schemathesis_args(&args)
-            );
-            return Ok(Vec::new());
-        }
-
-        // Schemathesis exercises every operation in the spec, including
-        // POST/PUT/PATCH/DELETE. Enforce the same destructive-method gate as
-        // the internal fuzzer before spawning it.
-        if !config.allow_destructive {
-            let spec = parse_spec_file(&config.spec_path)?;
-            reject_destructive_operations(&spec)?;
-        }
 
         info!(
             "Invoking supervised Schemathesis runner: schemathesis {:?}",
@@ -175,13 +176,10 @@ impl SchemathesisRunner {
             .with_timeout(Duration::from_secs(timeout_secs.max(1)))
             .with_max_output(max_output_bytes.max(1));
 
-        let output = match execute_process(options).await {
-            Ok(out) => out,
-            Err(e) => {
-                warn!("Schemathesis execution could not be started: {}", e);
-                return Ok(Vec::new());
-            }
-        };
+        let output = execute_process(options).await.map_err(|e| {
+            warn!("Schemathesis execution could not be started: {}", e);
+            ApiError::InvalidSpec(format!("Schemathesis execution failed to start: {e}"))
+        })?;
 
         let stdout = &output.stdout;
         let stderr = &output.stderr;
@@ -192,6 +190,13 @@ impl SchemathesisRunner {
         );
 
         let findings = parse_schemathesis_output(stdout, stderr, config);
+        if output.exit_code != Some(0) && findings.is_empty() {
+            let snippet: String = stderr.trim().chars().take(400).collect();
+            return Err(ApiError::InvalidSpec(format!(
+                "Schemathesis exited with status {:?} and produced no parsed findings: {}",
+                output.exit_code, snippet
+            )));
+        }
         Ok(findings)
     }
 }

@@ -37,6 +37,12 @@ use std::fmt;
 /// allocation for a rejected alias bomb bounded to roughly one hundred MB.
 pub const MAX_YAML_NODES: u64 = 2_000_000;
 
+/// Maximum total string bytes materialized across one expanded YAML stream.
+///
+/// Bounds "billion laughs" payloads built from a small number of aliases that
+/// each reference a large anchored scalar.
+pub const MAX_YAML_ALLOCATED_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Maximum number of documents accepted from one stream by [`ensure_within_budget`].
 pub const MAX_YAML_DOCUMENTS: usize = 10_000;
 
@@ -53,6 +59,12 @@ pub enum YamlError {
     )]
     BudgetExceeded { limit: u64 },
 
+    /// Expanded scalar/key bytes exceeded the byte allocation budget.
+    #[error(
+        "YAML document expands past the {limit}-byte safety budget (possible alias bomb); refusing to parse"
+    )]
+    ByteBudgetExceeded { limit: u64 },
+
     /// A YAML stream carried more documents than the caller allows.
     #[error("YAML stream contains more than {limit} documents")]
     TooManyDocuments { limit: usize },
@@ -60,12 +72,16 @@ pub enum YamlError {
 
 thread_local! {
     static REMAINING_NODES: Cell<u64> = const { Cell::new(MAX_YAML_NODES) };
+    static REMAINING_BYTES: Cell<u64> = const { Cell::new(MAX_YAML_ALLOCATED_BYTES) };
     static BUDGET_EXHAUSTED: Cell<bool> = const { Cell::new(false) };
+    static BYTE_BUDGET_EXHAUSTED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn reset_budget() {
     REMAINING_NODES.with(|remaining| remaining.set(MAX_YAML_NODES));
+    REMAINING_BYTES.with(|remaining| remaining.set(MAX_YAML_ALLOCATED_BYTES));
     BUDGET_EXHAUSTED.with(|exhausted| exhausted.set(false));
+    BYTE_BUDGET_EXHAUSTED.with(|exhausted| exhausted.set(false));
 }
 
 fn charge<E: de::Error>() -> Result<(), E> {
@@ -78,12 +94,22 @@ fn charge<E: de::Error>() -> Result<(), E> {
     Ok(())
 }
 
-fn budget_exhausted() -> bool {
-    BUDGET_EXHAUSTED.with(Cell::get)
+fn charge_bytes<E: de::Error>(bytes: u64) -> Result<(), E> {
+    let remaining = REMAINING_BYTES.with(Cell::get);
+    if bytes > remaining {
+        BYTE_BUDGET_EXHAUSTED.with(|exhausted| exhausted.set(true));
+        return Err(E::custom("YAML byte budget exceeded"));
+    }
+    REMAINING_BYTES.with(|slot| slot.set(remaining - bytes));
+    Ok(())
 }
 
 fn classify(error: serde_norway::Error) -> YamlError {
-    if budget_exhausted() {
+    if BYTE_BUDGET_EXHAUSTED.with(Cell::get) {
+        YamlError::ByteBudgetExceeded {
+            limit: MAX_YAML_ALLOCATED_BYTES,
+        }
+    } else if BUDGET_EXHAUSTED.with(Cell::get) {
         YamlError::BudgetExceeded {
             limit: MAX_YAML_NODES,
         }
@@ -136,11 +162,13 @@ impl<'de> Visitor<'de> for BoundedVisitor {
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
         charge()?;
+        charge_bytes(value.len() as u64)?;
         Ok(BoundedValue(Value::String(value.to_string())))
     }
 
     fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
         charge()?;
+        charge_bytes(value.len() as u64)?;
         Ok(BoundedValue(Value::String(value)))
     }
 
@@ -187,10 +215,18 @@ impl<'de> Visitor<'de> for BoundedVisitor {
     {
         charge()?;
         let mut object = Map::new();
-        while let Some(key) = mapping.next_key::<String>()? {
-            charge()?;
+        while let Some(key) = mapping.next_key::<BoundedValue>()? {
+            let key_str = match key.0 {
+                Value::String(s) => s,
+                Value::Bool(b) => b.to_string(),
+                Value::Number(n) => n.to_string(),
+                Value::Null => "null".to_string(),
+                _ => {
+                    return Err(de::Error::custom("YAML mapping keys must be scalar values"));
+                }
+            };
             let value = mapping.next_value::<BoundedValue>()?;
-            object.insert(key, value.0);
+            object.insert(key_str, value.0);
         }
         Ok(BoundedValue(Value::Object(object)))
     }
@@ -230,21 +266,20 @@ pub fn parse_documents_bounded(
 ///
 /// Typed workflow structs contain `serde_json::Value` fields, so aliases can
 /// expand during their deserialization even though the top level is typed.
-/// This guard parses the document once through the bounded value visitor and
-/// fails only when the node budget is exhausted; ordinary syntax errors are
-/// left to the real parser so its diagnostics are unchanged.
+/// When a stream may contain aliases, every budget/document/parse error fails
+/// closed so an early syntax error cannot let a later alias bomb reach the
+/// typed deserializer.
 pub fn ensure_within_budget(content: &str) -> Result<(), YamlError> {
     if !may_contain_aliases(content) {
         return Ok(());
     }
-    match parse_documents_bounded(content, MAX_YAML_DOCUMENTS) {
-        Ok(_) => Ok(()),
-        Err(error @ YamlError::BudgetExceeded { .. }) => Err(error),
-        Err(_) => Ok(()),
-    }
+    parse_documents_bounded(content, MAX_YAML_DOCUMENTS).map(|_| ())
 }
 
 /// Cheap pre-check for YAML anchor (`&name`) and alias (`*name`) tokens.
+///
+/// In YAML 1.2 anchor/alias names may start with any non-whitespace,
+/// non-flow-indicator character (including `.`, `/`, and non-ASCII bytes).
 fn may_contain_aliases(content: &str) -> bool {
     let bytes = content.as_bytes();
     let mut saw_anchor = false;
@@ -252,8 +287,10 @@ fn may_contain_aliases(content: &str) -> bool {
     let mut index = 0;
     while index + 1 < bytes.len() {
         let byte = bytes[index];
+        let next = bytes[index + 1];
         if (byte == b'&' || byte == b'*')
-            && (bytes[index + 1].is_ascii_alphanumeric() || matches!(bytes[index + 1], b'_' | b'-'))
+            && !next.is_ascii_whitespace()
+            && !matches!(next, b',' | b'[' | b']' | b'{' | b'}')
         {
             if byte == b'&' {
                 saw_anchor = true;
@@ -359,5 +396,21 @@ mod tests {
     fn enforces_document_ceiling() {
         let error = parse_documents_bounded("a: 1\n---\nb: 2\n", 1).expect_err("must reject");
         assert!(matches!(error, YamlError::TooManyDocuments { limit: 1 }));
+    }
+
+    #[test]
+    fn rejects_large_scalar_alias_byte_bomb() {
+        // Few nodes (~200), huge expanded string bytes (>64 MiB).
+        let big = "A".repeat(400_000);
+        let aliases = vec!["*s"; 200].join(",");
+        let bomb = format!("s: &s \"{big}\"\narr: [{aliases}]\n");
+        let error = parse_value_bounded(&bomb).expect_err("byte bomb must be rejected");
+        assert!(matches!(error, YamlError::ByteBudgetExceeded { .. }));
+    }
+
+    #[test]
+    fn detects_non_alnum_anchors_and_fails_closed_on_parse_error_with_aliases() {
+        assert!(may_contain_aliases("a: &.foo\nb: *.foo\n"));
+        assert!(ensure_within_budget("a: &.foo [1, 2]\nb: [unclosed, *.foo").is_err());
     }
 }

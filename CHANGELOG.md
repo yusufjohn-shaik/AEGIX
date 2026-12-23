@@ -9,12 +9,32 @@ All notable changes to Aegix are documented here. The format follows
 ### Added
 
 - `aegix scan --staged` scans only blobs staged in the git index for
-  pre-commit use. Staged content is read from the git object database by
-  object id, so unstaged working-tree edits cannot hide what is being
-  committed and working-tree symlinks are never followed. Deletions and
-  symlink/submodule entries are skipped; `--exclude` and `--min-severity`
-  behave as in a full scan. `--staged` covers the SAST and secret engines
-  and rejects `--container-only`.
+  pre-commit use. Staged content is read as raw bytes from the git object
+  database by object id (with `--no-replace-objects` and `GIT_INDEX_FILE` /
+  git repo-location variables forwarded), so unstaged working-tree edits and
+  replace refs cannot hide what is being committed, partial commits are
+  inspected accurately, binary blobs do not inflate under UTF-8 decoding, and
+  working-tree symlinks are never followed. Deletions and symlink/submodule
+  entries are skipped; typechanges from symlinks to regular files are scanned;
+  `--exclude` and `--min-severity` behave as in a full scan, and staged source
+  files respect the 5 MiB SAST size limit. `--staged` covers the SAST and
+  secret engines, rejects `--container-only`, and omits container rule
+  descriptors from SARIF/JSON output.
+- `aegix scan` now accepts `--fail-on <any|note|warning|error>` to exit with
+  status `1` when matching findings remain after baseline filtering (default
+  stays exit `0` for SARIF upload compatibility).
+
+### Security
+
+- `write_file_within` strictly confines writes to the target root instead of
+  accepting arbitrary ancestor directories, preventing symlinked `tests` links
+  pointing above a repository from escaping. `aegix-fix` explicitly permits
+  only verified enclosing Cargo crate roots for generated Rust integration
+  tests.
+- CLI report writes now use `write_file_nofollow`, checking parent path
+  components for symlinks, creating missing directories one component at a
+  time, and opening the destination with `O_NOFOLLOW` before checking that it
+  is a regular file and truncating.
 
 ## [1.1.1] - 2026-12-18
 

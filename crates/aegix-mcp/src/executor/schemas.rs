@@ -2,8 +2,38 @@
 
 #![deny(unsafe_code)]
 
-use crate::protocol::Tool;
+use crate::protocol::{Tool, ToolAnnotations};
 use serde_json::json;
+
+fn read_only_local(title: &str) -> Option<ToolAnnotations> {
+    Some(ToolAnnotations {
+        title: Some(title.to_string()),
+        read_only_hint: Some(true),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(true),
+        open_world_hint: Some(false),
+    })
+}
+
+fn read_only_network(title: &str) -> Option<ToolAnnotations> {
+    Some(ToolAnnotations {
+        title: Some(title.to_string()),
+        read_only_hint: Some(true),
+        destructive_hint: Some(false),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(true),
+    })
+}
+
+fn write_capable_local(title: &str) -> Option<ToolAnnotations> {
+    Some(ToolAnnotations {
+        title: Some(title.to_string()),
+        read_only_hint: Some(false),
+        destructive_hint: Some(true),
+        idempotent_hint: Some(false),
+        open_world_hint: Some(false),
+    })
+}
 
 /// Returns the comprehensive list of tools exposed by the Aegix MCP server.
 pub fn get_tool_catalog() -> Vec<Tool> {
@@ -31,6 +61,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Multi-Engine Security Scan"),
         },
         Tool {
             name: "aegix_sast".to_string(),
@@ -55,6 +86,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("SAST Analysis"),
         },
         Tool {
             name: "aegix_secrets".to_string(),
@@ -75,6 +107,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Secret Detection"),
         },
         Tool {
             name: "aegix_sca".to_string(),
@@ -95,6 +128,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Dependency SCA Audit"),
         },
         Tool {
             name: "aegix_iac".to_string(),
@@ -115,6 +149,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("IaC Security Audit"),
         },
         Tool {
             name: "aegix_pipeline".to_string(),
@@ -135,6 +170,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("CI/CD Pipeline Audit"),
         },
         Tool {
             name: "aegix_mobile".to_string(),
@@ -159,6 +195,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Mobile Security Audit"),
         },
         Tool {
             name: "aegix_threat".to_string(),
@@ -183,6 +220,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Threat Modeling & ATT&CK"),
         },
         Tool {
             name: "aegix_graph".to_string(),
@@ -215,6 +253,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Attack Path Analysis"),
         },
         Tool {
             name: "aegix_risk".to_string(),
@@ -251,6 +290,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Tri-Factor Risk Scoring"),
         },
         Tool {
             name: "aegix_explain".to_string(),
@@ -267,6 +307,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["rule_id"]
             }),
+            annotations: read_only_local("Rule Explanation"),
         },
         Tool {
             name: "aegix_fix".to_string(),
@@ -300,6 +341,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: write_capable_local("AST Remediation & Patching"),
         },
         Tool {
             name: "aegix_report".to_string(),
@@ -324,6 +366,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                 },
                 "required": ["path"]
             }),
+            annotations: read_only_local("Executive Security Report"),
         },
         Tool {
             name: "aegix_dist".to_string(),
@@ -351,6 +394,117 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                     }
                 }
             }),
+            annotations: read_only_local("Release & Packaging Status"),
+        },
+        Tool {
+            name: "aegix_cloud".to_string(),
+            description: Some(
+                "Audits cloud IAM policies, CSPM posture configs, and CIEM entitlements (AWS, GCP, Azure JSON/YAML) offline.".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Target cloud configuration file inside the workspace"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of findings to return (default: 50)"
+                    }
+                },
+                "required": ["path"]
+            }),
+            annotations: read_only_local("Cloud Posture & IAM Audit"),
+        },
+        Tool {
+            name: "aegix_api".to_string(),
+            description: Some(
+                "Statically lints OpenAPI 3.0/3.1 and Swagger 2.0 specifications for OWASP API Top 10 security defects offline.".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Target OpenAPI/Swagger spec file inside the workspace"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of findings to return (default: 50)"
+                    }
+                },
+                "required": ["path"]
+            }),
+            annotations: read_only_local("API Contract Security Lint"),
+        },
+        Tool {
+            name: "aegix_container".to_string(),
+            description: Some(
+                "Audits Dockerfiles or OCI/Docker image tar archives (.tar, .tar.gz, .tgz) offline.".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Target Dockerfile or image archive inside the workspace"
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum number of findings/packages to return (default: 50)"
+                    }
+                },
+                "required": ["path"]
+            }),
+            annotations: read_only_local("Container & Image Audit"),
+        },
+        Tool {
+            name: "aegix_dast".to_string(),
+            description: Some(
+                "Runs scope-gated dynamic HTTP security checks against an authorized target. Requires a workspace scope_file signed with AEGIX_SCOPE_KEY; fails closed otherwise.".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "target_url": {
+                        "type": "string",
+                        "description": "Authorized target URL (http:// or https://)"
+                    },
+                    "scope_file": {
+                        "type": "string",
+                        "description": "Path to signed Scope YAML file inside the workspace"
+                    }
+                },
+                "required": ["target_url", "scope_file"]
+            }),
+            annotations: read_only_network("Scope-Gated DAST Scan"),
+        },
+        Tool {
+            name: "aegix_net".to_string(),
+            description: Some(
+                "Runs scope-gated TCP connect port scanning against an authorized target. Requires a workspace scope_file signed with AEGIX_SCOPE_KEY; fails closed otherwise.".to_string(),
+            ),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "description": "Authorized hostname or IP address"
+                    },
+                    "scope_file": {
+                        "type": "string",
+                        "description": "Path to signed Scope YAML file inside the workspace"
+                    },
+                    "ports": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "Optional list of TCP ports to scan (default: [80, 443])"
+                    }
+                },
+                "required": ["target", "scope_file"]
+            }),
+            annotations: read_only_network("Scope-Gated Network Scan"),
         },
     ]
 }
