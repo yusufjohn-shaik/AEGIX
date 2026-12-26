@@ -36,7 +36,7 @@
 
 ## 📊 Capability Status Matrix
 
-All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server. “Implemented” means the module is wired and tested; the supported scope and the coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
+The workspace contains **22 crates** (21 numbered modules plus `aegix-bundle`) wired into the `aegix` CLI and MCP server. Core crates are implemented; several engines are marked **Beta / Limited Rule Set** below where detection rules or parsers are still narrow. Supported scope and coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
 
 > [!IMPORTANT]
 > **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5–H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published for Linux and macOS. `v1.2.0` is the current release and adds native Windows x86_64 support (Job Object process isolation, reparse-point-safe filesystem checks, deferred self-update, and `install.ps1`), while retaining the `v1.1.1` post-release hardening. Windows binaries are unsigned unless Authenticode signing secrets are configured. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).

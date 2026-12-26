@@ -321,7 +321,14 @@ fn analyze_standalone_call(call: &AstCallSite, lang: SourceLanguage) -> Option<T
 
 fn is_secret_assignment_name(lhs: &str) -> bool {
     let mut name = lhs.trim();
-    for prefix in ["pub const ", "export const ", "const ", "let ", "var "] {
+    for prefix in [
+        "pub const ",
+        "export const ",
+        "const ",
+        "let mut ",
+        "let ",
+        "var ",
+    ] {
         if let Some(rest) = name.strip_prefix(prefix) {
             name = rest.trim();
         }

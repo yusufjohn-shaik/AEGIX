@@ -122,6 +122,7 @@ fn fix_secret_scan_ignores_labels_and_catches_real_literals() {
 PASSWORD_LABEL = "Enter your password"
 TOKEN_HEADER = "Authorization"
 DB_PASSWORD = "supersecretpassword99"
+let mut admin_password = "rustsecretvalue99";
 "#;
     let ast = parse_python(Path::new("cfg.py"), src).unwrap();
     let secret_flows: Vec<_> = DefaultTaintAnalyzer::new()
@@ -130,6 +131,7 @@ DB_PASSWORD = "supersecretpassword99"
         .into_iter()
         .filter(|f| f.sink_kind == TaintSinkKind::HardcodedSecret)
         .collect();
-    assert_eq!(secret_flows.len(), 1, "got: {secret_flows:?}");
+    assert_eq!(secret_flows.len(), 2, "got: {secret_flows:?}");
     assert_eq!(secret_flows[0].source_identifier, "DB_PASSWORD");
+    assert_eq!(secret_flows[1].source_identifier, "let mut admin_password");
 }

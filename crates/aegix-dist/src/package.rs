@@ -108,7 +108,8 @@ mod tests {
         PackageMetadata {
             name: "aegix".to_string(),
             version: "0.9.0".to_string(),
-            description: "Autonomous Vulnerability Intelligence & Remediation Platform".to_string(),
+            description: "Local-First Static, Supply-Chain & Scope-Gated Security Scanner"
+                .to_string(),
             homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
             license: "Apache-2.0".to_string(),
             maintainer: "Shaik Yusuf John <yusufjohn252007@gmail.com>".to_string(),

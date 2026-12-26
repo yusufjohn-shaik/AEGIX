@@ -312,7 +312,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
         Tool {
             name: "aegix_fix".to_string(),
             description: Some(
-                "Deterministic AST & Autonomous Remediation: synthesizes surgical patches, POSIX unified diffs, and eradication unit tests for SQLi, Command Injection, Path Traversal, and Leaked Secrets across Python, JS/TS, Go, and Rust.".to_string(),
+                "Pattern-based remediation (Beta): proposes reviewable patches, POSIX unified diffs, and regression test templates for SQLi, Command Injection, Path Traversal, and Leaked Secrets across Python, JS/TS, Go, and Rust.".to_string(),
             ),
             input_schema: json!({
                 "type": "object",
@@ -336,7 +336,7 @@ pub fn get_tool_catalog() -> Vec<Tool> {
                     },
                     "generate_tests": {
                         "type": "boolean",
-                        "description": "Whether to generate autonomous eradication regression unit tests (default: true)"
+                        "description": "Whether to generate regression unit test templates (default: true)"
                     }
                 },
                 "required": ["path"]

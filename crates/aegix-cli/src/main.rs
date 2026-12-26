@@ -38,8 +38,8 @@ mod staged;
 #[command(
     name = "aegix",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Autonomous Vulnerability Intelligence & Remediation Platform",
-    long_about = "Aegix is a high-performance open-source vulnerability intelligence platform\nbuilt in pure Rust. It discovers flaws across modern stacks, correlates attack path graphs (DAG),\nand synthesizes reviewable AST-verified code fixes."
+    about = "Local-First Static, Supply-Chain & Scope-Gated Security Scanner",
+    long_about = "Aegix is a local-first open-source security scanner built in pure Rust.\nIt provides pattern-based SAST, secret detection, lockfile SCA, scope-gated network checks,\nSARIF v2.1.0 output, MCP integration, and dry-run patch suggestions (Beta)."
 )]
 pub struct Cli {
     /// Custom configuration file path (defaults to aegix.yaml)
@@ -3123,7 +3123,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             };
 
-            println!("🛠️  Aegix AST & Autonomous Remediation Engine");
+            println!("🛠️  Aegix Remediation Engine (Beta — review diffs before applying)");
             println!("Target: {}", plan.target_path.display());
             println!(
                 "Vulnerabilities Detected: {}",
@@ -3169,7 +3169,7 @@ async fn main() -> anyhow::Result<()> {
                         }
                         if !res.written_test_files.is_empty() {
                             println!(
-                                "🧪 Generated {} autonomous eradication unit test file(s):",
+                                "🧪 Generated {} regression unit test template(s):",
                                 res.written_test_files.len()
                             );
                             for t in &res.written_test_files {
@@ -3561,7 +3561,7 @@ async fn main() -> anyhow::Result<()> {
                         name: "aegix".to_string(),
                         version: ver.clone(),
                         description:
-                            "Autonomous Vulnerability Intelligence & Remediation Platform"
+                            "Local-First Static, Supply-Chain & Scope-Gated Security Scanner"
                                 .to_string(),
                         homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
                         license: "Apache-2.0".to_string(),
@@ -3708,7 +3708,7 @@ async fn main() -> anyhow::Result<()> {
         }
         None => {
             println!(
-                "🛡️  Aegix {} - Next-Generation Autonomous Vulnerability Intelligence",
+                "🛡️  Aegix {} - Local-First Static, Supply-Chain & Scope-Gated Security Scanner",
                 env!("CARGO_PKG_VERSION")
             );
             println!("Run 'aegix --help' for available commands.");

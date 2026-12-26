@@ -228,3 +228,40 @@ fn test_invalid_manifest_and_non_utf8_pkg_db_emit_warnings() {
     assert!(warnings.iter().any(|w| w.contains("manifest.json")));
     assert!(warnings.iter().any(|w| w.contains("lib/apk/db/installed")));
 }
+
+#[test]
+fn test_invalid_octal_size_returns_error() {
+    let mut header = vec![0u8; 512];
+    header[..8].copy_from_slice(b"file.txt");
+    header[124..136].copy_from_slice(b"00000000999\0");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let err = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(header))
+        .expect_err("invalid octal tar size must fail closed");
+    assert!(err.to_string().contains("invalid octal tar size"));
+}
+
+#[test]
+fn test_nested_layer_beyond_max_depth_emits_warning() {
+    let mut inner = create_tar_entry("deep.tar", b"placeholder");
+    inner.extend_from_slice(&vec![0u8; 1024]);
+    let mut mid = create_tar_entry("mid.tar", &inner);
+    mid.extend_from_slice(&vec![0u8; 1024]);
+    let mut outer = create_tar_entry("outer.tar", &mid);
+    outer.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let (_packages, warnings) = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(outer))
+        .expect("max depth should warn, not panic");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("deep.tar") && w.contains("max layer recursion depth")),
+        "expected depth-limit warning for deep.tar, got: {warnings:?}"
+    );
+}

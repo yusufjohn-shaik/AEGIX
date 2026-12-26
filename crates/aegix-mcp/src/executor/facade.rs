@@ -1363,7 +1363,7 @@ USER appuser
         }
     }
 
-    /// Execute the Deterministic AST & Autonomous Remediation Engine (`aegix-fix`).
+    /// Execute the pattern-based remediation engine (`aegix-fix`, Beta).
     async fn run_aegix_fix(
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
@@ -1725,7 +1725,7 @@ USER appuser
                 let meta = PackageMetadata {
                     name: "aegix".to_string(),
                     version: env!("CARGO_PKG_VERSION").to_string(),
-                    description: "Autonomous Vulnerability Intelligence & Remediation Platform"
+                    description: "Local-First Static, Supply-Chain & Scope-Gated Security Scanner"
                         .to_string(),
                     homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
                     license: "Apache-2.0".to_string(),

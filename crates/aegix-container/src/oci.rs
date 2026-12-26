@@ -58,10 +58,22 @@ impl OciInspector {
         String::from_utf8_lossy(&bytes[..end]).trim().to_string()
     }
 
-    /// Parses an octal ASCII number from a tar header slice.
-    fn parse_octal(bytes: &[u8]) -> usize {
+    /// Parses a POSIX octal ASCII number from a tar header slice, failing closed
+    /// on invalid octal digits or unsupported GNU base-256 size encodings.
+    fn parse_octal(bytes: &[u8]) -> Result<u64, ContainerError> {
+        if bytes.first().is_some_and(|b| b & 0x80 != 0) {
+            return Err(ContainerError::ArchiveError(
+                "unsupported binary (base-256) tar size field".to_string(),
+            ));
+        }
         let s = Self::extract_null_terminated_str(bytes);
-        usize::from_str_radix(s.trim(), 8).unwrap_or(0)
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return Ok(0);
+        }
+        u64::from_str_radix(trimmed, 8).map_err(|err| {
+            ContainerError::ArchiveError(format!("invalid octal tar size '{trimmed}': {err}"))
+        })
     }
 
     /// Parses Alpine package database format (`/lib/apk/db/installed`).
@@ -231,7 +243,7 @@ impl OciInspector {
             // Enforce Zip-Slip check immediately
             Self::validate_path(&full_path)?;
 
-            let size = Self::parse_octal(&header[124..136]) as u64;
+            let size = Self::parse_octal(&header[124..136])?;
             let typeflag = header[156];
 
             if size > MAX_TAR_ENTRY_BYTES {
@@ -278,11 +290,11 @@ impl OciInspector {
                 norm_path == "var/lib/dpkg/status" || norm_path.ends_with("/var/lib/dpkg/status");
             let is_manifest = depth == 0 && norm_path == "manifest.json";
             let is_index = depth == 0 && norm_path == "index.json";
-            let is_nested_tar = depth < MAX_LAYER_DEPTH
-                && (norm_path.ends_with(".tar")
-                    || norm_path.ends_with(".tar.gz")
-                    || norm_path.ends_with(".tgz")
-                    || norm_path.starts_with("blobs/sha256/"));
+            let is_tar_like = norm_path.ends_with(".tar")
+                || norm_path.ends_with(".tar.gz")
+                || norm_path.ends_with(".tgz")
+                || norm_path.starts_with("blobs/sha256/");
+            let is_nested_tar = depth < MAX_LAYER_DEPTH && is_tar_like;
 
             if (is_apk || is_dpkg) && is_regular {
                 if size > MAX_MANIFEST_BYTES as u64 {
@@ -380,6 +392,12 @@ impl OciInspector {
                     candidate_layers.push((norm_path.to_string(), data_buf));
                 }
             } else {
+                if is_tar_like && is_regular && size > 0 && depth >= MAX_LAYER_DEPTH {
+                    warnings.push(format!(
+                        "skipped nested layer '{}' (exceeds max layer recursion depth of {})",
+                        norm_path, MAX_LAYER_DEPTH
+                    ));
+                }
                 // Discard data blocks without storing in memory
                 Self::discard_bytes(&mut reader, data_blocks_len)?;
             }
