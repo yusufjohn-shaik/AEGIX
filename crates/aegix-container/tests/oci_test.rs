@@ -129,3 +129,139 @@ fn test_zip_slip_security_rejection() {
         err
     );
 }
+
+#[test]
+fn test_corrupt_nested_layer_returns_error() {
+    // Valid 10-byte gzip header followed by garbage deflate payload so the
+    // nested layer inspector must fail decompression loudly.
+    let bad_gzip = [
+        0x1F_u8, 0x8B, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xFF, 0xFF, 0xFF, 0xFF,
+    ];
+    let mut outer_tar = create_tar_entry("layer.tar.gz", &bad_gzip);
+    outer_tar.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let err = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(outer_tar))
+        .expect_err("corrupt nested layer must fail instead of being silently swallowed");
+    assert!(
+        err.to_string().contains("layer.tar.gz"),
+        "error should name failing nested layer: {err}"
+    );
+}
+
+struct RepeatingZeroReader {
+    prefix: Vec<u8>,
+    prefix_pos: usize,
+    zero_remaining: usize,
+    suffix: Vec<u8>,
+    suffix_pos: usize,
+}
+
+impl std::io::Read for RepeatingZeroReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.prefix_pos < self.prefix.len() {
+            let n = buf.len().min(self.prefix.len() - self.prefix_pos);
+            buf[..n].copy_from_slice(&self.prefix[self.prefix_pos..self.prefix_pos + n]);
+            self.prefix_pos += n;
+            return Ok(n);
+        }
+        if self.zero_remaining > 0 {
+            let n = buf.len().min(self.zero_remaining);
+            buf[..n].fill(0);
+            self.zero_remaining -= n;
+            return Ok(n);
+        }
+        if self.suffix_pos < self.suffix.len() {
+            let n = buf.len().min(self.suffix.len() - self.suffix_pos);
+            buf[..n].copy_from_slice(&self.suffix[self.suffix_pos..self.suffix_pos + n]);
+            self.suffix_pos += n;
+            return Ok(n);
+        }
+        Ok(0)
+    }
+}
+
+#[test]
+fn test_oversized_nested_layer_emits_coverage_warning() {
+    let layer_size: usize = 64 * 1024 * 1024 + 512; // 1 block over MAX_NESTED_LAYER_BYTES
+    let mut header = vec![0u8; 512];
+    let path = b"oversized.tar";
+    header[..path.len()].copy_from_slice(path);
+    let size_str = format!("{:011o} ", layer_size);
+    header[124..136].copy_from_slice(size_str.as_bytes());
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+
+    let reader = RepeatingZeroReader {
+        prefix: header,
+        prefix_pos: 0,
+        zero_remaining: layer_size,
+        suffix: vec![0u8; 1024],
+        suffix_pos: 0,
+    };
+
+    let inspector = OciInspector::new();
+    let (packages, warnings) = inspector
+        .inspect_tar_stream_with_warnings(reader)
+        .expect("oversized layer should be skipped with a warning, not panic");
+    assert!(packages.is_empty());
+    assert_eq!(warnings.len(), 1, "expected 1 warning, got: {warnings:?}");
+    assert!(warnings[0].contains("oversized.tar"));
+}
+
+#[test]
+fn test_invalid_manifest_and_non_utf8_pkg_db_emit_warnings() {
+    let mut tar_bytes = create_tar_entry("manifest.json", b"{not valid json");
+    tar_bytes.extend_from_slice(&create_tar_entry(
+        "lib/apk/db/installed",
+        &[0xFF, 0xFE, 0xFD],
+    ));
+    tar_bytes.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let (packages, warnings) = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(tar_bytes))
+        .expect("metadata/UTF-8 issues should report explicit warnings");
+    assert!(packages.is_empty());
+    assert_eq!(warnings.len(), 2, "expected 2 warnings, got: {warnings:?}");
+    assert!(warnings.iter().any(|w| w.contains("manifest.json")));
+    assert!(warnings.iter().any(|w| w.contains("lib/apk/db/installed")));
+}
+
+#[test]
+fn test_invalid_octal_size_returns_error() {
+    let mut header = vec![0u8; 512];
+    header[..8].copy_from_slice(b"file.txt");
+    header[124..136].copy_from_slice(b"00000000999\0");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let err = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(header))
+        .expect_err("invalid octal tar size must fail closed");
+    assert!(err.to_string().contains("invalid octal tar size"));
+}
+
+#[test]
+fn test_nested_layer_beyond_max_depth_emits_warning() {
+    let mut inner = create_tar_entry("deep.tar", b"placeholder");
+    inner.extend_from_slice(&vec![0u8; 1024]);
+    let mut mid = create_tar_entry("mid.tar", &inner);
+    mid.extend_from_slice(&vec![0u8; 1024]);
+    let mut outer = create_tar_entry("outer.tar", &mid);
+    outer.extend_from_slice(&vec![0u8; 1024]);
+
+    let inspector = OciInspector::new();
+    let (_packages, warnings) = inspector
+        .inspect_tar_stream_with_warnings(Cursor::new(outer))
+        .expect("max depth should warn, not panic");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("deep.tar") && w.contains("max layer recursion depth")),
+        "expected depth-limit warning for deep.tar, got: {warnings:?}"
+    );
+}

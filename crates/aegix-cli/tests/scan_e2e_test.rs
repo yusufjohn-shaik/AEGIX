@@ -132,3 +132,90 @@ fn test_scan_cli_excludes_paths_from_both_engines() {
 
     let _ = fs::remove_dir_all(&test_dir);
 }
+
+#[test]
+fn test_scan_deduplicates_cg_secr_001_when_secret_engine_runs() {
+    let test_dir = std::env::temp_dir().join(format!(
+        "aegix_cli_dedupe_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&test_dir).unwrap();
+    fs::write(
+        test_dir.join("config.py"),
+        "AWS_KEY = \"AKIAIOSFODNN7EXAMPLE\"\n",
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .args(["scan", test_dir.to_str().unwrap(), "--format", "json"])
+        .output()
+        .expect("aegix binary should run");
+    assert!(
+        output.status.success(),
+        "scan failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let sarif: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("valid SARIF JSON");
+    let rules: Vec<&str> = sarif["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["ruleId"].as_str())
+        .collect();
+    assert!(
+        rules.contains(&"CG-SEC-AWS-001"),
+        "expected richer secret finding: {rules:?}"
+    );
+    assert!(
+        !rules.contains(&"CG-SECR-001"),
+        "duplicate CG-SECR-001 should be deduplicated when secret engine runs: {rules:?}"
+    );
+
+    let _ = fs::remove_dir_all(&test_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_scan_fails_closed_on_symlink_dockerfile_and_corrupt_archive() {
+    let test_dir = std::env::temp_dir().join(format!(
+        "aegix_cli_container_fail_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&test_dir).unwrap();
+
+    let real_df = test_dir.join("real_df");
+    fs::write(&real_df, "FROM alpine:3.19\nUSER root\n").unwrap();
+    let link_df = test_dir.join("Dockerfile");
+    std::os::unix::fs::symlink(&real_df, &link_df).unwrap();
+
+    let df_out = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .args(["scan", link_df.to_str().unwrap(), "--format", "json"])
+        .output()
+        .expect("aegix binary should run");
+    assert!(
+        !df_out.status.success(),
+        "symlink Dockerfile must fail closed instead of silently succeeding"
+    );
+
+    let bad_tar = test_dir.join("bad.tar.gz");
+    fs::write(&bad_tar, [0x1F_u8, 0x8B, 0x08, 0x00, 0xFF, 0xFF]).unwrap();
+    let tar_out = std::process::Command::new(env!("CARGO_BIN_EXE_aegix"))
+        .args(["scan", bad_tar.to_str().unwrap(), "--format", "json"])
+        .output()
+        .expect("aegix binary should run");
+    assert!(
+        !tar_out.status.success(),
+        "corrupt archive must fail closed instead of silently succeeding"
+    );
+
+    let _ = fs::remove_dir_all(&test_dir);
+}

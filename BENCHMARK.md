@@ -41,8 +41,9 @@ the workspace lockfile only, not the test fixtures.
 ## Detection check
 
 The benchmark ends by scanning `tests/fixtures/vulnerable-app` as SARIF and
-requiring exactly 6 results. The paired rule matrix is the broader detection
-gate:
+requiring exactly 5 deduplicated results (`CG-SECR-001` is deduplicated against
+`CG-SEC-AWS-001` when both SAST and secret engines run). The paired rule matrix
+is the broader detection gate:
 
 ```bash
 cargo test -p aegix-sast -p aegix-secret -p aegix-container -p aegix-dast \

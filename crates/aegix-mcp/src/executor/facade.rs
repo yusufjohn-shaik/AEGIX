@@ -513,17 +513,51 @@ impl AegixEngineFacade {
         // 1. SAST
         let sast_engine = NativeRuleEngine::default();
         let ctx = ScanContext::new(&path);
+        let mut sast_findings = Vec::new();
         match sast_engine.analyze(&ctx).await {
-            Ok(findings) => all_findings.extend(findings),
+            Ok(findings) => sast_findings = findings,
             Err(err) => engine_failures.push(format!("SAST: {err}")),
         }
 
         // 2. Secrets
         let secret_engine = SecretEngine::default();
+        let mut secret_findings = Vec::new();
         match secret_engine.scan_path(&path).await {
-            Ok(raw_secrets) => all_findings.extend(secret_engine.to_sarif(&raw_secrets)),
+            Ok(raw_secrets) => secret_findings = secret_engine.to_sarif(&raw_secrets),
             Err(err) => engine_failures.push(format!("Secrets: {err}")),
         }
+
+        // Deduplicate SAST's CG-SECR-001 against the dedicated secret engine
+        // when both succeed on the same location, keeping the richer CG-SEC-* alert.
+        if !secret_findings.is_empty() {
+            let secret_locations: std::collections::HashSet<(String, usize)> = secret_findings
+                .iter()
+                .filter_map(|finding| {
+                    let loc = finding.locations.first()?.physical_location.as_ref()?;
+                    let line = loc.region.as_ref()?.start_line;
+                    Some((loc.artifact_location.uri.clone(), line))
+                })
+                .collect();
+            sast_findings.retain(|finding| {
+                if finding.rule_id != "CG-SECR-001" {
+                    return true;
+                }
+                let Some(loc) = finding
+                    .locations
+                    .first()
+                    .and_then(|l| l.physical_location.as_ref())
+                else {
+                    return true;
+                };
+                let Some(line) = loc.region.as_ref().map(|r| r.start_line) else {
+                    return true;
+                };
+                !secret_locations.contains(&(loc.artifact_location.uri.clone(), line))
+            });
+        }
+
+        all_findings.extend(sast_findings);
+        all_findings.extend(secret_findings);
 
         // 3. SCA (Dependencies) — only for lockfiles or directory trees.
         let sca_engine = ScaEngine::new();
@@ -618,6 +652,7 @@ impl AegixEngineFacade {
                     let report = ContainerAuditReport {
                         dockerfile_findings: df_findings,
                         packages: Vec::new(),
+                        warnings: Vec::new(),
                     };
                     all_findings.extend(container_engine.to_sarif(&report));
                 }
@@ -1328,7 +1363,7 @@ USER appuser
         }
     }
 
-    /// Execute the Deterministic AST & Autonomous Remediation Engine (`aegix-fix`).
+    /// Execute the pattern-based remediation engine (`aegix-fix`, Beta).
     async fn run_aegix_fix(
         &self,
         args: Option<serde_json::Map<String, serde_json::Value>>,
@@ -1690,7 +1725,7 @@ USER appuser
                 let meta = PackageMetadata {
                     name: "aegix".to_string(),
                     version: env!("CARGO_PKG_VERSION").to_string(),
-                    description: "Autonomous Vulnerability Intelligence & Remediation Platform"
+                    description: "Local-First Static, Supply-Chain & Scope-Gated Security Scanner"
                         .to_string(),
                     homepage: "https://github.com/yusufjohn-shaik/AEGIX".to_string(),
                     license: "Apache-2.0".to_string(),
@@ -1853,12 +1888,13 @@ USER appuser
                 Ok(dockerfile_findings) => ContainerAuditReport {
                     dockerfile_findings,
                     packages: Vec::new(),
+                    warnings: Vec::new(),
                 },
                 Err(e) => return CallToolResult::failure(format!("Dockerfile scan failed: {e}")),
             }
         };
         let results = engine.to_sarif(&report);
-        let text = if !results.is_empty() || report.packages.is_empty() {
+        let mut text = if !results.is_empty() || report.packages.is_empty() {
             Self::format_sarif_results(&results, &target_path.display().to_string(), limit, &[])
         } else {
             format!(
@@ -1867,9 +1903,16 @@ USER appuser
                 report.packages.len()
             )
         };
+        if !report.warnings.is_empty() {
+            text.push_str("\n\nCoverage warnings:\n");
+            for warning in &report.warnings {
+                text.push_str(&format!("- {}\n", sanitize_markdown_cell(warning, 300)));
+            }
+        }
         let structured = serde_json::json!({
             "dockerfile_findings": report.dockerfile_findings.len(),
             "packages_discovered": report.packages.len(),
+            "warnings": report.warnings,
             "truncated": report.dockerfile_findings.len() > limit,
         });
         CallToolResult::success_with_structured(text, structured)

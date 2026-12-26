@@ -62,6 +62,7 @@ CMD ["/bin/bash"]
     let report = ContainerAuditReport {
         dockerfile_findings: findings,
         packages: Vec::new(),
+        warnings: Vec::new(),
     };
 
     let sarif_results = engine.to_sarif(&report);

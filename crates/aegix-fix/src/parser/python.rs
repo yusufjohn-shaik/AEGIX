@@ -25,13 +25,10 @@ pub fn parse_python(path: &Path, content: &str) -> Result<ParsedSourceFile, FixE
         let indent = line.len() - line.trim_start().len();
 
         // Check if we exited current function scope
-        if let Some(ref fn_node) = current_fn {
-            if indent <= current_indent && !trimmed.starts_with('#') && indent < fn_node.start_line
-            {
-                let mut finished_fn = current_fn.take().unwrap();
-                finished_fn.end_line = line_num.saturating_sub(1).max(finished_fn.start_line);
-                functions.push(finished_fn);
-            }
+        if current_fn.is_some() && indent <= current_indent && !trimmed.starts_with('#') {
+            let mut finished_fn = current_fn.take().unwrap();
+            finished_fn.end_line = line_num.saturating_sub(1).max(finished_fn.start_line);
+            functions.push(finished_fn);
         }
 
         // Imports
@@ -230,20 +227,26 @@ fn extract_paren_content(slice: &str) -> String {
     let mut depth = 0;
     let mut in_str = false;
     let mut quote_char = ' ';
+    let mut escaped = false;
     let mut content = String::new();
 
-    for (idx, ch) in slice.chars().enumerate() {
+    for ch in slice.chars() {
         if in_str {
-            if ch == quote_char && (idx == 0 || slice.as_bytes()[idx - 1] != b'\\') {
+            content.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote_char {
                 in_str = false;
             }
-            content.push(ch);
             continue;
         }
 
         if ch == '\'' || ch == '"' {
             in_str = true;
             quote_char = ch;
+            escaped = false;
             content.push(ch);
             continue;
         }
@@ -275,11 +278,16 @@ pub fn split_arguments(args_str: &str) -> Vec<String> {
     let mut brace_depth: usize = 0;
     let mut in_str = false;
     let mut quote_char = ' ';
+    let mut escaped = false;
 
-    for (idx, ch) in args_str.chars().enumerate() {
+    for ch in args_str.chars() {
         if in_str {
             current.push(ch);
-            if ch == quote_char && (idx == 0 || args_str.as_bytes()[idx - 1] != b'\\') {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote_char {
                 in_str = false;
             }
             continue;
@@ -289,6 +297,7 @@ pub fn split_arguments(args_str: &str) -> Vec<String> {
             '\'' | '"' | '`' => {
                 in_str = true;
                 quote_char = ch;
+                escaped = false;
                 current.push(ch);
             }
             '(' => {

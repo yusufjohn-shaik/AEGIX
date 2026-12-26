@@ -201,22 +201,27 @@ impl IacParser {
             }
 
             let json_str = serde_json::to_string(&val).map_err(IacError::JsonParse)?;
-            if let Ok(manifest) = serde_json::from_str::<K8sManifest>(&json_str) {
-                if !manifest.kind.is_empty() {
-                    // Avoid cloning the entire multi-document file for every document (O(N^2) blowup).
-                    let doc_raw = if doc_count == 1 {
-                        content.to_string()
-                    } else {
-                        json_str
-                    };
-                    docs.push(IacDocument {
-                        document_index: idx,
-                        format: IacFormat::KubernetesYaml,
-                        file_path: path_str.clone(),
-                        resources: vec![IacResource::Kubernetes(Box::new(manifest))],
-                        raw_content: doc_raw,
-                    });
+            let looks_like_k8s = val.get("apiVersion").is_some() || val.get("kind").is_some();
+            match serde_json::from_str::<K8sManifest>(&json_str) {
+                Ok(manifest) => {
+                    if !manifest.kind.is_empty() {
+                        // Avoid cloning the entire multi-document file for every document (O(N^2) blowup).
+                        let doc_raw = if doc_count == 1 {
+                            content.to_string()
+                        } else {
+                            json_str
+                        };
+                        docs.push(IacDocument {
+                            document_index: idx,
+                            format: IacFormat::KubernetesYaml,
+                            file_path: path_str.clone(),
+                            resources: vec![IacResource::Kubernetes(Box::new(manifest))],
+                            raw_content: doc_raw,
+                        });
+                    }
                 }
+                Err(err) if looks_like_k8s => return Err(IacError::JsonParse(err)),
+                Err(_) => {}
             }
         }
 

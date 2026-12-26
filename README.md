@@ -1,7 +1,7 @@
 <div align="center">
 
 # 🛡️ Aegix
-### High-Performance Vulnerability Intelligence & Autonomous Security Platform
+### Local-First Static, Supply-Chain & Scope-Gated Security Scanner
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![Rust Version](https://img.shields.io/badge/Rust-1.85%2B-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org)
@@ -36,7 +36,7 @@
 
 ## 📊 Capability Status Matrix
 
-All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in the Rust workspace and wired into the `aegix` CLI and MCP server. “Implemented” means the module is wired and tested; the supported scope and the coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
+The workspace contains **22 crates** (21 numbered modules plus `aegix-bundle`) wired into the `aegix` CLI and MCP server. Core crates are implemented; several engines are marked **Beta / Limited Rule Set** below where detection rules or parsers are still narrow. Supported scope and coverage gaps are listed in [What Aegix Is and Is Not](WHAT_AEGIX_IS.md).
 
 > [!IMPORTANT]
 > **Security Hardening Status:** The Critical self-audit findings (`C1–C4`), High-severity findings (`H5–H11`), and the systemic P1 trust-hardening pass are closed. The proof gate is complete: paired rule fixtures, parser fuzz smoke targets, `cargo-audit` / `cargo-deny` CI, a dogfood scan, and a December 2026 self-audit. Signed release artifacts are published for Linux and macOS. `v1.2.0` is the current release and adds native Windows x86_64 support (Job Object process isolation, reparse-point-safe filesystem checks, deferred self-update, and `install.ps1`), while retaining the `v1.1.1` post-release hardening. Windows binaries are unsigned unless Authenticode signing secrets are configured. Progress is tracked in [TODO.md](TODO.md); open risks are listed in the [self-audit](SECURITY_AUDIT.md).
@@ -46,22 +46,22 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 | **Legal & Acceptable Use** | Module 01 | **IMPLEMENTED ✅** | Apache-2.0 license, acceptable-use & legal notice, DCO gate, OpenSSF Scorecard workflow |
 | **CLI & Process Supervisor** | Module 02 | **IMPLEMENTED ✅** | `aegix-cli` / `aegix-proc`, process group supervision, 10 MB buffer bounds, Figment config |
 | **Universal Security Bus** | Module 03 | **IMPLEMENTED ✅** | `aegix-core`, OASIS SARIF v2.1.0, OCSF v1.3.0, SHA-256 fingerprints, baselines & inline suppressions |
-| **In-Process SAST Engine** | Module 04 | **IMPLEMENTED ✅** | `aegix-sast`, linear $O(n)$ DFA regex scanner (SQLi, CMDi, Secrets, Path, Crypto), parallel walker |
-| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm/Poetry/uv/Pipfile.lock/Go module lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine, opt-in OSV.dev sync with offline cache, signed versioned advisory bundles (`aegix db`) |
-| **Secret Detection Engine** | Module 06 | **IMPLEMENTED ✅** | `aegix-secret`, Shannon entropy analysis, multi-provider credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
-| **Container & OCI Security** | Module 07 | **IMPLEMENTED ✅** | `aegix-container`, static Dockerfile linter (8 rules), OCI/tar package & config analysis |
+| **In-Process SAST Engine** | Module 04 | **IMPLEMENTED (Limited Rules)** | `aegix-sast`, line-scoped linear $O(n)$ DFA regex scanner (8 built-in rules), sequential walker |
+| **SCA & Supply Chain** | Module 05 | **IMPLEMENTED ✅** | `aegix-sca`, Cargo/npm/Poetry/uv/Pipfile.lock/Go module lockfile parsing, CycloneDX v1.5 & SPDX v2.3 SBOM, embedded advisory engine (10 entries), opt-in OSV.dev sync with offline cache, signed versioned advisory bundles (`aegix db`) |
+| **Secret Detection Engine** | Module 06 | **IMPLEMENTED (Limited Rules)** | `aegix-secret`, Shannon entropy analysis, 8 built-in credential rules (AWS, GitHub, Stripe, OpenAI, Slack, Keys), surgical masking |
+| **Container & OCI Security** | Module 07 | **IMPLEMENTED (Dockerfile Only)** | `aegix-container`, static Dockerfile linter (8 rules); OCI/tar APK & dpkg package listing (no CVE matching yet; skipped oversized layers emit warnings) |
 | **Network Recon & Scope Gate** | Module 08 | **IMPLEMENTED ✅** | `aegix-net`, HMAC Proof-of-Authorization, fail-closed DNS `PinnedTarget`, per-port scope validation, async TCP scanner, banner grabber, Nmap adapter |
-| **DAST & Dynamic Security** | Module 09 | **IMPLEMENTED ✅** | `aegix-dast`, IP-pinned redirect validation, SPA soft-404 detection, security headers, reflection checks, sandboxed Nuclei runner |
-| **API Security & Spec Fuzzing** | Module 10 | **IMPLEMENTED ✅** | `aegix-api`, OpenAPI 3.0/3.1 & Swagger 2.0 auditing, confined `$ref` resolution, boundary fuzzing, Schemathesis adapter |
-| **Cloud Security (CSPM/CIEM)** | Module 11 | **IMPLEMENTED ✅** | `aegix-cloud`, AWS / GCP / Azure IAM entitlement and storage/network posture auditing (`aegix cloud`) |
-| **IaC Security** | Module 12 | **IMPLEMENTED ✅** | `aegix-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (`aegix iac`) |
-| **CI/CD Pipeline & SLSA** | Module 13 | **IMPLEMENTED ✅** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit, DSSE/Ed25519 & ECDSA signature verification, trusted keyring & SLSA check |
-| **Mobile Application Security** | Module 14 | **IMPLEMENTED ✅** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor with bounded allocations (`aegix mobile`) |
+| **DAST & Dynamic Security** | Module 09 | **IMPLEMENTED (Basic)** | `aegix-dast`, IP-pinned redirect validation, SPA soft-404 detection, security headers, reflection checks, sandboxed Nuclei runner |
+| **API Security & Spec Fuzzing** | Module 10 | **Beta / Limited Rule Set** | `aegix-api`, OpenAPI 3.0/3.1 & Swagger 2.0 auditing (9 rules), confined `$ref` resolution, boundary fuzzing, Schemathesis adapter |
+| **Cloud Security (CSPM/CIEM)** | Module 11 | **Beta / Limited Rule Set** | `aegix-cloud`, AWS / GCP / Azure IAM entitlement and storage/network posture auditing (10 rules, `aegix cloud`) |
+| **IaC Security** | Module 12 | **Beta / Limited Rule Set** | `aegix-iac`, Terraform HCL, Kubernetes YAML/JSON, and Helm static security rules (10 rules, `aegix iac`) |
+| **CI/CD Pipeline & SLSA** | Module 13 | **Beta / Limited Rule Set** | `aegix-pipeline`, GitHub Actions & GitLab CI workflow audit (7 rules), DSSE/Ed25519 & ECDSA signature verification, trusted keyring & SLSA check |
+| **Mobile Application Security** | Module 14 | **Beta / Limited Rule Set** | `aegix-mobile`, Android APK/AXML & iOS IPA/plist/entitlements auditor (10 rules) with bounded allocations (`aegix mobile`) |
 | **Threat Modeling & ATT&CK** | Module 15 | **IMPLEMENTED ✅** | `aegix-threat`, STRIDE classification, MITRE ATT&CK® Enterprise/Cloud/Mobile/Container mapping & Navigator export (`aegix threat`) |
-| **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 14 `aegix_*` tools, workspace-confined paths, read-only by default |
-| **Attack Path Graph** | Module 17 | **IMPLEMENTED ✅** | `aegix-graph`, evidence-grounded directed graph correlating entrypoints to impacts from SARIF code flows, shared locations/endpoints, and explicit asset references; unverified edges pruned (`aegix trace`, Mermaid/SARIF/JSON) |
+| **MCP AI Agent Server** | Module 16 | **IMPLEMENTED ✅** | `aegix-mcp`, JSON-RPC 2.0 stdio Model Context Protocol server exposing 19 `aegix_*` tools, workspace-confined paths, read-only by default |
+| **Attack Path Graph** | Module 17 | **Beta / Limited Rule Set** | `aegix-graph`, evidence-grounded directed graph correlating entrypoints to impacts from SARIF code flows, shared locations/endpoints, and explicit asset references; unverified edges pruned (`aegix trace`, Mermaid/SARIF/JSON) |
 | **Tri-Factor Risk Prioritizer** | Module 18 | **IMPLEMENTED ✅** | `aegix-risk`, Cargo dependency graph & Rust call-graph reachability, $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ (`aegix risk`) |
-| **AST Auto-Remediation** | Module 19 | **IMPLEMENTED ✅** | `aegix-fix`, pure-Rust multi-language AST state machines (Python/JS/Go/Rust), fail-closed argv/parameterized rewrites, unified diffs & eradication tests (`aegix fix`) |
+| **Pattern-Based Remediation** | Module 19 | **Beta / Limited Rule Set** | `aegix-fix`, pure-Rust line-oriented pattern parsers (Python/JS/Go/Rust), fail-closed argv/parameterized rewrites, unified diffs & eradication tests (`aegix fix`, dry-run default) |
 | **Terminal UI & Exec Reports** | Module 20 | **IMPLEMENTED ✅** | `aegix-ui`, terminal posture dashboard, severity scorecards, escaped standalone HTML & JSON reports (`aegix report`) |
 | **Release & Multi-Arch Dist** | Module 21 | **IMPLEMENTED ✅** | `aegix-dist`, deterministic `ustar` `.tar.gz` packager, SHA-256/512 manifests, Homebrew/DEB/RPM/OCI templates & atomic self-updater (`aegix dist`, `aegix update`) |
 
@@ -69,7 +69,7 @@ All **21 core modules** (`aegix-core` through `aegix-dist`) are implemented in t
 
 ## 🌟 Engineering Design Principles
 
-Aegix is a vulnerability intelligence and autonomous remediation platform written in pure, safe Rust:
+Aegix is a local-first static, supply-chain, and scope-gated security scanner written in pure, safe Rust:
 
 1. **Zero Runtime Dependencies:** No Python, JVM, or Node.js runtime required. Compiles to a single self-contained binary.
 2. **Linear-Time DFA Matching:** Uses non-backtracking regular expression automata (`regex` crate) with explicit DFA size limits to avoid ReDoS worst-case behavior.
@@ -89,10 +89,10 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
                                     │
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│             INTELLIGENCE ENGINE & ATTACK SURFACE DISCOVERY             │
-│   - Application Architecture & Endpoint Detector                       │
-│   - Semantic Taint Analyzer (Sources ➔ Sanitizers ➔ Sinks)            │
-│   - Modern API & Dynamic Security Validator                            │
+│             STATIC ANALYSIS & ATTACK SURFACE DISCOVERY                 │
+│   - Line-Scoped Pattern Rules (SAST / Secrets / Dockerfile / IaC)      │
+│   - Lockfile SCA (Embedded DB, Opt-In OSV Sync & Signed Bundles)       │
+│   - Modern API & Scope-Gated Dynamic Checks                            │
 │   - Universal SARIF v2.1.0 & OCSF Security Bus                         │
 └───────────────────────────────────┬────────────────────────────────────┘
                                     │
@@ -106,10 +106,10 @@ Aegix is a vulnerability intelligence and autonomous remediation platform writte
                                     │ Prioritized, Verified Exploit Paths
                                     ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│         AUTONOMOUS REMEDIATION & MODEL CONTEXT PROTOCOL (MCP)          │
-│   - Pure-Rust AST Patch Engine (Multi-language surgical fixes)         │
-│   - Regression Test Synthesizer (Auto-generates unit tests)            │
-│   - MCP Protocol Server (Bi-directional AI Pair Programmer Skill)      │
+│        PATCH SUGGESTIONS (BETA) & MODEL CONTEXT PROTOCOL (MCP)         │
+│   - Line-Oriented Pattern Patch Engine (Dry-run by default)            │
+│   - Regression Test Synthesizer (Beta template generator)              │
+│   - MCP Protocol Server (Stdio, workspace-confined, read-only default) │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -278,7 +278,7 @@ Aegix includes a test fixture application so you can test vulnerability discover
 🛡️  Aegix Scanner v1.2.0
 Target: tests/fixtures/vulnerable-app
 --------------------------------------------------------------------------------
-Found 6 security alert(s):
+Found 5 security alert(s):
 
 🔴 ERROR [CG-SQLI-001] tests/fixtures/vulnerable-app/app.py:9:14
    └── Potential SQL injection via raw string interpolation or concatenation. Use parameterized queries or prepared statements.
@@ -288,10 +288,6 @@ Found 6 security alert(s):
    └── Broken or cryptographically weak hashing algorithm (MD5/SHA1) detected. Upgrade to SHA-256, SHA-3, or BLAKE3.
    └── Confidence: Medium
    └── Fingerprint: a0edd349a0c2c693
-🔴 ERROR [CG-SECR-001] tests/fixtures/vulnerable-app/config.py:5:22
-   └── Hardcoded cryptographic secret or API token detected in source code. Store secrets in environment variables or a secret vault.
-   └── Confidence: High
-   └── Fingerprint: 2a78d5ec91795e5c
 🔴 ERROR [CG-CMDI-001] tests/fixtures/vulnerable-app/handler.js:9:5
    └── Potential OS command injection via unescaped string in command invocation. Avoid executing raw shell commands with user inputs.
    └── Confidence: High
@@ -346,7 +342,7 @@ Audit active web applications and APIs for security misconfigurations, sensitive
 
 ### 6. Connect an AI Coding Agent over MCP
 
-Aegix exposes its engines as 14 MCP tools over stdio. Tool paths are confined to the workspace root, and the server is **read-only by default**:
+Aegix exposes its engines as 19 MCP tools over stdio. Tool paths are confined to the workspace root, and the server is **read-only by default**:
 
 ```bash
 # Read-only: scans work, but aegix_fix cannot write patches

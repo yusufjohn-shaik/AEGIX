@@ -56,7 +56,7 @@ fn test_aegix_fix_cli_dry_run_and_auto() {
 
     assert!(dry_run_output.status.success());
     let stdout = String::from_utf8_lossy(&dry_run_output.stdout);
-    assert!(stdout.contains("Aegix AST & Autonomous Remediation Engine"));
+    assert!(stdout.contains("Aegix Remediation Engine (Beta"));
     assert!(stdout.contains("Surgical Patches Synthesized: 1"));
     assert!(stdout.contains("Planned Unified Diffs"));
 

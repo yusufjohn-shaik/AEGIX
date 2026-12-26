@@ -130,11 +130,12 @@ impl ContainerScanner for ContainerEngine {
         target: &Path,
     ) -> Result<ContainerAuditReport, ContainerError> {
         let file = open_regular_nofollow(target)?;
-        let packages = self.inspector.inspect_tar_stream(file)?;
+        let (packages, warnings) = self.inspector.inspect_tar_stream_with_warnings(file)?;
 
         Ok(ContainerAuditReport {
             dockerfile_findings: Vec::new(),
             packages,
+            warnings,
         })
     }
 

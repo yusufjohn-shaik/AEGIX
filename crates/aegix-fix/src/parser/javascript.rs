@@ -286,20 +286,26 @@ fn extract_paren_content(slice: &str) -> String {
     let mut depth = 0;
     let mut in_str = false;
     let mut quote_char = ' ';
+    let mut escaped = false;
     let mut content = String::new();
 
-    for (idx, ch) in slice.chars().enumerate() {
+    for ch in slice.chars() {
         if in_str {
-            if ch == quote_char && (idx == 0 || slice.as_bytes()[idx - 1] != b'\\') {
+            content.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote_char {
                 in_str = false;
             }
-            content.push(ch);
             continue;
         }
 
         if ch == '\'' || ch == '"' || ch == '`' {
             in_str = true;
             quote_char = ch;
+            escaped = false;
             content.push(ch);
             continue;
         }
