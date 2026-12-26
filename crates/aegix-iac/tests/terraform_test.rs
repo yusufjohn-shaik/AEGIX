@@ -125,3 +125,70 @@ fn test_terraform_hardcoded_secret_masking() {
         assert!(f.description.contains('*'));
     }
 }
+
+#[test]
+fn test_terraform_line_hint_targets_matching_block_and_skips_config_vars() {
+    use aegix_iac::parser::IacParser;
+    use std::path::Path;
+
+    let tf = r#"resource "aws_security_group" "sg_v4" {
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "sg_v6" {
+  ingress {
+    from_port        = 22
+    to_port          = 22
+    protocol         = "tcp"
+    ipv6_cidr_blocks = ["::/0"]
+  }
+}
+
+variable "token_ttl" {
+  default = "3600"
+}
+
+variable "password_policy" {
+  default = "strict_rules_v2"
+}
+"#;
+    let docs = IacParser::parse_terraform_hcl(tf, Path::new("net.tf")).unwrap();
+    let mut resources = Vec::new();
+    let mut variables = Vec::new();
+    let mut locals = Vec::new();
+    for res in &docs[0].resources {
+        match res {
+            aegix_iac::models::IacResource::Terraform(r) => resources.push((**r).clone()),
+            aegix_iac::models::IacResource::TerraformVariable(v) => variables.push(v.clone()),
+            aegix_iac::models::IacResource::TerraformLocal(l) => locals.push(l.clone()),
+            _ => {}
+        }
+    }
+
+    let findings = DefaultTerraformAuditor
+        .audit_terraform(&resources, &variables, &locals, "net.tf", tf)
+        .unwrap();
+
+    let v6_finding = findings
+        .iter()
+        .find(|f| f.resource_id == "sg_v6" && f.rule_id == "CG-IAC-007")
+        .expect("expected finding for sg_v6");
+    assert_eq!(
+        v6_finding.line, 15,
+        "sg_v6 finding must point to '::/0' on line 15, not line 6"
+    );
+    assert!(
+        v6_finding.description.contains("::/0"),
+        "expected ::/0 in description: {}",
+        v6_finding.description
+    );
+    assert!(
+        !findings.iter().any(|f| f.rule_id == "CG-IAC-009"),
+        "metadata config vars must not trigger CG-IAC-009: {findings:?}"
+    );
+}

@@ -58,4 +58,7 @@ pub struct ContainerAuditReport {
     pub dockerfile_findings: Vec<DockerfileFinding>,
     /// All installed operating system packages discovered in container layers.
     pub packages: Vec<ContainerPackage>,
+    /// Coverage warnings (for example skipped oversized nested layers).
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }

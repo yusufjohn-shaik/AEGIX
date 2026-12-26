@@ -87,7 +87,7 @@ Aegix is structured as a modular Cargo workspace under `crates/`:
 | `crates/aegix-mcp` | `aegix mcp` | JSON-RPC 2.0 stdio Model Context Protocol server (`aegix_*` tools) |
 | `crates/aegix-graph` | `aegix trace` | Attack-path correlation graph, choke points, Mermaid/SARIF CodeFlow |
 | `crates/aegix-risk` | `aegix risk` | Rust reachability analysis and $\text{CVSS} \times \text{EPSS} \times \text{Reachability}$ gate |
-| `crates/aegix-fix` | `aegix fix` | Pure-Rust AST state machines, taint analysis, diffs & unit test synthesis |
+| `crates/aegix-fix` | `aegix fix` | Pure-Rust line-oriented pattern parsers, heuristic taint checks, diffs & unit test templates (Beta) |
 | `crates/aegix-ui` | `aegix report` | Executive terminal posture scorecard, HTML & JSON reporting |
 | `crates/aegix-dist` | `aegix dist`, `update` | Release manifest, deterministic `.tar.gz` packager, atomic self-updater |
 

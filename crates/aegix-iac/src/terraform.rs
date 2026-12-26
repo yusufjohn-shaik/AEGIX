@@ -116,24 +116,43 @@ impl TerraformAuditor for DefaultTerraformAuditor {
                 }
 
                 for rule in ingress_rules {
-                    let mut is_public = false;
+                    let mut matched_cidr: Option<&str> = None;
                     if let Some(cidrs) = rule.get("cidr_blocks").and_then(|v| v.as_array()) {
-                        is_public = cidrs
-                            .iter()
-                            .any(|c| c.as_str() == Some("0.0.0.0/0") || c.as_str() == Some("::/0"));
-                    }
-                    if let Some(cidr_single) = rule.get("cidr_ipv4").and_then(|v| v.as_str()) {
-                        if cidr_single == "0.0.0.0/0" {
-                            is_public = true;
+                        for c in cidrs {
+                            if matches!(c.as_str(), Some("0.0.0.0/0") | Some("::/0")) {
+                                matched_cidr = c.as_str();
+                                break;
+                            }
                         }
                     }
-                    if let Some(cidr_v6) = rule.get("cidr_ipv6").and_then(|v| v.as_str()) {
-                        if cidr_v6 == "::/0" {
-                            is_public = true;
+                    if matched_cidr.is_none() {
+                        if let Some(cidrs_v6) =
+                            rule.get("ipv6_cidr_blocks").and_then(|v| v.as_array())
+                        {
+                            for c in cidrs_v6 {
+                                if c.as_str() == Some("::/0") {
+                                    matched_cidr = Some("::/0");
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if matched_cidr.is_none() {
+                        if let Some(cidr_single) = rule.get("cidr_ipv4").and_then(|v| v.as_str()) {
+                            if cidr_single == "0.0.0.0/0" {
+                                matched_cidr = Some("0.0.0.0/0");
+                            }
+                        }
+                    }
+                    if matched_cidr.is_none() {
+                        if let Some(cidr_v6) = rule.get("cidr_ipv6").and_then(|v| v.as_str()) {
+                            if cidr_v6 == "::/0" {
+                                matched_cidr = Some("::/0");
+                            }
                         }
                     }
 
-                    if is_public {
+                    if let Some(public_cidr) = matched_cidr {
                         let from_port = rule
                             .get("from_port")
                             .and_then(|v| v.as_i64())
@@ -161,8 +180,12 @@ impl TerraformAuditor for DefaultTerraformAuditor {
                                 };
 
                             if exposed {
-                                let (line, col) =
-                                    IacParser::calculate_line_hint(raw_content, "0.0.0.0/0");
+                                let (line, col) = Self::line_hint_in_range(
+                                    raw_content,
+                                    public_cidr,
+                                    res.line_start,
+                                    res.line_end,
+                                );
                                 findings.push(Self::build_finding(
                                     IacRuleId::CgIac007,
                                     file_path,
@@ -172,8 +195,8 @@ impl TerraformAuditor for DefaultTerraformAuditor {
                                     col,
                                     format!("{}.ingress.cidr_blocks", res.resource_name),
                                     format!(
-                                        "Security group '{}' allows unrestricted ingress (0.0.0.0/0) to sensitive port {}.",
-                                        res.resource_name, target_port
+                                        "Security group '{}' allows unrestricted ingress ({}) to sensitive port {}.",
+                                        res.resource_name, public_cidr, target_port
                                     ),
                                     "Restrict ingress CIDR blocks to specific trusted corporate subnets or bastions.".to_string(),
                                 ));
@@ -196,8 +219,12 @@ impl TerraformAuditor for DefaultTerraformAuditor {
                     .any(|b| b == &res.resource_name);
 
                 if !has_inline_encryption && !has_standalone_encryption {
-                    let (line, col) =
-                        IacParser::calculate_line_hint(raw_content, &res.resource_name);
+                    let (line, col) = Self::line_hint_in_range(
+                        raw_content,
+                        &res.resource_name,
+                        res.line_start,
+                        res.line_end,
+                    );
                     findings.push(Self::build_finding(
                         IacRuleId::CgIac008,
                         file_path,
@@ -224,8 +251,12 @@ impl TerraformAuditor for DefaultTerraformAuditor {
                         .iter()
                         .any(|b| b == &res.resource_name);
                 if !has_logging {
-                    let (line, col) =
-                        IacParser::calculate_line_hint(raw_content, &res.resource_name);
+                    let (line, col) = Self::line_hint_in_range(
+                        raw_content,
+                        &res.resource_name,
+                        res.line_start,
+                        res.line_end,
+                    );
                     findings.push(Self::build_finding(
                         IacRuleId::CgIac010,
                         file_path,
@@ -248,21 +279,16 @@ impl TerraformAuditor for DefaultTerraformAuditor {
         // CG-IAC-009: Plaintext Sensitive Secret in IaC
         // --------------------------------------------------------------------
         for var in variables {
-            let lower_name = var.name.to_ascii_lowercase();
-            let is_sensitive_ident = SECRET_IDENTIFIERS
-                .iter()
-                .any(|&sec| lower_name.contains(sec));
-
-            if is_sensitive_ident {
+            if Self::is_secret_identifier(&var.name) {
                 if let Some(ref def_val) = var.default_value {
-                    let val_str = match def_val {
-                        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.as_str()),
-                        _ => None,
-                    };
-
-                    if let Some(secret_text) = val_str {
+                    if let Some(secret_text) = def_val.as_str().filter(|s| Self::is_secret_value(s))
+                    {
                         let masked = mask_secret(secret_text);
-                        let (line, col) = IacParser::calculate_line_hint(raw_content, &var.name);
+                        let (line, col) = if var.line > 1 {
+                            (var.line, 1)
+                        } else {
+                            IacParser::calculate_line_hint(raw_content, &var.name)
+                        };
                         findings.push(Self::build_finding(
                             IacRuleId::CgIac009,
                             file_path,
@@ -283,31 +309,34 @@ impl TerraformAuditor for DefaultTerraformAuditor {
         }
 
         for local in locals {
-            let lower_name = local.name.to_ascii_lowercase();
-            let is_sensitive_ident = SECRET_IDENTIFIERS
-                .iter()
-                .any(|&sec| lower_name.contains(sec));
-
-            if is_sensitive_ident {
-                if let Some(secret_text) = local.value.as_str() {
-                    if !secret_text.trim().is_empty() {
-                        let masked = mask_secret(secret_text);
-                        let (line, col) = IacParser::calculate_line_hint(raw_content, &local.name);
-                        findings.push(Self::build_finding(
-                            IacRuleId::CgIac009,
-                            file_path,
+            if Self::is_secret_identifier(&local.name) {
+                if let Some(secret_text) = local.value.as_str().filter(|s| Self::is_secret_value(s))
+                {
+                    let masked = mask_secret(secret_text);
+                    let (line, col) = if local.line > 1 {
+                        Self::line_hint_in_range(
+                            raw_content,
                             &local.name,
-                            "locals",
-                            line,
-                            col,
-                            format!("locals.{}", local.name),
-                            format!(
-                                "Local '{}' contains a hardcoded plaintext secret value ('{}').",
-                                local.name, masked
-                            ),
-                            "Avoid storing secrets in Terraform locals; retrieve values from AWS Secrets Manager or Vault.".to_string(),
-                        ));
-                    }
+                            local.line,
+                            raw_content.lines().count().max(local.line),
+                        )
+                    } else {
+                        IacParser::calculate_line_hint(raw_content, &local.name)
+                    };
+                    findings.push(Self::build_finding(
+                        IacRuleId::CgIac009,
+                        file_path,
+                        &local.name,
+                        "locals",
+                        line,
+                        col,
+                        format!("locals.{}", local.name),
+                        format!(
+                            "Local '{}' contains a hardcoded plaintext secret value ('{}').",
+                            local.name, masked
+                        ),
+                        "Avoid storing secrets in Terraform locals; retrieve values from AWS Secrets Manager or Vault.".to_string(),
+                    ));
                 }
             }
         }
@@ -317,6 +346,99 @@ impl TerraformAuditor for DefaultTerraformAuditor {
 }
 
 impl DefaultTerraformAuditor {
+    /// Locate `token` strictly within the parsed resource's `[line_start, line_end]`
+    /// range so repeated values (for example `0.0.0.0/0` across multiple security
+    /// groups) report the matching block instead of the first hit in the file.
+    fn line_hint_in_range(
+        raw_content: &str,
+        token: &str,
+        line_start: usize,
+        line_end: usize,
+    ) -> (usize, usize) {
+        if line_start <= 1 && line_end <= 1 {
+            return IacParser::calculate_line_hint(raw_content, token);
+        }
+        let start_idx = line_start.saturating_sub(1);
+        let end_idx = line_end.max(line_start);
+        for (idx, line) in raw_content.lines().enumerate().skip(start_idx) {
+            if idx >= end_idx {
+                break;
+            }
+            if let Some(col) = line.find(token) {
+                return (idx + 1, col + 1);
+            }
+        }
+        (line_start.max(1), 1)
+    }
+
+    fn is_secret_identifier(name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let non_secret_suffixes = [
+            "_ttl",
+            "_timeout",
+            "_expiry",
+            "_expiration",
+            "_duration",
+            "_length",
+            "_policy",
+            "_header",
+            "_name",
+            "_arn",
+            "_id",
+            "_path",
+            "_file",
+            "_key_name",
+            "_key_alias",
+            "_description",
+            "_type",
+            "_region",
+            "_url",
+            "_endpoint",
+            "_prefix",
+            "_suffix",
+            "_format",
+            "_label",
+            "_rotation",
+            "_schedule",
+            "_count",
+            "_size",
+            "_days",
+            "_hours",
+            "_seconds",
+            "_minutes",
+            "_enabled",
+            "_mode",
+        ];
+        if non_secret_suffixes
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        {
+            return false;
+        }
+        SECRET_IDENTIFIERS.iter().any(|&sec| lower.contains(sec))
+    }
+
+    fn is_secret_value(raw: &str) -> bool {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.len() < 8
+            || trimmed.chars().all(|c| c.is_ascii_digit())
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("false")
+        {
+            return false;
+        }
+        // Ignore Terraform interpolations and resource/variable references.
+        if trimmed.starts_with("${")
+            || trimmed.starts_with("var.")
+            || trimmed.starts_with("local.")
+            || trimmed.starts_with("data.")
+            || trimmed.starts_with("aws_")
+        {
+            return false;
+        }
+        true
+    }
     #[allow(clippy::too_many_arguments)]
     fn build_finding(
         rule: IacRuleId,

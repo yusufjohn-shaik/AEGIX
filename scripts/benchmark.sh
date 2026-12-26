@@ -93,9 +93,9 @@ bench "SCA audit (root Cargo.lock)" \
 findings=$("$BIN" scan tests/fixtures/vulnerable-app --no-container --format sarif \
     | grep -c '"ruleId"' || true)
 printf '\nDetection check: '
-if [ "$findings" = "6" ]; then
-    printf 'PASS (6/6 findings on the vulnerable fixture app)\n'
+if [ "$findings" = "5" ]; then
+    printf 'PASS (5/5 deduplicated findings on the vulnerable fixture app)\n'
 else
-    printf 'FAIL (expected 6 findings, got %s)\n' "$findings"
+    printf 'FAIL (expected 5 deduplicated findings, got %s)\n' "$findings"
     exit 1
 fi

@@ -203,19 +203,25 @@ fn extract_paren_content(slice: &str) -> String {
     }
     let mut depth = 0;
     let mut in_str = false;
+    let mut escaped = false;
     let mut content = String::new();
 
-    for (idx, ch) in slice.chars().enumerate() {
+    for ch in slice.chars() {
         if in_str {
-            if ch == '"' && (idx == 0 || slice.as_bytes()[idx - 1] != b'\\') {
+            content.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
                 in_str = false;
             }
-            content.push(ch);
             continue;
         }
 
         if ch == '"' {
             in_str = true;
+            escaped = false;
             content.push(ch);
             continue;
         }

@@ -67,6 +67,7 @@ async fn test_container_scan_fixture() {
     let report = ContainerAuditReport {
         dockerfile_findings: findings,
         packages: Vec::new(),
+        warnings: Vec::new(),
     };
 
     let sarif = engine.to_sarif(&report);

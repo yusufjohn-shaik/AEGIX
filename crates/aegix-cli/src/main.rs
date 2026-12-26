@@ -1676,16 +1676,68 @@ async fn main() -> anyhow::Result<()> {
                     || path_str.ends_with(".tar.gz")
                     || path_str.ends_with(".tgz")
                 {
-                    if let Ok(report) = container_engine.scan_image_archive(&args.path).await {
-                        container_sarif = container_engine.to_sarif(&report);
+                    let report = container_engine
+                        .scan_image_archive(&args.path)
+                        .await
+                        .map_err(|err| {
+                            anyhow::anyhow!(
+                                "container image scan failed for '{}': {}",
+                                args.path.display(),
+                                err
+                            )
+                        })?;
+                    for warning in &report.warnings {
+                        eprintln!("warning: {}", aegix_core::sanitize_terminal(warning, 300));
                     }
-                } else if let Ok(df_findings) = container_engine.scan_dockerfile(&args.path).await {
+                    container_sarif = container_engine.to_sarif(&report);
+                } else {
+                    let df_findings =
+                        container_engine
+                            .scan_dockerfile(&args.path)
+                            .await
+                            .map_err(|err| {
+                                anyhow::anyhow!(
+                                    "Dockerfile scan failed for '{}': {}",
+                                    args.path.display(),
+                                    err
+                                )
+                            })?;
                     let report = ContainerAuditReport {
                         dockerfile_findings: df_findings,
                         packages: Vec::new(),
+                        warnings: Vec::new(),
                     };
                     container_sarif = container_engine.to_sarif(&report);
                 }
+            }
+
+            // Deduplicate SAST's CG-SECR-001 against the dedicated secret engine
+            // when both run, keeping the richer masked CG-SEC-* finding.
+            if run_secrets {
+                let secret_locations: std::collections::HashSet<(String, usize)> = secret_findings
+                    .iter()
+                    .filter_map(|finding| {
+                        let loc = finding.locations.first()?.physical_location.as_ref()?;
+                        let line = loc.region.as_ref()?.start_line;
+                        Some((loc.artifact_location.uri.clone(), line))
+                    })
+                    .collect();
+                sast_findings.retain(|finding| {
+                    if finding.rule_id != "CG-SECR-001" {
+                        return true;
+                    }
+                    let Some(loc) = finding
+                        .locations
+                        .first()
+                        .and_then(|l| l.physical_location.as_ref())
+                    else {
+                        return true;
+                    };
+                    let Some(line) = loc.region.as_ref().map(|r| r.start_line) else {
+                        return true;
+                    };
+                    !secret_locations.contains(&(loc.artifact_location.uri.clone(), line))
+                });
             }
 
             let mut all_findings: Vec<SarifResult> = sast_findings
